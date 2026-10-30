@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tradecaml</title>
+<style>
+  :root { --bg:#0c0f15; --panel:#12161e; --border:rgba(255,255,255,.08); --text:#c9cfdb; --muted:#7d8699; --accent:#4f8cff; }
+  :root[data-theme="light"] { --bg:#ffffff; --panel:#f6f7f9; --border:rgba(15,23,42,.1); --text:#1d2433; --muted:#6b7385; --accent:#2962ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", Roboto, sans-serif; }
+  body { display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+  header .brand { font-weight:650; letter-spacing:-.01em; margin-right:10px; }
+  header .brand span { color:var(--muted); font-weight:500; }
+  button, select { font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border);
+    border-radius:6px; padding:4px 10px; height:28px; cursor:pointer; }
+  button:hover, select:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .spacer { flex:1; }
+  .hint { color:var(--muted); font-size:12px; }
+  #chart { flex:1; min-height:0; position:relative; }
+  #hud { position:absolute; right:84px; top:10px; z-index:2; pointer-events:none; white-space:pre;
+    font: 11px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color:var(--muted);
+    background:color-mix(in srgb, var(--bg) 82%, transparent); padding:6px 9px; border:1px solid var(--border); border-radius:6px; }
+  #hud.hidden { display:none; }
+  #results:empty { display:none; }
+  #results { position:absolute; left:12px; bottom:40px; z-index:2; background:var(--panel); border:1px solid var(--border);
+    border-radius:8px; padding:10px 12px; font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; max-width:calc(100% - 24px); overflow:auto; }
+  #results .bt { font-weight:600; margin-bottom:6px; font-family:inherit; }
+  #results table { border-collapse:collapse; }
+  #results th, #results td { padding:1px 8px; text-align:right; white-space:nowrap; }
+  #results th:first-child, #results td:first-child { text-align:left; padding-left:0; }
+  #results th { color:var(--muted); font-weight:500; }
+  .wrap { flex:1; min-height:0; position:relative; display:flex; }
+  details { position:relative; }
+  details > summary { list-style:none; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--border);
+    border-radius:6px; padding:4px 10px; height:28px; box-sizing:border-box; cursor:pointer; user-select:none; }
+  details > summary::-webkit-details-marker { display:none; }
+  details[open] > summary { border-color:var(--accent); }
+  #ind-list { position:absolute; top:32px; left:0; z-index:5; display:flex; flex-direction:column; gap:6px;
+    background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:10px 12px; white-space:nowrap;
+    box-shadow:0 8px 24px rgba(0,0,0,.25); }
+  #ind-list label { display:flex; align-items:center; gap:8px; cursor:pointer; }
+  #tools { display:flex; flex-direction:column; gap:2px; padding:6px 4px; border-right:1px solid var(--border); }
+  #tools button { width:32px; height:32px; padding:0; display:grid; place-items:center; border-color:transparent; background:transparent; }
+  #tools button:hover { border-color:var(--border); background:var(--panel); }
+  #tools button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #tools hr { width:20px; border:0; border-top:1px solid var(--border); margin:4px auto; }
+  #tools svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; }
+  .seg { display:flex; gap:2px; }
+  .seg button { padding:4px 8px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">tradecaml</div>
+  <select id="type" title="Chart type">
+    <option value="candles">Candles</option>
+    <option value="line">Line</option>
+  </select>
+  <select id="symbol" title="Symbol"></select>
+  <select id="style" title="Bar style"></select>
+  <div id="intervals" class="seg"></div>
+  <select id="points" title="Bars or points">
+    <option value="10000">10k</option>
+    <option value="100000">100k</option>
+    <option value="1000000">1M</option>
+    <option value="5000000">5M</option>
+    <option value="10000000">10M</option>
+  </select>
+  <select id="renderer" title="Series renderer">
+    <option value="webgpu">WebGPU</option>
+    <option value="canvas">Canvas 2D</option>
+  </select>
+  <details id="ind-menu"><summary>Indicators</summary><div id="ind-list"></div></details>
+  <button id="live">Live</button>
+  <button id="fit">Fit</button>
+  <button id="theme">Theme</button>
+  <button id="bench">Benchmark</button>
+  <span id="status" class="hint"></span>
+  <div class="spacer"></div>
+  <div class="hint">drag · wheel zoom · drag axes to scale · dbl-click to reset · Del removes a drawing · H toggles stats</div>
+</header>
+<div class="wrap">
+  <nav id="tools">
+    <button id="tool-cursor" title="Cursor"><svg viewBox="0 0 20 20"><path d="M5 3l12 7-5 1.5L9.5 17z"/></svg></button>
+    <button id="tool-trend" title="Trend line"><svg viewBox="0 0 20 20"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/></svg></button>
+    <button id="tool-ray" title="Ray"><svg viewBox="0 0 20 20"><path d="M4 16L18 2"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+    <button id="tool-hline" title="Horizontal line"><svg viewBox="0 0 20 20"><path d="M2 10h16"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+    <button id="tool-vline" title="Vertical line"><svg viewBox="0 0 20 20"><path d="M10 2v16"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+    <button id="tool-rect" title="Rectangle"><svg viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="1"/></svg></button>
+    <button id="tool-fib" title="Fibonacci retracement"><svg viewBox="0 0 20 20"><path d="M3 4h14M3 8h14M3 11h14M3 16h14"/></svg></button>
+    <hr>
+    <button id="tool-magnet" title="Magnet: snap to open/high/low/close"><svg viewBox="0 0 20 20"><path d="M5 3v7a5 5 0 0 0 10 0V3M5 6h3M12 6h3"/></svg></button>
+    <button id="tool-clear" title="Remove all drawings"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/></svg></button>
+  </nav>
+  <div id="chart"></div>
+  <div id="hud"></div>
+  <div id="results"></div>
+</div>
+<script src="main.bc.js"></script>
+</body>
+</html>

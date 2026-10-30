@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tradecaml · Bonsai</title>
+<style>
+  html, body, #app { margin:0; height:100%; }
+  body { font: 13px/1.4 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, sans-serif; }
+  .page { display:flex; flex-direction:column; height:100%; --bg:#0c0f15; --fg:#c9cfdb; --muted:#7d8699; --border:rgba(255,255,255,.08); background:var(--bg); color:var(--fg); }
+  .page[data-theme="light"] { --bg:#fff; --fg:#1d2433; --muted:#6b7385; --border:rgba(15,23,42,.1); }
+  .bar { display:flex; align-items:center; gap:8px; padding:8px 12px; border-bottom:1px solid var(--border); }
+  .brand { font-weight:650; margin-right:8px; }
+  .btn { font:inherit; color:var(--fg); background:transparent; border:1px solid var(--border); border-radius:6px; height:28px; padding:0 10px; cursor:pointer; }
+  .readout { margin-left:auto; color:var(--muted); font:12px ui-monospace, "SF Mono", Menlo, monospace; }
+  .chart { flex:1; min-height:0; position:relative; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="main.bc.js"></script>
+</body>
+</html>

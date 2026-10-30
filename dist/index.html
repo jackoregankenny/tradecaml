@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tradecaml bundle smoke test</title>
+<style>
+  html, body { margin:0; height:100%; background:#0c0f15; }
+  #c { position:absolute; inset:0; }
+</style>
+</head>
+<body>
+<div id="c"></div>
+<script src="tradecaml.js"></script>
+<script>
+  // Uses only the public JS API of the library bundle.
+  // ?type=candles for OHLCV with indicators, ?type=feed for the synthetic
+  // datafeed, ?renderer=canvas for Canvas 2D.
+  const n = 200000, el = document.getElementById('c');
+  const q = new URLSearchParams(location.search);
+  const candles = q.get('type') === 'candles', renderer = q.get('renderer') || 'webgpu';
+  let chart, p = 100;
+  if (q.get('type') === 'feed') {
+    chart = tradecaml.candleChart(el, { datafeed: tradecaml.syntheticFeed(), symbol: 'POTASH', interval: '15m', theme: 'dark', renderer });
+    chart.addIndicator('ema', { period: 21 });
+    window.feedEvents = [];
+    chart.onFeedEvent(e => window.feedEvents.push(e));
+  } else if (candles) {
+    const time = new Float64Array(n), open = new Float64Array(n), high = new Float64Array(n),
+          low = new Float64Array(n), close = new Float64Array(n), volume = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const o = p; p *= Math.exp((Math.random() - 0.5) * 0.004);
+      time[i] = 1700000000 + i * 60; open[i] = o; close[i] = p;
+      high[i] = Math.max(o, p) * (1 + Math.random() * 0.001);
+      low[i] = Math.min(o, p) * (1 - Math.random() * 0.001);
+      volume[i] = Math.round(500 + Math.random() * 1500);
+    }
+    chart = tradecaml.candleChart(el, { time, open, high, low, close, volume, name: 'SMOKE', theme: 'dark', renderer });
+    chart.appendBar(time[n - 1] + 60, p, p * 1.001, p * 0.999, p * 1.0005, 800);
+    chart.tick(p * 1.002, 25);
+    chart.addIndicator('ema', { period: 21 });
+    const rsi = chart.addIndicator('rsi', { period: 14 });
+    chart.addIndicator('macd');
+    chart.removeIndicator(rsi);
+  } else {
+    const x = new Float64Array(n), y = new Float64Array(n);
+    for (let i = 0; i < n; i++) { x[i] = 1700000000 + i * 60; p *= Math.exp((Math.random() - 0.5) * 0.004); y[i] = p; }
+    chart = tradecaml.lineChart(el, { x, y, name: 'SMOKE', theme: 'dark', renderer });
+    chart.append(x[n - 1] + 60, p * 1.001);
+    chart.setLast(p * 1.002);
+  }
+  if (q.get('type') !== 'feed') chart.setDrawings('hline 0 ' + p + ' 0 ' + p + '\ntrend ' + (1700000000 + (n - 80) * 60) + ' ' + p * 0.99 + ' ' + (1700000000 + (n - 10) * 60) + ' ' + p * 1.01);
+  window.smoke = { ok: true, version: tradecaml.version, chart, drawings: chart.getDrawings() };
+</script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+; Bonsai example app. Build from the repo root:
+;   bonsai/build.sh   ->  serve _build/default/bonsai/example
+(executable
+ (name main)
+ (modes js)
+ (enabled_if (= %{env:TRADECAML_BONSAI=0} 1))
+ (libraries tradecaml tradecaml_web tradecaml_bonsai bonsai_web)
+ (preprocess
+  (pps ppx_jane bonsai.ppx_bonsai)))
+
+(rule
+ (alias example)
+ (enabled_if (= %{env:TRADECAML_BONSAI=0} 1))
+ (deps index.html main.bc.js)
+ (action (progn)))

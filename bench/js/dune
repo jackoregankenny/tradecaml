@@ -1,0 +1,8 @@
+; The native benchmark compiled to JavaScript, run with: node bench_js.bc.js
+(copy_files# ../bench.ml)
+
+(executable
+ (name bench)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml unix js_of_ocaml))

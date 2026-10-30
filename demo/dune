@@ -1,0 +1,11 @@
+(executable
+ (name main)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web))
+
+
+(rule
+ (alias demo)
+ (deps index.html main.bc.js)
+ (action (progn)))

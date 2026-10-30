@@ -1,0 +1,36 @@
+(** Bar chart styles, as on TradingView, and the derived series some of
+    them draw.
+
+    Candles, hollow candles and OHLC bars draw the bars themselves through a
+    {!Candles.layout}. Heikin-Ashi draws candles of derived bars; line, area
+    and baseline draw the closes. The derived series follow the source
+    incrementally: a live tick recomputes one bar. *)
+
+type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline
+
+val all : t list
+val name : t -> string
+(** ["candles"], ["hollow"], ["bars"], ["heikin-ashi"], ["line"], ["area"], ["baseline"] *)
+
+val label : t -> string
+val of_name : string -> t option
+
+val layout : t -> Candles.layout
+(** How {!Candles} draws each bar in this style ([Hidden] for line styles,
+    which keep only the volume bars). *)
+
+(** {2 Derived series} *)
+
+type derived
+
+val derived : unit -> derived
+
+val closes : derived -> Bars.t -> Series.t
+(** The closes as an indexed series (for line, area and baseline), brought
+    up to date with the bars. *)
+
+val heikin_ashi : derived -> Bars.t -> Bars.t
+(** Heikin-Ashi bars, brought up to date: close = (O + H + L + C) / 4,
+    open = midpoint of the previous HA open and close (the first bar's
+    (O + C) / 2), high and low widened to include them. Same times and
+    volumes as the source. *)

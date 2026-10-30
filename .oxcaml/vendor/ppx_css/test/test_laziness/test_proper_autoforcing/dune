@@ -1,0 +1,5 @@
+(library
+ (name test_proper_autoforcing)
+ (libraries test_setup_lib)
+ (preprocess
+  (pps ppx_jane ppx_css)))
