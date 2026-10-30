@@ -350,8 +350,8 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 
 ## Known gaps
 
-- The Bonsai component wraps the line chart only. Candles and indicators aren't
-  exposed there yet.
+- The Bonsai component takes lines or bars and a bar style. Indicators, drawings
+  and feeds aren't exposed there yet.
 - Adding an indicator computes it over all the bars in one go: up to ~70 ms per
   indicator for 1M bars in the browser, a visible hitch. It could be spread over
   idle time.

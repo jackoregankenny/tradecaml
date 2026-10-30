@@ -11,8 +11,11 @@ let component graph =
   Tradecaml_bonsai.component ~theme ~on_hover:set_hovered data
 ```
 
-- `Data.t` is a snapshot (series + version). A `Series.t` is mutable and large,
-  so to change the data you mutate the series and publish `Data.of_series series`.
+- `Data.t` is a snapshot (data + version). Series and bars are mutable and large,
+  so to change the data you mutate them and publish `Data.of_series series` or
+  `Data.of_bars bars`.
+- `~style` sets the chart type for bars (candles, hollow, bars, Heikin-Ashi, line,
+  area, baseline) and can change at any time.
   The chart redraws, recomputes only the LOD columns that changed, and keeps
   following the latest point if it was on screen.
 - `on_hover` receives `Some index` under the crosshair and `None` when the
@@ -37,6 +40,6 @@ python3 -m http.server 8767 --directory _build/default/bonsai/example
 The example executable only builds when `TRADECAML_BONSAI=1` is set (which
 `bonsai/build.sh` does), so a plain `dune build` doesn't spend time on its bundle.
 
-The example has a theme toggle, live data from a Bonsai clock, and a readout
+The example has a chart type switcher, a theme toggle, live data from a Bonsai clock, and a readout
 that follows the crosshair. Its bundle is ~1.3 MB (410 KB gzip), almost all of
 it Core and Bonsai.
