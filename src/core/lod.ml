@@ -79,6 +79,28 @@ let search xs key lo hi =
   done;
   !lo
 
+(* The same search, for a bin that probably ends about [hint] points after
+   [lo], as uniformly spaced data does: probe there and gallop outwards. *)
+let search_near xs key lo hi hint =
+  let p = Int.min hi (lo + hint) in
+  if p < hi && Column.get xs p < key.v then begin
+    let a = ref (p + 1) and step = ref 1 in
+    while !a + !step < hi && Column.get xs (!a + !step) < key.v do
+      a := !a + !step + 1;
+      step := 2 * !step
+    done;
+    search xs key !a (Int.min hi (!a + !step))
+  end
+  else begin
+    let b = ref p and a = ref (p - 1) and step = ref 1 in
+    while !a >= lo && Column.get xs !a >= key.v do
+      b := !a;
+      a := !a - !step;
+      step := 2 * !step
+    done;
+    search xs key (Int.max lo (!a + 1)) !b
+  end
+
 let ensure_bins o nb =
   if Array.length o.bnd' < nb + 1 then begin
     let cap = nb + 1 + (nb / 2) in
@@ -121,7 +143,8 @@ let rebuild_bins o (s : Series.t) ~nb =
         else Array.unsafe_get bnd j
       in
       key.v <- (k +. 1.) *. w;
-      let stop = search xs key start len in
+      let hint = if j = 0 then 1 else start - Array.unsafe_get bnd (j - 1) in
+      let stop = search_near xs key start len hint in
       Array.unsafe_set bnd j start;
       Array.unsafe_set bnd (j + 1) stop;
       (* Extrema are only used for bins of four or more points. *)
@@ -277,7 +300,7 @@ let compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o
           if y = y then vert o cx y else gap o
         end
         else begin
-          Series.minmax s first (last + 1) mm;
+          Series.minmax_group s start k mm;
           if mm.lo > mm.hi then gap o
           else begin
             let fy = Column.get ys first and ly = Column.get ys last in

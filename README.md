@@ -379,9 +379,11 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - Growing to 10M bars still has occasional slow appends (worst seen 17 ms natively,
   81 ms in Node, down from 172 ms natively), from allocating chunks and the GC
   rather than from copying.
-- Chunked reads add one indirection: line-chart and indicator-line frames cost
-  roughly 1.3-2x what they did on flat arrays, on a noisy laptop. They're still
-  well under a millisecond when panning.
+- Chunked reads add one indirection. Ten indicator lines panning over 1M bars take
+  about 0.28 ms (p50), against 0.18 ms measured on flat arrays in an earlier run.
+  Zooming no longer pays for it: scanning a chunk at a time, galloping to bin
+  edges and reading aligned groups straight from the pyramid took a line-chart
+  zoom sweep from 1.76 to 1.01 ms and ten lines from 0.44 to 0.29 ms.
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.

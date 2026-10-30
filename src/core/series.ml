@@ -145,6 +145,15 @@ let minmax t i j r =
   let o = origin t in
   Pyramid.minmax t.pyr t.ys (o + Int.max 0 i) (o + Int.min t.len j) r
 
+(* Extrema over [i, i + 2^bits), clipped to the series. A range that matches
+   a pyramid entry is one read; a series created after history arrived may
+   not be aligned with the bars' groups, and then this is a plain [minmax]. *)
+let minmax_group t i bits r =
+  let p = origin t + i and size = 1 lsl bits in
+  if bits >= 4 && i >= 0 && i + size <= t.len && p land (size - 1) = 0 then
+    Pyramid.minmax_entry t.pyr p bits r
+  else minmax t i (i + size) r
+
 (* First index in [lo, hi) whose x is >= v, or hi. *)
 let lower_bound t v lo hi =
   let lo = ref lo and hi = ref hi in

@@ -24,6 +24,14 @@ val raw : t -> int -> float
 
 val raw_set : t -> int -> float -> unit
 
+val chunk : t -> int -> Float.Array.t
+(** The chunk holding a physical position, for reading a range in tight
+    loops: the position is at {!offset} in it, and it holds {!chunk_size}
+    values. *)
+
+val offset : t -> int -> int
+val chunk_size : t -> int
+
 val reserve : t -> int -> unit
 (** Make logical indices [\[0, n)] writable. *)
 

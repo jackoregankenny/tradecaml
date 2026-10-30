@@ -24,6 +24,9 @@ let[@inline] raw c p =
 let[@inline] raw_set c p v =
   Float.Array.unsafe_set (Array.unsafe_get c.dir ((p asr c.bits) + c.base)) (p land c.mask) v
 
+let[@inline] chunk c p = Array.unsafe_get c.dir ((p asr c.bits) + c.base)
+let[@inline] offset c p = p land c.mask
+let[@inline] chunk_size c = c.mask + 1
 let[@inline] get c i = raw c (i + c.origin)
 let[@inline] set c i v = raw_set c (i + c.origin) v
 
