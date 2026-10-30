@@ -43,10 +43,16 @@ let level t l =
 
 (* NaN never wins a comparison, so missing values are skipped. *)
 let scan_into ys i j r =
-  for p = i to j - 1 do
-    let v = Column.raw ys p in
-    if v < r.lo then r.lo <- v;
-    if v > r.hi then r.hi <- v
+  let p = ref i in
+  while !p < j do
+    let chunk = Column.chunk ys !p and off = Column.offset ys !p in
+    let n = Int.min (j - !p) (Column.chunk_size ys - off) in
+    for q = off to off + n - 1 do
+      let v = Float.Array.unsafe_get chunk q in
+      if v < r.lo then r.lo <- v;
+      if v > r.hi then r.hi <- v
+    done;
+    p := !p + n
   done
 
 let take lv e r =
@@ -133,6 +139,13 @@ let minmax t ys i j r =
       incr l
     done
   end
+
+(* Extrema of the one entry covering [p, p + 2^bits): p must be a multiple
+   of 2^bits, bits >= block_bits, and the range must lie in the column. *)
+let minmax_entry t p bits r =
+  r.lo <- infinity;
+  r.hi <- neg_infinity;
+  take t.levels.(bits - block_bits) (p asr bits) r
 
 let footprint t =
   let f = ref 0 in

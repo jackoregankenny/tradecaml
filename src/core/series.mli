@@ -66,6 +66,10 @@ val minmax : t -> int -> int -> range -> unit
 (** [minmax t i j r] sets [r] to the extrema of y over indices [\[i, j)],
     skipping NaN. Empty ranges give [lo = infinity], [hi = neg_infinity]. *)
 
+val minmax_group : t -> int -> int -> range -> unit
+(** [minmax_group t i bits r] is [minmax t i (i + 2^bits) r], in one read
+    when the range is aligned with the series' pyramid. *)
+
 val lower_bound : t -> float -> int -> int -> int
 (** First index in [\[lo, hi)] with x >= v, or [hi]. *)
 

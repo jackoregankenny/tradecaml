@@ -39,7 +39,7 @@ let compute s (v : View.t) (r : View.rect) ~group ~origin o =
       for j = j0 to j1 do
         let start = (j lsl k) - origin in
         let first = Int.max 0 start and last = Int.min (n - 1) (start + g - 1) in
-        Series.minmax s first (last + 1) mm;
+        Series.minmax_group s start k mm;
         if mm.lo <= mm.hi then begin
           let value = if Float.abs mm.hi >= Float.abs mm.lo then mm.hi else mm.lo in
           let c =
