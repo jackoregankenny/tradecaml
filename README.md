@@ -1,0 +1,370 @@
+# tradecaml
+
+A fast time-series chart in OCaml, aiming to be an open TradingView
+alternative. It draws candlesticks over a volume pane, with indicators over
+the price or in panes of their own, or a line. It stays at 120 FPS with a
+million or more bars or points, live updates included.
+
+The library ships as **117 KB raw / 45 KB gzip / 40 KB brotli** (uPlot is ~21 KB
+gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
+| `src/web` (`tradecaml.web`) | js_of_ocaml: `Chart` (public widget), `Jsx` (FFI on runtime primitives). `Gpu` and `C2d` are private. |
+| `src/js` | JS entry point, built into `dist/tradecaml.js` |
+| `demo/` | Demo page with HUD, scripted benchmark and `window.tradecamlProfile` |
+| `bench/` | Native engine benchmark, the same code compiled to JS (`bench/js`), and `compare/` against uPlot 1.6.31 and Lightweight Charts 4.2.3 |
+| `test/` | Property tests (qcheck) |
+| `bonsai/` | Optional Bonsai v0.18 component (`tradecaml.bonsai`) and example app. See [bonsai/README.md](bonsai/README.md) |
+
+## Using it
+
+OCaml (js_of_ocaml):
+
+```ocaml
+let chart = Chart.create_candles ~parent ~name:"ZC1! · 1m" (Bars.of_arrays ~time ~open_ ~high ~low ~close ~volume) in
+Chart.tick chart ~price ~volume                                   (* a trade in the forming bar *)
+Chart.append_bar chart ~time ~open_ ~high ~low ~close ~volume     (* the next bar *)
+let rsi = Chart.add_indicator chart (Rsi 14) in                   (* a pane of its own *)
+ignore (Chart.add_indicator chart (Ema 50));                      (* over the price *)
+Chart.remove_indicator chart rsi
+
+let chart = Chart.create ~parent ~theme:Theme.dark (Series.of_arrays xs ys) in
+Chart.append chart x y   (* the view follows the latest point *)
+```
+
+Candles sit on a bar-index axis, as on TradingView: bar `i` is drawn at x = `i`,
+so nights, weekends and holidays take no space, and times only label the axis.
+Labels still fall on calendar boundaries (a day tick after a weekend reads
+Monday's date). The chart opens on the last 150 bars (`?visible_bars`).
+Double-click or Home returns there. Fit shows everything.
+
+**Indicators and panes.** SMA, EMA, Bollinger bands and VWAP draw over the
+price, and the price scale stretches to keep them in view. RSI and MACD each
+get a pane under the volume. Panes share the time axis and crosshair. Each has
+its own autoscaled y axis (RSI is fixed at 0–100 with a shaded 30–70 band) and
+legend, and you drag the line between two panes to resize them. Definitions
+follow TradingView's defaults:
+- EMAs are seeded with an SMA.
+- RSI uses Wilder smoothing.
+- Bollinger bands use the population standard deviation.
+- VWAP restarts every UTC day.
+
+Indicators are for candle charts only.
+
+**Price scales.** The four TradingView modes:
+- **Regular.**
+- **Logarithmic:** equal percentage moves take equal height.
+- **Percent:** change since the first visible bar, re-based as you pan.
+- **Indexed to 100:** the same, with that bar at 100.
+
+Toggle them with the `%`, `log` and `A` (autoscale) buttons in the corner under
+the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
+- Only log changes the geometry. Prices are mapped through `ln` as candles,
+  lines and overlays are drawn. The cached M4 columns hold raw values, so switching
+  modes keeps the cache.
+- Percent and indexed relabel a linear axis.
+- Property tests check that every drawing path gives the same rectangles and
+  points in log mode as it does for log-transformed data on a linear scale.
+
+**Bar styles.** Candles, hollow candles, bars (OHLC), Heikin Ashi, line,
+area and baseline, as in TradingView's style menu (`Chart.set_chart_style`,
+JS `setStyle("heikin-ashi")`).
+- **Hollow candles** are coloured against the previous close and hollow when
+  close > open.
+- **Bars** have open and close ticks.
+- **Heikin-Ashi** draws candles of derived bars. They're kept in step
+  incrementally (a tick recomputes one bar) and checked against the definition
+  after random appends, ticks, edits and prepends.
+- **Line, area and baseline** draw the closes with the candle-grouped line LOD,
+  and autoscale to the closes. Baseline splits at the middle of the price pane,
+  each side filled towards the base.
+- **Shared by every style:** volume, indicators, drawings, price scales and
+  feeds. The candle frame path still allocates nothing.
+
+**Data feeds.** A candle chart can take its bars from a feed, by symbol and
+interval (1m 5m 15m 30m 1H 4H D W), much like a TradingView datafeed.
+- **What a feed does:** it answers two callbacks. `history` returns the `count`
+  bars before a time (`Infinity` for the latest); fewer than `count` means there
+  is no more. `subscribe` delivers live trades and returns its unsubscribe
+  function.
+- **The session** (`Feed.session`, headless and tested):
+  - loads the latest 2,000 bars;
+  - pages in older history whenever the view comes within a screen of the left
+    edge, keeping the same bars on screen;
+  - drops answers that arrive after you've switched symbol or interval;
+  - folds live trades into the forming bar.
+- **What carries over when history is added:** indicators recompute and candle
+  caches rebuild. Drawings stay put because they are anchored in time.
+- **Synthetic feed:** `Feed.synthetic` (JS `tradecaml.syntheticFeed()`) is a
+  deterministic feed with fictional agrichem symbols for demos and tests. It is
+  not market data.
+
+```js
+const chart = tradecaml.candleChart(el, {
+  datafeed: {
+    history(symbol, interval, before, count, done) { fetchBars(...).then(done) },  // done({time, open, high, low, close, volume})
+    subscribe(symbol, interval, onTrade) { const ws = ...; return () => ws.close() },  // onTrade(time, price, volume)
+  },
+  symbol: "UREA", interval: "15m" });
+chart.setSymbol("DAP"); chart.setInterval("1H"); chart.onFeedEvent(e => ...);  // loading, loaded, prepended, live
+```
+
+**Drawing tools.** Trend line, ray, horizontal and vertical line, rectangle and
+Fibonacci retracement (0 to 1, with labelled levels).
+- **Placing:** arm a tool, then click once (horizontal/vertical) or twice on the
+  price pane. The tool disarms after one drawing.
+- **Editing:** click a drawing to select it, drag a handle to move one anchor, or
+  drag the body to move it whole bars at a time. Delete removes it and Escape
+  cancels.
+- **Magnet:** snaps prices to the bar's open, high, low or close.
+- **Anchors** are (time, price), as on TradingView. A drawing stays on its bars
+  when history is loaded on the left, and can extend past the last bar.
+- **Saving:** drawings serialise to a line-per-drawing text format
+  (`Drawing.to_string` / `of_string`, JS `getDrawings` / `setDrawings`). The demo
+  keeps them in localStorage.
+- **Where the code lives:** geometry, hit-testing, snapping and serialisation are
+  in core with property tests; the chart only routes input and paints. The
+  library has no toolbar of its own: the demo's left strip is plain HTML calling
+  `Chart.set_tool` (JS `setTool`).
+
+```ocaml
+Chart.set_tool chart (Some Drawing.Fib);
+Chart.set_on_drawings_change chart (fun () -> save (Drawing.to_string (Chart.drawings chart)))
+```
+
+JavaScript:
+
+```html
+<script src="tradecaml.js"></script>
+<script>
+  const candles = tradecaml.candleChart(el, { time, open, high, low, close, volume, name: "ZC1!" });
+  candles.tick(price, volume); candles.appendBar(time, open, high, low, close, volume);
+  candles.setData({ time, open, high, low, close, volume }); candles.reset(); candles.fit();
+  const id = candles.addIndicator("macd", { fast: 12, slow: 26, signal: 9 });  // sma ema bb rsi macd vwap
+  candles.removeIndicator(id);
+
+  const chart = tradecaml.lineChart(el, { x, y, theme: "dark", renderer: "webgpu", name: "BTC" });
+  chart.append(x, y); chart.setLast(y); chart.setData(x, y); chart.fit(); chart.setTheme("light");
+</script>
+```
+
+## How it stays fast
+
+- **Viewport only.** Binary search finds the visible index range, so cost is set
+  by screen width, not dataset size.
+- **M4 level of detail.** When more than 2 points share a pixel column, the column
+  is reduced to first/min/max/last, which looks the same as drawing every point.
+- **Cached columns.** Column bins are pinned in data space, so their contents
+  depend only on zoom, not on where the view is. They're cached between frames:
+  panning only computes the columns scrolling into view, and appends/edits
+  recompute only the columns they touch (`Series` keeps a ring of recent edit
+  positions). A property test checks the cached result equals a from-scratch one
+  after random pans, zooms, resizes, appends and edits.
+- **Min/max pyramid.** Range extrema take O(log n), and appends or edits update
+  O(log n) summaries. Live data never triggers a rebuild. Bars keep one each over
+  high, low and volume for autoscaling.
+- **Merged candles.** When candles would be narrower than ~2.5 CSS px, groups of
+  2, 4, 8… bars become one candle (first open, highest high, lowest low, last
+  close, summed volume). Groups are pinned to multiples of their size, so panning
+  never reshuffles them. Each level is built from the one below and cached. A live
+  tick recomputes one group per level, and a property test checks cached levels
+  against a fresh build. Only ~150–450 candles are ever drawn, so a candle frame
+  is cheaper than a line frame.
+- **Incremental indicators.** Each output is a bar-indexed `Series`. All indexed
+  series share one x column, so an output costs only its values. A live tick
+  recomputes one value per output, from where the bars changed. A full
+  computation writes straight into the arrays and rebuilds the min/max summaries
+  in one pass. Property tests check every indicator against a from-scratch
+  definition, before and after random appends, ticks and edits.
+- **Indicator lines follow the candles.** On a candle chart an indicator line is
+  drawn one first/min/max/last stroke per candle group, not per pixel column. That
+  is ≤ ~450 strokes from O(log n) range queries, with nothing to cache, so zooming
+  costs the same as panning.
+- **Rectangles, not paths.** Wicks, bodies and volume bars are pixel-snapped
+  rectangles from the core. WebGPU draws them as one instanced quad each, with a
+  scissor per pane. Canvas 2D fills one path per colour.
+- **Allocation-free frame path.** Floats never cross a non-inlined call in the LOD
+  or candle loops (they would be boxed). Line frames allocate 16 words natively and
+  candle frames 0; both allocate nothing in JS, whatever the dataset size.
+- **Layered, on-demand redraw.** Background/axes, series, and crosshair are
+  separate canvases. Moving the mouse redraws only the overlay. An idle chart does
+  nothing.
+- **No per-frame string building.** Colour/font strings are built once per
+  theme/DPR, label widths are cached, and price labels are reformatted only when
+  the ticks change.
+- **GPU lines.** Each segment is an instanced quad shaded with an analytic capsule
+  distance (round joins, exact anti-aliasing). MAX blending prevents
+  double-darkening; the fill goes underneath with destination-over blending.
+
+## Keeping it tiny
+
+Two rules, enforced by `scripts/bundle.sh` (it fails the build if either is broken):
+
+1. **No Printf/Format** in `src/`. Printf adds ~40 KB raw. Use `Text.fixed` /
+   `Text.number` and `^`. The `Js_of_ocaml` library is not linked for the same
+   reason: its exception printers pull in Printf. `Jsx` declares the runtime
+   primitives directly.
+2. **No polymorphic comparison** in `src/`. `Stdlib.max`/`min`/`compare` and `=`
+   on variants link `caml_compare`, which drags in int64/bigarray/marshal runtime
+   (+14 KB raw for a single stray `max`). Use `Int.max`, `Float.min`,
+   `String.equal`, or `match`.
+
+## Build and run
+
+The toolchain is [OxCaml](https://oxcaml.org), Jane Street's OCaml 5.2 branch.
+It lives in a project-local switch under `.oxcaml/`, and the scripts select it
+themselves. One-time setup:
+
+```
+cd .oxcaml
+ac_cv_func_pipe2=no opam switch create . --packages=ocaml-variants.5.2.0+ox \
+  --repos ox=git+https://github.com/oxcaml/opam-repository.git,default
+eval $(opam env --switch=. --set-switch)
+opam pin add -y --kind=path ppx_css vendor/ppx_css     # see "ppx_css" below
+brew install gmp pkgconf libffi openssl@3 zlib         # Bonsai depexts
+OPAMJOBS=4 OPAMSOLVERTIMEOUT=900 taskpolicy -b opam install dune js_of_ocaml \
+  js_of_ocaml-compiler js_of_ocaml-ppx qcheck-core bonsai_web
+cd ..
+```
+
+Then:
+
+```
+scripts/build.sh @demo                                    # cool build (see below)
+python3 -m http.server 8765 --directory _build/default   # demo at /demo/index.html
+scripts/bundle.sh                                         # dist/tradecaml.js + size guard
+```
+
+Demo URL params: `n`, `renderer=webgpu|canvas`, `theme=dark|light`, `bench=1`.
+
+**Cool builds.** `scripts/build.sh`, `scripts/bundle.sh` and `bonsai/build.sh` run
+dune with `taskpolicy -b` (macOS background priority, efficiency cores only) and
+2 jobs, so builds are slower but the laptop stays cool. `JOBS=N` overrides the
+job count. For opam installs, use `OPAMJOBS=1 taskpolicy -b opam install ...`.
+
+**pipe2.** On a Mac whose Xcode SDK is newer than the running macOS (here SDK 27,
+macOS 26.6), OCaml's configure enables `pipe2`. The OS doesn't have it, so the
+weak symbol is null, and dune (parallel builds), ocamlbuild and topkg segfault.
+Build the compiler with `ac_cv_func_pipe2=no` (as above). For an existing switch,
+run `ac_cv_func_pipe2=no opam reinstall ocaml-variants` (`ocaml-compiler` on
+upstream OCaml switches). Check with
+`grep PIPE2 $(ocamlfind ocamlc -where)/caml/s.h`, which should print `#undef`.
+
+**ppx_css.** `bonsai_web` v0.18~preview.130.106 fails to build under dune 3.24.
+Its `css_inliner` derives module names from its argument, which dune now passes
+as `./name.css`, so it emits `include ./name__generated`.
+`.oxcaml/vendor/ppx_css` is the same release with one change: `Filename.basename`
+at that spot.
+
+## Tests and benchmarks
+
+```
+scripts/build.sh ./test/test_core.exe && ./_build/default/test/test_core.exe
+scripts/build.sh bench/bench.exe bench/js/bench.bc.js
+./_build/default/bench/bench.exe 1000000          # native
+node _build/default/bench/js/bench.bc.js 1000000  # same code via js_of_ocaml on V8
+```
+
+Engine per frame (autoscale + LOD), 1M points, 3000-device-px plot, M4 Pro,
+median of three runs:
+
+| Case | Native p50 / p99 | JS (Node) p50 / p99 |
+|---|---|---|
+| Panning, all 1M points in view | 0.032 / 0.056 ms | 0.039 / 0.12 ms |
+| Panning, 10% in view | 0.039 / 0.067 ms | 0.046 / 0.11 ms |
+| Append + set_last + update | 0.038 / 0.067 ms | 0.045 / 0.12 ms |
+| Zoom sweep (new column width every frame) | 0.34 / 0.73 ms | 0.39 / 1.05 ms |
+
+These were measured on OCaml 5.3. On OxCaml the native times match, and an
+update allocates 16 words instead of 29. The Node times are within run-to-run
+noise (js_of_ocaml 6.3.2+ox rather than 6.5).
+
+Column caching made panning and live updates ~8–10× faster. Zooming can't reuse
+columns and costs about the same as before.
+
+Candles per frame (autoscale + geometry), 1M one-minute bars with weekends
+skipped, 3000 × 1400 device-px plot with a 20% volume pane, single run:
+
+| Case | Native p50 / p99 | JS (Node) p50 / p99 |
+|---|---|---|
+| Panning, all 1M bars in view (merged ×4096) | 0.004 / 0.006 ms | 0.018 / 0.074 ms |
+| Panning, last 150 bars | 0.003 / 0.004 ms | 0.014 / 0.044 ms |
+| Panning, last 2000 bars (merged ×8) | 0.005 / 0.010 ms | 0.021 / 0.037 ms |
+| Zoom sweep (level changes) | 0.007 / 0.016 ms | 0.034 / 0.093 ms |
+| Live tick, new bar every 10 frames | 0.003 / 0.004 ms | 0.013 / 0.036 ms |
+
+Indicators over the same 1M bars, single run:
+
+| | Native | JS (Node) |
+|---|---|---|
+| Full computation (when added or data replaced) | SMA 8, EMA 7, BB 35, VWAP 14, RSI 19, MACD 27 ms | 19, 15, 68, 23, 48, 57 ms |
+| All six on a live tick, p50 / p99 | 0.001 / 0.003 ms | 0.004 / 0.048 ms |
+| Their 10 lines, panning all bars, p50 / p99 | 0.08 / 0.13 ms | 0.22 / 0.37 ms |
+| Their 10 lines, zoom sweep, p50 / p99 | 0.12 / 0.37 ms | 0.27 / 0.64 ms |
+
+In the browser with SMA, EMA, RSI and MACD over 1M bars (Canvas 2D, all bars
+in view), a whole frame takes 0.6 / 0.8 / 1.5 ms p50/p95/p99 panning and
+0.6 / 1.0 / 1.3 ms zooming.
+
+Building every merged level for 1M bars costs 11 ms natively and 38 ms in Node,
+once. The chart does it in an idle callback right after loading, so the first
+zoom-out doesn't stutter. In the browser at 1280 × 800 @2×, a full candle pan
+frame (geometry, axes, overlay and Canvas 2D drawing) is 0.3 / 0.6 / 1.0 ms
+p50/p95/p99.
+
+In the page, `tradecamlProfile(600, 'pan' | 'zoom' | 'crosshair' | 'engine')` runs
+frames synchronously and returns a per-layer breakdown. It works in hidden tabs
+and in CI, but measures CPU work only.
+
+Real frame rates need a visible window on the 120 Hz display. Open each page
+and it runs itself:
+
+- `demo/index.html?bench=1` (tradecaml candles, WebGPU), `...&renderer=canvas`, and
+  `...&type=line` for the line chart
+- `bench/compare/index.html?lib=uplot&bench=1`
+- `bench/compare/index.html?lib=lwc&bench=1`
+
+Each runs five 4 s phases (pan with everything in view, pan with 10% in view,
+zoom, crosshair sweep, live append every frame). Each phase reports FPS,
+p50/p95/p99 work, frame interval, and slow frames. Results are also left in
+`window.tradecamlBench` / `window.compareBench`.
+
+## Known gaps
+
+- The Bonsai component wraps the line chart only. Candles and indicators aren't
+  exposed there yet.
+- Adding an indicator computes it over all the bars in one go: up to ~70 ms per
+  indicator for 1M bars in the browser, a visible hitch. It could be spread over
+  idle time.
+- Indicator settings are fixed at creation; to change a period, remove the
+  indicator and add it again. There's no settings UI or drawing tools yet.
+- Pane sizes aren't saved, and panes can't be reordered or moved to another pane.
+- Loading older history onto a large dataset is O(n). The columns are copied
+  and every indicator recomputes from the first bar. A 2,000-bar page onto 1M
+  loaded bars costs ~66 ms natively and ~360 ms in the browser; at typical feed
+  sizes (tens of thousands of bars) it's a few ms. Chunked storage would make the
+  copy O(page).
+- Feeds have no symbol search UI, no error or retry handling, and no
+  exchange-session awareness: a feed's times are taken as they come.
+- The baseline level sits at 50% of the pane and can't be dragged yet. Line
+  styles have no crosshair dot on the close.
+- Drawings have one style: no colours, widths, text or alerts yet. There is no
+  undo. Channels, pitchforks, text and measuring tools are still to come. Drawings
+  live on the price pane only.
+- Indicator panes always autoscale on a regular scale (no log or percent there),
+  and indexed-to-100 has no corner button (API only).
+- Merged candle levels add ~45 MB per million bars, on top of the bars' own ~58 MB.
+- The uPlot / Lightweight Charts comparison covers lines only. A candle comparison
+  against Lightweight Charts is still to write.
+- No exchange calendars. The bar axis closes whatever gaps the bar times have,
+  but there's no session shading or holiday knowledge.
+- UTC only. No time zone support yet.
+- Arrays grow by doubling. At 10M points the copy costs about 18 ms in one frame.
+  Fix: chunked storage.
+- Zooming rebuilds every column. A coarser zoom level could be built by merging
+  cached columns when the width ratio is an integer.
+- No GPU timestamp queries yet, no visual regression tests, no exports.

@@ -1,0 +1,63 @@
+(* Histogram bars for an indexed series (e.g. the MACD histogram), drawn
+   in step with the candles: one bar per candle group, holding the group's
+   most extreme value, from the zero line. Rectangles use Candles' layout
+   and kinds (volume up for >= 0, volume down below). *)
+
+type out = { mutable rects : Float.Array.t; mutable n : int }
+
+let out () = { rects = Float.Array.create 2048; n = 0 }
+let rects o = o.rects
+let length o = o.n
+
+(* Float scalars kept out of closures so they aren't boxed. *)
+type geo = { mutable left : float; mutable x0 : float; mutable sx : float; mutable top : float;
+             mutable y1 : float; mutable sy : float }
+
+let geo = { left = 0.; x0 = 0.; sx = 0.; top = 0.; y1 = 0.; sy = 0. }
+let[@inline] py y = Float.round (geo.top +. ((geo.y1 -. y) *. geo.sy))
+let mm = Series.range ()
+
+let compute s (v : View.t) (r : View.rect) ~group o =
+  o.n <- 0;
+  let n = Series.length s in
+  if n > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0 then begin
+    let k = ref 0 in
+    while 1 lsl !k < group do incr k done;
+    let k = !k and g = Int.max 1 group in
+    let i0 = Int.max 0 (int_of_float (Float.floor (v.x0 -. 0.5)) + 1) in
+    let i1 = Int.min (n - 1) (int_of_float (Float.ceil (v.x1 +. 0.5)) - 1) in
+    if i0 <= i1 then begin
+      let j0 = i0 lsr k and j1 = i1 lsr k in
+      let need = (j1 - j0 + 1) * Candles.stride in
+      if need > Float.Array.length o.rects then o.rects <- Float.Array.create (need + (need / 2));
+      geo.left <- r.left; geo.x0 <- v.x0; geo.sx <- r.width /. (v.x1 -. v.x0);
+      geo.top <- r.top; geo.y1 <- v.y1; geo.sy <- r.height /. (v.y1 -. v.y0);
+      let bw = Float.max 1. (Float.floor (float_of_int g *. geo.sx *. 0.8)) in
+      let half = Float.floor ((bw -. 1.) /. 2.) in
+      let zero = py 0. in
+      let a = o.rects and m = ref 0 in
+      for j = j0 to j1 do
+        let first = j lsl k in
+        let last = Int.min (n - 1) (first + g - 1) in
+        Series.minmax s first (last + 1) mm;
+        if mm.lo <= mm.hi then begin
+          let value = if Float.abs mm.hi >= Float.abs mm.lo then mm.hi else mm.lo in
+          let c =
+            Float.floor (geo.left +. (((float_of_int (first + last) *. 0.5) -. geo.x0) *. geo.sx))
+          in
+          let y = py value in
+          let top = Float.min y zero and bot = Float.max y zero in
+          let bot = if bot -. top < 1. then top +. 1. else bot in
+          let p = !m * Candles.stride in
+          Float.Array.unsafe_set a p (c -. half);
+          Float.Array.unsafe_set a (p + 1) top;
+          Float.Array.unsafe_set a (p + 2) (c -. half +. bw);
+          Float.Array.unsafe_set a (p + 3) bot;
+          Float.Array.unsafe_set a (p + 4)
+            (if value >= 0. then Candles.kind_vol_up else Candles.kind_vol_down);
+          incr m
+        end
+      done;
+      o.n <- !m
+    end
+  end

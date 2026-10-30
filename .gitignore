@@ -1,0 +1,5 @@
+_build/
+_opam/
+.oxcaml/_opam/
+*.install
+dist/tradecaml.js

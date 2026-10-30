@@ -1,0 +1,4 @@
+(rule
+ (alias demo)
+ (deps index.html data.js harness.js)
+ (action (progn)))

@@ -1,0 +1,1185 @@
+open Tradecaml
+
+let naive_minmax ys i j =
+  let lo = ref infinity and hi = ref neg_infinity in
+  for k = i to j - 1 do
+    let v = ys.(k) in
+    if v < !lo then lo := v;
+    if v > !hi then hi := v
+  done;
+  (!lo, !hi)
+
+let series_of ys =
+  let s = Series.create ~capacity:1 () in
+  Array.iteri (fun i y -> Series.append s (float_of_int i) y) ys;
+  s
+
+let gen_ys = QCheck.(array_size Gen.(0 -- 700) (float_range (-1000.) 1000.))
+
+let minmax_matches_naive =
+  QCheck.Test.make ~count:500 ~name:"minmax = naive scan"
+    QCheck.(triple gen_ys nat_small nat_small)
+    (fun (ys, a, b) ->
+      let s = series_of ys and n = Array.length ys in
+      let i = if n = 0 then 0 else a mod (n + 1) in
+      let j = if n = 0 then 0 else i + (b * 7 mod (n - i + 1)) in
+      let r = Series.range () in
+      Series.minmax s i j r;
+      (r.lo, r.hi) = naive_minmax ys i j)
+
+let minmax_after_edits =
+  QCheck.Test.make ~count:300 ~name:"minmax stays correct after set_y"
+    QCheck.(pair gen_ys (list (pair nat_small (float_range (-5000.) 5000.))))
+    (fun (ys, edits) ->
+      QCheck.assume (Array.length ys > 0);
+      let s = series_of ys and n = Array.length ys in
+      List.iter
+        (fun (k, v) ->
+          let k = k mod n in
+          ys.(k) <- v;
+          Series.set_y s k v)
+        edits;
+      let r = Series.range () in
+      let ok = ref true in
+      for i = 0 to min n 40 do
+        for j = i to n do
+          if j mod 13 = 0 || j = n then begin
+            Series.minmax s i j r;
+            if (r.lo, r.hi) <> naive_minmax ys i j then ok := false
+          end
+        done
+      done;
+      !ok)
+
+let bounds_correct =
+  QCheck.Test.make ~count:500 ~name:"lower/upper bound"
+    QCheck.(pair (array_size Gen.(0 -- 200) (int_range 0 50)) (int_range (-5) 55))
+    (fun (xs, v) ->
+      Array.sort compare xs;
+      let s = Series.create () in
+      Array.iter (fun x -> Series.append s (float_of_int x) 0.) xs;
+      let n = Array.length xs and v' = float_of_int v in
+      let lb = Series.lower_bound s v' 0 n and ub = Series.upper_bound s v' 0 n in
+      let ok_lb = (lb = n || xs.(lb) >= v) && (lb = 0 || xs.(lb - 1) < v) in
+      let ok_ub = (ub = n || xs.(ub) > v) && (ub = 0 || xs.(ub - 1) <= v) in
+      ok_lb && ok_ub)
+
+(* Every reduced column must reproduce that column's true extent. *)
+let lod_preserves_extent =
+  QCheck.Test.make ~count:100 ~name:"LOD keeps each column's min/max"
+    QCheck.(pair (int_range 2000 20000) (int_range 50 400))
+    (fun (n, width) ->
+      let xs, ys = Gen.walk ~seed:(Int32.of_int (n + width)) n in
+      let s = Series.of_arrays xs ys in
+      let m = Model.create ~series:s () in
+      let plot = Model.plot m in
+      plot.width <- float_of_int width;
+      plot.height <- 300.;
+      Model.fit m;
+      Model.update m;
+      let o = Model.lod m in
+      let pts = Lod.points o in
+      (* Overall pixel extent of the polyline equals the extent of the data. *)
+      let lo = ref infinity and hi = ref neg_infinity in
+      for k = 0 to Lod.length o - 1 do
+        let y = Float.Array.get pts ((2 * k) + 1) in
+        if y < !lo then lo := y;
+        if y > !hi then hi := y
+      done;
+      let r = Series.range () in
+      Series.minmax s 0 n r;
+      let py y = View.py (Model.view m) plot y in
+      Lod.reduced o
+      && Float.abs (!lo -. py r.hi) < 1e-6
+      && Float.abs (!hi -. py r.lo) < 1e-6
+      && Lod.length o <= (4 * (width + 2)) + 2)
+
+(* The column cache must be invisible: after any sequence of pans, zooms,
+   resizes, appends and edits, a cached LOD equals one computed from scratch.
+   Pans move the view by multiples of 1/4 s so that, with x ~ 1.6e9, the
+   span stays bit-identical and both paths use exactly the same column
+   width. *)
+type op = Pan of int | Zoom of bool | Resize of int | Append of int | Set_last | Edit of int
+
+let gen_op =
+  QCheck.Gen.(
+    oneof_weighted
+      [ (6, map (fun k -> Pan k) (int_range (-4000) 4000));
+        (1, map (fun b -> Zoom b) bool);
+        (1, map (fun w -> Resize w) (int_range 80 900));
+        (3, map (fun k -> Append k) (int_range 1 100));
+        (2, return Set_last);
+        (1, map (fun i -> Edit i) nat) ])
+
+let show_op = function
+  | Pan k -> "pan " ^ string_of_int k | Zoom b -> if b then "zoom in" else "zoom out"
+  | Resize w -> "resize " ^ string_of_int w | Append k -> "append " ^ string_of_int k
+  | Set_last -> "set_last" | Edit i -> "edit " ^ string_of_int i
+
+let same_lod a b =
+  Lod.length a = Lod.length b
+  && Lod.reduced a = Lod.reduced b
+  &&
+  let pa = Lod.points a and pb = Lod.points b and ok = ref true in
+  for k = 0 to (2 * Lod.length a) - 1 do
+    if not (Float.equal (Float.Array.get pa k) (Float.Array.get pb k)) then ok := false
+  done;
+  !ok
+
+let lod_cache_is_invisible =
+  QCheck.Test.make ~count:150 ~name:"cached LOD = from-scratch LOD"
+    QCheck.(pair (int_range 3000 40000) (make ~print:(fun l -> String.concat "; " (List.map show_op l)) Gen.(list_size (int_range 1 40) gen_op)))
+    (fun (n, ops) ->
+      let xs, ys = Gen.walk ~seed:(Int32.of_int n) n in
+      let s = Series.of_arrays xs ys in
+      let m = Model.create ~series:s () in
+      let plot = Model.plot m in
+      plot.width <- 500.;
+      plot.height <- 300.;
+      Model.fit m;
+      let v = Model.view m in
+      (* Snap the view to quarter seconds so pans stay exact. *)
+      let snap x = Float.round (x *. 4.) /. 4. in
+      v.x0 <- snap v.x0;
+      v.x1 <- snap v.x1;
+      let r = Gen.rng 5l in
+      let fresh = Lod.out () in
+      let check op =
+        Model.update m;
+        Lod.compute s v plot fresh;
+        if same_lod (Model.lod m) fresh then true
+        else QCheck.Test.fail_reportf "differs after %s (reused %d)" (show_op op) (Lod.reused (Model.lod m))
+      in
+      Model.update m;
+      List.for_all
+        (fun op ->
+          (match op with
+          | Pan k -> View.pan_x v (float_of_int k *. 0.25)
+          | Zoom inn ->
+              View.zoom_x v ~anchor:((v.x0 +. v.x1) /. 2.) ~factor:(if inn then 0.8 else 1.25);
+              v.x0 <- snap v.x0;
+              v.x1 <- snap v.x1
+          | Resize w -> plot.width <- float_of_int w
+          | Append k ->
+              for _ = 1 to k do
+                Series.append s (Series.last_x s +. 60.) (Series.last_y s *. (1. +. (Gen.next r -. 0.5) *. 0.01))
+              done
+          | Set_last -> Series.set_last s (Series.last_y s *. (1. +. (Gen.next r -. 0.5) *. 0.02))
+          | Edit i -> Series.set_y s (i mod Series.length s) (Gen.next r *. 200.));
+          check op)
+        ops)
+
+(* Panning at a fixed zoom must actually hit the cache. *)
+let lod_cache_hits () =
+  let xs, ys = Gen.walk 200_000 in
+  let m = Model.create ~series:(Series.of_arrays xs ys) () in
+  let plot = Model.plot m in
+  plot.width <- 1000.;
+  plot.height <- 400.;
+  Model.fit m;
+  Model.update m;
+  Model.pan_px m 37.;
+  Model.update m;
+  let lod = Model.lod m in
+  assert (Lod.reduced lod);
+  assert (Lod.reused lod >= 950)
+
+let civil_roundtrip =
+  QCheck.Test.make ~count:2000 ~name:"civil date roundtrip"
+    QCheck.(int_range (-800_000) 800_000)
+    (fun d ->
+      let y, m, dd = Ticks.civil_of_days d in
+      Ticks.days_of_civil y m dd = d && m >= 1 && m <= 12 && dd >= 1
+      && dd <= Ticks.days_in_month y m)
+
+let numeric_ticks =
+  QCheck.Test.make ~count:1000 ~name:"numeric ticks inside range, evenly spaced"
+    QCheck.(triple (float_range (-1e6) 1e6) (float_range 1e-6 1e6) (int_range 2 20))
+    (fun (lo, span, count) ->
+      let t = Ticks.numeric ~lo ~hi:(lo +. span) ~count in
+      let v = t.values in
+      Array.for_all (fun x -> x >= lo -. 1e-9 *. Float.abs lo && x <= lo +. span +. 1e-9 *. Float.abs (lo +. span)) v
+      && Array.length v <= (2 * count) + 2)
+
+let time_ticks =
+  QCheck.Test.make ~count:500 ~name:"time ticks sorted, in range"
+    QCheck.(pair (float_range 0. 2e9) (float_range 10. 3e9))
+    (fun (x0, span) ->
+      let x1 = x0 +. span in
+      let t = Ticks.time ~x0 ~x1 ~px_per_sec:(1000. /. span) ~min_px:80. in
+      let ok = ref true in
+      Array.iteri
+        (fun i k ->
+          if k.Ticks.t < x0 || k.t > x1 then ok := false;
+          if i > 0 && k.t <= t.(i - 1).t then ok := false)
+        t;
+      !ok && Array.length t <= 40)
+
+(* Text.fixed must agree with Printf "%.*f" to within one unit in the last place:
+   near-half inputs can round either way once v *. 10^d loses precision. *)
+let fixed_matches_printf =
+  QCheck.Test.make ~count:5000 ~name:"Text.fixed = Printf %.*f"
+    QCheck.(pair (int_range 0 6) (float_range (-1e7) 1e7))
+    (fun (d, v) ->
+      let ours = Text.fixed d v and theirs = Printf.sprintf "%.*f" d v in
+      let theirs = if theirs = "-" ^ ours then ours else theirs in
+      ours = theirs
+      || Float.abs (float_of_string ours -. float_of_string theirs) <= 1.5 *. (10. ** float_of_int (-d))
+      || QCheck.Test.fail_reportf "v=%.17g ours=%s printf=%s" v ours theirs)
+
+
+(* ---- Bars and candles ---- *)
+
+let gen_bars = QCheck.(pair (int_range 1 3000) (int_range 0 1000))
+
+let naive_bars b i j =
+  let lo = ref infinity and hi = ref neg_infinity and vhi = ref neg_infinity in
+  for k = i to j - 1 do
+    lo := Float.min !lo (Bars.low b k);
+    hi := Float.max !hi (Bars.high b k);
+    vhi := Float.max !vhi (Bars.volume b k)
+  done;
+  (!lo, !hi, !vhi)
+
+let bars_ranges =
+  QCheck.Test.make ~count:200 ~name:"bars price/volume range = naive, after ticks and edits"
+    QCheck.(triple gen_bars (list (pair nat_small (float_range 50. 150.))) (int_range 0 30))
+    (fun ((n, seed), edits, ticks) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      List.iter
+        (fun (k, p) ->
+          let k = k mod n in
+          Bars.set b k ~open_:p ~high:(p +. 1.) ~low:(p -. 1.) ~close:p ~volume:(p *. 10.))
+        edits;
+      for t = 1 to ticks do
+        Bars.tick b ~price:(100. +. float_of_int (t mod 7) -. 3.) ~volume:5.
+      done;
+      let r = Pyramid.range () and ok = ref true in
+      for i = 0 to Int.min n 30 do
+        for j = i + 1 to n do
+          if j mod 17 = 0 || j = n then begin
+            let lo, hi, vhi = naive_bars b i j in
+            Bars.price_range b i j r;
+            if r.lo <> lo || r.hi <> hi then ok := false;
+            Bars.volume_range b i j r;
+            if r.hi <> vhi then ok := false
+          end
+        done
+      done;
+      !ok)
+
+(* A model over bars with every bar in view, on a plot narrow enough that
+   bars are merged. *)
+let candle_model b ~width =
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m and vol = Model.volume_plot m in
+  plot.width <- width;
+  plot.height <- 400.;
+  vol.top <- 410.;
+  vol.width <- width;
+  vol.height <- 80.;
+  Model.fit m;
+  m
+
+let candles_aggregate =
+  QCheck.Test.make ~count:150 ~name:"merged candles = naive aggregate of their group"
+    QCheck.(pair gen_bars (int_range 40 900))
+    (fun ((n, seed), width) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:(float_of_int width) in
+      Model.update m;
+      let o = Model.candles m in
+      let g = Candles.group o in
+      let ok = ref true in
+      for i = 0 to n - 1 do
+        if i mod 7 = 0 || i = n - 1 then begin
+          let first = i / g * g in
+          let last = Int.min (n - 1) (first + g - 1) in
+          let lo, hi, _ = naive_bars b first (last + 1) in
+          let vol = ref 0. in
+          for k = first to last do vol := !vol +. Bars.volume b k done;
+          if Candles.group_open o i <> Bars.open_ b first
+             || Candles.group_close o i <> Bars.close b last
+             || Candles.group_high o i <> hi || Candles.group_low o i <> lo
+             || Float.abs (Candles.group_volume o i -. !vol) > 1e-6 *. !vol
+          then ok := false
+        end
+      done;
+      !ok)
+
+let same_rects a b =
+  Candles.candle_rects a = Candles.candle_rects b
+  && Candles.volume_rects a = Candles.volume_rects b
+  &&
+  let ra = Candles.rects a and rb = Candles.rects b and ok = ref true in
+  for k = 0 to ((Candles.candle_rects a + Candles.volume_rects a) * Candles.stride) - 1 do
+    if Float.Array.get ra k <> Float.Array.get rb k then ok := false
+  done;
+  !ok
+
+type bar_op = Append | Tick | Edit of int | Pan of int | Zoom of bool
+
+let gen_bar_op =
+  QCheck.Gen.(
+    oneof_weighted
+      [ (3, return Append); (3, return Tick); (1, map (fun k -> Edit k) nat);
+        (2, map (fun k -> Pan (k - 40)) (int_range 0 80)); (1, map (fun b -> Zoom b) bool) ])
+
+let candle_cache_is_invisible =
+  QCheck.Test.make ~count:150 ~name:"cached candle levels = from-scratch candles"
+    QCheck.(pair gen_bars (make Gen.(list_size (int_range 1 60) gen_bar_op)))
+    (fun ((n, seed), ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:300. in
+      let r = Gen.rng 3l and fresh = Candles.out () in
+      let plot = Model.plot m in
+      let check op =
+        (match op with
+        | Append ->
+            let t = Bars.last_time b +. 60. and p = Bars.last_close b in
+            Model.append_bar m ~time:t ~open_:p ~high:(p +. Gen.next r) ~low:(p -. Gen.next r)
+              ~close:(p +. Gen.next r -. 0.5) ~volume:(1000. *. Gen.next r)
+        | Tick -> Model.tick m ~price:(Bars.last_close b +. Gen.next r -. 0.5) ~volume:3.
+        | Edit k ->
+            let k = k mod Bars.length b and p = 100. +. Gen.next r in
+            Bars.set b k ~open_:p ~high:(p +. 2.) ~low:(p -. 2.) ~close:(p +. 1.) ~volume:50.
+        | Pan k -> Model.pan_px m (float_of_int k *. 7.)
+        | Zoom inn -> Model.zoom_x_at m ~px:(plot.width *. 0.7) ~factor:(if inn then 0.5 else 2.));
+        Model.update m;
+        Candles.compute b (Model.view m) ~price:plot ~volume:(Model.volume_plot m) ~min_px:3.
+          ~wick:1. fresh;
+        same_rects (Model.candles m) fresh
+      in
+      List.for_all check ops)
+
+let candle_rects_well_formed =
+  QCheck.Test.make ~count:150 ~name:"candle rects: positive size, inside the plot horizontally"
+    QCheck.(triple gen_bars (int_range 40 1200) (int_range 0 100))
+    (fun ((n, seed), width, zoom) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:(float_of_int width) in
+      Model.zoom_x_at m ~px:(float_of_int width *. 0.5) ~factor:(0.02 +. (float_of_int zoom /. 50.));
+      Model.update m;
+      let o = Model.candles m in
+      let rs = Candles.rects o and ok = ref true in
+      let total = Candles.candle_rects o + Candles.volume_rects o in
+      (* A thin candle whose slot overlaps an edge may sit just outside it. *)
+      let slot =
+        float_of_int (Candles.group o) *. float_of_int width /. View.span_x (Model.view m)
+      in
+      if Candles.candle_rects o > 2 * Candles.drawn o then ok := false;
+      for k = 0 to total - 1 do
+        let g i = Float.Array.get rs ((k * Candles.stride) + i) in
+        let x0 = g 0 and y0 = g 1 and x1 = g 2 and y1 = g 3 in
+        if not (x1 > x0 && y1 > y0 && x1 > -.slot && x0 < float_of_int width +. slot) then
+          ok := false;
+        if Float.round x0 <> x0 || Float.round y1 <> y1 then ok := false
+      done;
+      !ok)
+
+let bar_ticks =
+  QCheck.Test.make ~count:300 ~name:"bar ticks: increasing, in range, spaced, bar-dated"
+    QCheck.(triple (int_range 2 20000) (int_range 0 4) (int_range 1 400))
+    (fun (n, step_i, ppb) ->
+      let step = [| 60.; 300.; 3600.; 14400.; 86400. |].(step_i) in
+      let b = Gen.bars ~step n in
+      let px_per_bar = float_of_int ppb /. 100. in
+      let min_px = 80. in
+      let t =
+        Ticks.bars ~i0:0 ~i1:(n - 1) ~time:(Bars.time b) ~index_at:(Bars.index_at_or_after b)
+          ~px_per_bar ~min_px
+      in
+      let ok = ref true in
+      Array.iteri
+        (fun k (tk : Ticks.time_tick) ->
+          let i = int_of_float tk.t in
+          if i < 0 || i > n - 1 then ok := false;
+          if k > 0 && (tk.t -. t.(k - 1).t) *. px_per_bar < min_px then ok := false;
+          if tk.weight = 1 then begin
+            let _, _, d = Ticks.civil_of_days (int_of_float (Float.floor (Bars.time b i /. 86400.))) in
+            if tk.label <> string_of_int d then ok := false
+          end)
+        t;
+      !ok)
+
+
+(* ---- Indicators ---- *)
+
+let close_arr b = Array.init (Bars.length b) (Bars.close b)
+
+(* From-scratch definitions, written for clarity rather than speed. *)
+let naive_sma xs p i =
+  if i < p - 1 then nan
+  else begin
+    let s = ref 0. in
+    for j = i - p + 1 to i do s := !s +. xs.(j) done;
+    !s /. float_of_int p
+  end
+
+let naive_ema xs ~first p =
+  let n = Array.length xs and a = 2. /. float_of_int (p + 1) in
+  let e = Array.make n nan in
+  for i = first + p - 1 to n - 1 do
+    e.(i) <-
+      (if i = first + p - 1 then begin
+         let s = ref 0. in
+         for j = first to i do s := !s +. xs.(j) done;
+         !s /. float_of_int p
+       end
+       else (a *. xs.(i)) +. ((1. -. a) *. e.(i - 1)))
+  done;
+  e
+
+let naive spec b =
+  let c = close_arr b and n = Bars.length b in
+  match spec with
+  | Indicator.Sma p -> [| Array.init n (naive_sma c p) |]
+  | Ema p -> [| naive_ema c ~first:0 p |]
+  | Bollinger (p, k) ->
+      let mid = Array.init n (naive_sma c p) in
+      let sd i =
+        if i < p - 1 then nan
+        else begin
+          let v = ref 0. in
+          for j = i - p + 1 to i do v := !v +. ((c.(j) -. mid.(i)) ** 2.) done;
+          sqrt (!v /. float_of_int p)
+        end
+      in
+      [| mid; Array.init n (fun i -> mid.(i) +. (k *. sd i)); Array.init n (fun i -> mid.(i) -. (k *. sd i)) |]
+  | Rsi p ->
+      let fp = float_of_int p in
+      let ag = Array.make n nan and al = Array.make n nan in
+      Array.init n (fun i ->
+          if i < p then nan
+          else begin
+            let g d = Float.max d 0. and l d = Float.max (-.d) 0. in
+            if i = p then begin
+              let sg = ref 0. and sl = ref 0. in
+              for j = 1 to p do
+                sg := !sg +. g (c.(j) -. c.(j - 1));
+                sl := !sl +. l (c.(j) -. c.(j - 1))
+              done;
+              ag.(i) <- !sg /. fp;
+              al.(i) <- !sl /. fp
+            end
+            else begin
+              let d = c.(i) -. c.(i - 1) in
+              ag.(i) <- ((ag.(i - 1) *. (fp -. 1.)) +. g d) /. fp;
+              al.(i) <- ((al.(i - 1) *. (fp -. 1.)) +. l d) /. fp
+            end;
+            if al.(i) = 0. then (if ag.(i) = 0. then 50. else 100.)
+            else 100. -. (100. /. (1. +. (ag.(i) /. al.(i))))
+          end)
+      |> fun r -> [| r |]
+  | Macd (f, sl, g) ->
+      let ef = naive_ema c ~first:0 f and es = naive_ema c ~first:0 sl in
+      let first = Int.max f sl - 1 in
+      let m = Array.init n (fun i -> if i < first then nan else ef.(i) -. es.(i)) in
+      let sg = naive_ema m ~first g in
+      [| m; sg; Array.init n (fun i -> m.(i) -. sg.(i)) |]
+  | Vwap ->
+      let day i = Float.floor (Bars.time b i /. 86400.) in
+      let r = Array.make n nan in
+      for i = 0 to n - 1 do
+        let pv = ref 0. and v = ref 0. and j = ref i in
+        while !j >= 0 && day !j = day i do
+          let tp = (Bars.high b !j +. Bars.low b !j +. Bars.close b !j) /. 3. in
+          pv := !pv +. (tp *. Bars.volume b !j);
+          v := !v +. Bars.volume b !j;
+          decr j
+        done;
+        r.(i) <- (if !v > 0. then !pv /. !v else (Bars.high b i +. Bars.low b i +. Bars.close b i) /. 3.)
+      done;
+      [| r |]
+
+let close_enough a b =
+  (Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-7 *. Float.max 1. (Float.abs b)
+
+let matches ind expected =
+  let ok = ref true in
+  Array.iteri
+    (fun k col ->
+      let s = (Indicator.outputs ind).(k) in
+      if Series.length s <> Array.length col then ok := false
+      else Array.iteri (fun i v -> if not (close_enough (Series.y s i) v) then ok := false) col)
+    expected;
+  !ok
+
+let gen_spec =
+  QCheck.Gen.(
+    oneof
+      [ map (fun p -> Indicator.Sma p) (int_range 1 60);
+        map (fun p -> Indicator.Ema p) (int_range 1 60);
+        map2 (fun p k -> Indicator.Bollinger (p, float_of_int k /. 2.)) (int_range 1 40) (int_range 1 6);
+        map (fun p -> Indicator.Rsi p) (int_range 1 40);
+        map3 (fun f s g -> Indicator.Macd (f, s, g)) (int_range 1 20) (int_range 1 40) (int_range 1 15);
+        return Indicator.Vwap ])
+
+let spec_print = function
+  | Indicator.Sma p -> "SMA " ^ string_of_int p
+  | Ema p -> "EMA " ^ string_of_int p
+  | Bollinger (p, k) -> "BB " ^ string_of_int p ^ " " ^ string_of_float k
+  | Rsi p -> "RSI " ^ string_of_int p
+  | Macd (f, s, g) -> Printf.sprintf "MACD %d %d %d" f s g
+  | Vwap -> "VWAP"
+
+let arb_spec = QCheck.make ~print:spec_print gen_spec
+
+let indicators_match_definitions =
+  QCheck.Test.make ~count:300 ~name:"indicators = from-scratch definitions"
+    QCheck.(pair arb_spec (pair (int_range 1 1500) (int_range 0 1000)))
+    (fun (spec, (n, seed)) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:3600. n in
+      let ind = Indicator.create spec in
+      Indicator.update ind b;
+      matches ind (naive spec b))
+
+let indicators_incremental =
+  QCheck.Test.make ~count:200 ~name:"incremental indicators = fresh, after appends/ticks/edits"
+    QCheck.(triple arb_spec (pair (int_range 1 800) (int_range 0 1000))
+              (make Gen.(list_size (int_range 1 40) (pair (int_range 0 2) nat))))
+    (fun (spec, (n, seed), ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:1800. n in
+      let ind = Indicator.create spec in
+      Indicator.update ind b;
+      let r = Gen.rng 11l in
+      List.for_all
+        (fun (op, k) ->
+          let p = Bars.last_close b in
+          (match op with
+          | 0 ->
+              Bars.append b ~time:(Bars.last_time b +. 1800.) ~open_:p ~high:(p +. Gen.next r)
+                ~low:(p -. Gen.next r) ~close:(p +. Gen.next r -. 0.5) ~volume:(100. *. Gen.next r)
+          | 1 -> Bars.tick b ~price:(p +. Gen.next r -. 0.5) ~volume:3.
+          | _ ->
+              let i = k mod Bars.length b and q = 100. +. Gen.next r in
+              Bars.set b i ~open_:q ~high:(q +. 1.) ~low:(q -. 1.) ~close:(q +. 0.5) ~volume:20.);
+          Indicator.update ind b;
+          matches ind (naive spec b))
+        ops)
+
+let histogram_well_formed =
+  QCheck.Test.make ~count:150 ~name:"histogram: one bar per group, touching zero"
+    QCheck.(triple (int_range 1 3000) (int_range 40 900) (int_range 0 6))
+    (fun (n, width, gk) ->
+      let s = Series.indexed () in
+      for i = 0 to n - 1 do Series.append s (float_of_int i) (sin (float_of_int i /. 7.)) done;
+      let v = View.create () and r = View.rect () in
+      v.x0 <- -0.5; v.x1 <- float_of_int n -. 0.5; v.y0 <- -1.2; v.y1 <- 1.2;
+      r.width <- float_of_int width; r.height <- 200.;
+      let group = 1 lsl gk in
+      let o = Histogram.out () in
+      Histogram.compute s v r ~group o;
+      let zero = View.py v r 0. in
+      let ok = ref (Histogram.length o <= (n / group) + 2) in
+      for m = 0 to Histogram.length o - 1 do
+        let g i = Float.Array.get (Histogram.rects o) ((m * Candles.stride) + i) in
+        if not (g 2 > g 0 && g 3 > g 1 && g 1 <= Float.round zero +. 1. && g 3 >= Float.round zero -. 1.)
+        then ok := false
+      done;
+      !ok)
+
+
+let grouped_line_extent =
+  QCheck.Test.make ~count:200 ~name:"grouped line: each group's stroke spans its min..max"
+    QCheck.(triple (int_range 1 2000) (int_range 0 7) (int_range 0 30))
+    (fun (n, gk, warm) ->
+      let s = Series.indexed () in
+      for i = 0 to n - 1 do
+        Series.append s (float_of_int i) (if i < warm then nan else sin (float_of_int i /. 5.) *. float_of_int (i mod 13))
+      done;
+      let v = View.create () and r = View.rect () in
+      v.x0 <- -0.5; v.x1 <- float_of_int n -. 0.5; v.y0 <- -20.; v.y1 <- 20.;
+      r.width <- 800.; r.height <- 300.;
+      let group = 1 lsl gk in
+      let o = Lod.out () in
+      Lod.compute_grouped s v r ~group o;
+      let pts = Lod.points o and ok = ref true and mm = Series.range () in
+      let j = ref 0 and groups = (n + group - 1) / group in
+      if Lod.length o > (4 * groups) + 2 then ok := false;
+      (* Walk vertices group by group: they share the group's centre x. *)
+      let k = ref 0 in
+      while !k < Lod.length o && !j < groups do
+        let first = !j * group in
+        let last = Int.min (n - 1) (first + group - 1) in
+        Series.minmax s first (last + 1) mm;
+        let cx = View.px v r (float_of_int (first + last) *. 0.5) in
+        let lo = ref infinity and hi = ref neg_infinity in
+        while !k < Lod.length o && Float.abs (Float.Array.get pts (2 * !k) -. cx) < 1e-6 do
+          let y = Float.Array.get pts ((2 * !k) + 1) in
+          lo := Float.min !lo y; hi := Float.max !hi y; incr k
+        done;
+        if mm.lo <= mm.hi then begin
+          if Float.abs (!hi -. View.py v r mm.lo) > 1e-6 || Float.abs (!lo -. View.py v r mm.hi) > 1e-6 then
+            ok := false
+        end
+        else if !k < Lod.length o && Float.Array.get pts (2 * !k) >= Lod.break then incr k;
+        incr j
+      done;
+      !ok)
+
+
+let bulk_commit_minmax =
+  QCheck.Test.make ~count:300 ~name:"indexed series: reserve/commit keeps minmax = naive"
+    QCheck.(list_size Gen.(int_range 1 25) (triple nat_small (int_range 0 300) (int_range 0 100000)))
+    (fun commits ->
+      let s = Series.indexed ~capacity:1 () in
+      let model = ref [||] in
+      List.iter
+        (fun (back, grow, seed) ->
+          let len = Series.length s in
+          let from = Int.max 0 (len - (back mod (len + 1))) in
+          let n = len + grow in
+          Series.reserve s n;
+          let ys = Series.unsafe_ys s and r = Gen.rng (Int32.of_int (seed + 1)) in
+          let m = Array.make n 0. in
+          Array.blit !model 0 m 0 (Int.min len n);
+          for i = from to n - 1 do
+            let v = if Gen.next r < 0.05 then nan else (Gen.next r *. 200.) -. 100. in
+            Float.Array.set ys i v;
+            m.(i) <- v
+          done;
+          Series.commit s ~from ~len:n;
+          model := m)
+        commits;
+      let n = Series.length s and r = Series.range () and ok = ref true in
+      for i = 0 to Int.min n 50 do
+        for j = i to n do
+          if j mod 11 = 0 || j = n then begin
+            Series.minmax s i j r;
+            let lo = ref infinity and hi = ref neg_infinity in
+            for k = i to j - 1 do
+              let v = !model.(k) in
+              if v < !lo then lo := v;
+              if v > !hi then hi := v
+            done;
+            if r.lo <> !lo || r.hi <> !hi then ok := false
+          end
+        done
+      done;
+      !ok)
+
+
+(* ---- Log price scale ---- *)
+
+let same_floats a na b nb =
+  na = nb
+  &&
+  let ok = ref true in
+  for k = 0 to na - 1 do
+    let x = Float.Array.get a k and y = Float.Array.get b k in
+    if not (x = y || (Float.is_nan x && Float.is_nan y)) then ok := false
+  done;
+  !ok
+
+let logged_bars b =
+  let n = Bars.length b in
+  let col f = Float.Array.init n (fun i -> log (f b i)) in
+  Bars.of_arrays ~time:(Float.Array.init n (Bars.time b)) ~open_:(col Bars.open_)
+    ~high:(col Bars.high) ~low:(col Bars.low) ~close:(col Bars.close)
+    ~volume:(Float.Array.init n (Bars.volume b))
+
+let log_view n lo hi =
+  let v = View.create () in
+  v.x0 <- -0.5; v.x1 <- float_of_int n -. 0.5; v.y0 <- log lo; v.y1 <- log hi;
+  v
+
+let log_candles_equivalent =
+  QCheck.Test.make ~count:150 ~name:"log candles = linear candles of log prices"
+    QCheck.(triple (int_range 1 3000) (int_range 0 500) (int_range 40 900))
+    (fun (n, seed, width) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let r = Pyramid.range () in
+      Bars.price_range b 0 n r;
+      let v = log_view n (r.lo *. 0.95) (r.hi *. 1.05) in
+      let price = View.rect () and vol = View.rect () in
+      price.width <- float_of_int width; price.height <- 300.;
+      let a = Candles.out () and c = Candles.out () in
+      Candles.set_log a true;
+      Candles.compute b v ~price ~volume:vol ~min_px:3. ~wick:1. a;
+      Candles.compute (logged_bars b) v ~price ~volume:vol ~min_px:3. ~wick:1. c;
+      let na = Candles.candle_rects a * Candles.stride and nc = Candles.candle_rects c * Candles.stride in
+      same_floats (Candles.rects a) na (Candles.rects c) nc)
+
+let log_lines_equivalent =
+  QCheck.Test.make ~count:150 ~name:"log lines (M4 and grouped) = linear lines of log values"
+    QCheck.(triple (int_range 2 20000) (int_range 0 500) (int_range 0 6))
+    (fun (n, seed, gk) ->
+      let xs, ys = Gen.walk ~seed:(Int32.of_int (seed + 1)) ~step:1. n in
+      let s = Series.of_arrays xs ys in
+      let s' = Series.of_arrays xs (Float.Array.map log ys) in
+      let lo = ref infinity and hi = ref neg_infinity in
+      Float.Array.iter (fun y -> lo := Float.min !lo y; hi := Float.max !hi y) ys;
+      let v = log_view n !lo !hi in
+      v.x0 <- Float.Array.get xs 0; v.x1 <- Float.Array.get xs (n - 1);
+      let r = View.rect () in
+      r.width <- 700.; r.height <- 300.;
+      let a = Lod.out () and c = Lod.out () in
+      Lod.set_log a true;
+      Lod.compute s v r a;
+      Lod.compute s' v r c;
+      let m4 = same_floats (Lod.points a) (2 * Lod.length a) (Lod.points c) (2 * Lod.length c) in
+      (* Grouped, on indexed copies. *)
+      let ix = Series.indexed () and ix' = Series.indexed () in
+      Float.Array.iteri (fun i y -> Series.append ix (float_of_int i) y; Series.append ix' (float_of_int i) (log y)) ys;
+      let v = log_view n !lo !hi in
+      Lod.set_log a true;
+      Lod.compute_grouped ix v r ~group:(1 lsl gk) a;
+      Lod.compute_grouped ix' v r ~group:(1 lsl gk) c;
+      m4 && same_floats (Lod.points a) (2 * Lod.length a) (Lod.points c) (2 * Lod.length c))
+
+let log_ticks =
+  QCheck.Test.make ~count:1000 ~name:"log ticks: increasing, positive, in range"
+    QCheck.(triple (float_range 0.001 1e6) (float_range 1.0001 1000.) (int_range 2 20))
+    (fun (lo, ratio, count) ->
+      let hi = lo *. ratio in
+      let t = Ticks.log ~lo ~hi ~count in
+      let v = t.values and ok = ref (Array.length t.values >= 1) in
+      Array.iteri
+        (fun i x -> if x < lo || x > hi || x <= 0. || (i > 0 && x <= v.(i - 1)) then ok := false)
+        v;
+      !ok)
+
+let log_autoscale =
+  QCheck.Test.make ~count:200 ~name:"log scale: autoscale covers visible prices; to_y/of_y invert"
+    QCheck.(pair (int_range 2 3000) (int_range 0 500))
+    (fun (n, seed) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:600. in
+      Model.set_scale m Model.Log;
+      let i0, i1 = Model.visible m and r = Pyramid.range () in
+      Bars.price_range b i0 i1 r;
+      let v = Model.view m in
+      let p = Bars.close b (n - 1) in
+      v.y0 <= log r.lo && v.y1 >= log r.hi
+      && Float.abs (Model.of_y m (Model.to_y m p) -. p) <= 1e-9 *. p
+      && Float.is_nan (Model.to_y m (-1.)))
+
+
+(* ---- Drawings ---- *)
+
+let time_x_roundtrip =
+  QCheck.Test.make ~count:300 ~name:"bars: x_of_time / time_of_x invert, bar times map to their index"
+    QCheck.(triple (int_range 2 5000) (int_range 0 500) (float_range (-80.) 1.2))
+    (fun (n, seed, f) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:3600. n in
+      let m = candle_model b ~width:600. in
+      let x = f *. float_of_int n in
+      let ok_inv = Float.abs (Model.x_of_time m (Model.time_of_x m x) -. x) < 1e-6 in
+      let i = (seed * 7919) mod n in
+      ok_inv && Float.abs (Model.x_of_time m (Bars.time b i) -. float_of_int i) < 1e-9)
+
+let gen_kind = QCheck.Gen.oneof_list Drawing.[ Trend; Ray; Hline; Vline; Rect; Fib ]
+
+let drawings_roundtrip =
+  QCheck.Test.make ~count:300 ~name:"drawings: of_string (to_string ds) = ds"
+    QCheck.(make Gen.(list_size (int_range 0 10)
+              (pair gen_kind (quad (float_range 1e9 2e9) (float_range 0.001 1e6) (float_range 1e9 2e9) (float_range 0.001 1e6)))))
+    (fun specs ->
+      let ds =
+        List.map
+          (fun (k, (t1, p1, t2, p2)) ->
+            let d = Drawing.create k ~time:t1 ~price:p1 in
+            d.b.time <- t2;
+            d.b.price <- p2;
+            d)
+          specs
+      in
+      let back = Drawing.of_string (Drawing.to_string ds) in
+      List.length back = List.length ds
+      && List.for_all2
+           (fun (a : Drawing.t) (b : Drawing.t) ->
+             a.kind = b.kind
+             && Float.abs (a.a.time -. b.a.time) < 1e-3 && Float.abs (a.b.time -. b.b.time) < 1e-3
+             && Float.abs (a.a.price -. b.a.price) <= 1e-8 *. Float.max 1. a.a.price
+             && Float.abs (a.b.price -. b.b.price) <= 1e-8 *. Float.max 1. a.b.price)
+           ds back)
+
+let drawing_hits =
+  QCheck.Test.make ~count:300 ~name:"drawings: hit body at midpoint, handles at anchors, nothing far away"
+    QCheck.(triple (int_range 20 3000) (int_range 0 500) (pair (float_range 0.05 0.45) (float_range 0.55 0.95)))
+    (fun (n, seed, (fa, fb)) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:800. in
+      let v = Model.view m and r = Model.plot m in
+      let at fx fy = Drawing.point m ~x:(r.left +. (fx *. r.width)) ~y:(r.top +. (fy *. r.height)) ~magnet:false in
+      let pa = at fa 0.3 and pb = at fb 0.7 in
+      let d = Drawing.create Trend ~time:pa.time ~price:pa.price in
+      Drawing.set d.b pb;
+      let ax = View.px v r (Model.x_of_time m pa.time) and ay = View.py v r pa.price in
+      let bx = View.px v r (Model.x_of_time m pb.time) and by = View.py v r pb.price in
+      let hit x y = Drawing.hit m [ d ] ~x ~y ~tol:5. in
+      let is_body = function Some (Drawing.Body _) -> true | _ -> false in
+      let is_handle k = function Some (Drawing.Handle (_, j)) -> j = k | _ -> false in
+      (* Off the line by 40 px perpendicular-ish. *)
+      let far = hit ((ax +. bx) /. 2.) (((ay +. by) /. 2.) +. 40. +. Float.abs (by -. ay)) in
+      Float.hypot (bx -. ax) (by -. ay) < 20.
+      || (is_body (hit ((ax +. bx) /. 2.) ((ay +. by) /. 2.))
+          && is_handle 0 (hit ax ay) && is_handle 1 (hit bx by) && Option.is_none far))
+
+let ray_reaches_edge =
+  QCheck.Test.make ~count:500 ~name:"rays end on the plot border"
+    QCheck.(quad (float_range 0.1 0.9) (float_range 0.1 0.9) (float_range 0.1 0.9) (float_range 0.1 0.9))
+    (fun (fa, ga, fb, gb) ->
+      let b = Gen.bars 500 in
+      let m = candle_model b ~width:800. in
+      let r = Model.plot m in
+      let at fx fy = Drawing.point m ~x:(r.left +. (fx *. r.width)) ~y:(r.top +. (fy *. r.height)) ~magnet:false in
+      let pa = at fa ga and pb = at fb gb in
+      let d = Drawing.create Ray ~time:pa.time ~price:pa.price in
+      Drawing.set d.b pb;
+      match Drawing.shapes m d with
+      | [ Drawing.Seg (x0, y0, x1, y1) ] ->
+          let on_edge =
+            Float.abs (x1 -. r.left) < 1e-6 || Float.abs (x1 -. (r.left +. r.width)) < 1e-6
+            || Float.abs (y1 -. r.top) < 1e-6 || Float.abs (y1 -. (r.top +. r.height)) < 1e-6
+          in
+          (x0 = x1 && y0 = y1) || on_edge
+      | _ -> false)
+
+let translate_inverts =
+  QCheck.Test.make ~count:300 ~name:"drawings: translate there and back restores the anchors"
+    QCheck.(triple (int_range 2 2000) (int_range (-300) 300) (float_range (-50.) 50.))
+    (fun (n, dx, dy) ->
+      let b = Gen.bars ~step:3600. n in
+      let m = candle_model b ~width:600. in
+      let d = Drawing.create Rect ~time:(Bars.time b (n / 2)) ~price:(Bars.close b (n / 2)) in
+      d.b.time <- Bars.time b (n - 1);
+      d.b.price <- Bars.close b (n - 1) *. 1.01;
+      let a0 = Drawing.copy d.a and b0 = Drawing.copy d.b in
+      Drawing.translate m d ~a0 ~b0 ~dx:(float_of_int dx) ~dy;
+      let a1 = Drawing.copy d.a and b1 = Drawing.copy d.b in
+      Drawing.translate m d ~a0:a1 ~b0:b1 ~dx:(float_of_int (-dx)) ~dy:(-.dy);
+      let close a b = Float.abs (a -. b) <= 1e-6 *. Float.max 1. (Float.abs b) in
+      close d.a.time a0.time && close d.b.time b0.time && close d.a.price a0.price
+      && close d.b.price b0.price)
+
+let magnet_snaps_to_ohlc =
+  QCheck.Test.make ~count:300 ~name:"magnet: anchors land on the bar's open/high/low/close"
+    QCheck.(triple (int_range 2 2000) (float_range 0. 1.) (float_range 0. 1.))
+    (fun (n, fx, fy) ->
+      let b = Gen.bars n in
+      let m = candle_model b ~width:600. in
+      Model.show_last m 120;
+      let r = Model.plot m in
+      let p = Drawing.point m ~x:(r.left +. (fx *. r.width)) ~y:(r.top +. (fy *. r.height)) ~magnet:true in
+      let i = int_of_float (Float.round (Model.x_of_time m p.time)) in
+      (* Over empty space (before the data, or the margin after it) only the
+         price can snap; the time stays where the pointer is. *)
+      i < 0 || i >= n
+      || List.exists (fun q -> q = p.price) [ Bars.open_ b i; Bars.high b i; Bars.low b i; Bars.close b i ])
+
+
+(* ---- Intervals and feeds ---- *)
+
+let gen_interval = QCheck.Gen.oneof_list Interval.all
+
+let bar_start_aligned =
+  QCheck.Test.make ~count:2000 ~name:"interval: bar_start <= t < bar_start + length; weeks start Monday"
+    QCheck.(pair (make gen_interval) (float_range 0. 2e9))
+    (fun (i, t) ->
+      let s = Interval.bar_start i t in
+      let wd = ((int_of_float (Float.floor (s /. 86400.)) mod 7) + 7 + 3) mod 7 in
+      s <= t && t < s +. Interval.seconds i
+      && (match i with Interval.Week -> wd = 0 && Float.rem s 86400. = 0. | Day -> Float.rem s 86400. = 0. | _ -> true))
+
+let resample_matches_naive =
+  QCheck.Test.make ~count:200 ~name:"resample = naive grouping by bar start"
+    QCheck.(triple (make gen_interval) (int_range 1 5000) (int_range 0 500))
+    (fun (i, n, seed) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let r = Interval.resample i b in
+      (* Walk the source once, comparing each group with its output bar. *)
+      let ok = ref true and j = ref 0 and k = ref 0 in
+      while !ok && !k < n do
+        let start = Interval.bar_start i (Bars.time b !k) in
+        let first = !k in
+        while !k < n && Interval.bar_start i (Bars.time b !k) = start do incr k done;
+        let lo, hi, _ = naive_bars b first !k in
+        let vol = ref 0. in
+        for m = first to !k - 1 do vol := !vol +. Bars.volume b m done;
+        if !j >= Bars.length r || Bars.time r !j <> start || Bars.open_ r !j <> Bars.open_ b first
+           || Bars.close r !j <> Bars.close b (!k - 1) || Bars.high r !j <> hi || Bars.low r !j <> lo
+           || Float.abs (Bars.volume r !j -. !vol) > 1e-9 *. !vol
+        then ok := false;
+        incr j
+      done;
+      !ok && !j = Bars.length r)
+
+let prepend_restores =
+  QCheck.Test.make ~count:200 ~name:"prepend: split then prepend = original; ranges still exact"
+    QCheck.(pair (int_range 2 4000) (int_range 0 500))
+    (fun (n, seed) ->
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let cut = 1 + (seed mod (n - 1)) in
+      let b = Feed.slice full cut n in
+      Bars.prepend b (Feed.slice full 0 cut);
+      let same = ref (Bars.length b = n) in
+      for i = 0 to n - 1 do
+        if !same && (Bars.time b i <> Bars.time full i || Bars.close b i <> Bars.close full i
+                     || Bars.high b i <> Bars.high full i)
+        then same := false
+      done;
+      let r = Pyramid.range () in
+      let i = seed mod n in
+      let j = Int.min n (i + 1 + (seed * 13 mod n)) in
+      Bars.price_range b i j r;
+      let lo, hi, _ = naive_bars full i j in
+      let overlap_rejected =
+        match Bars.prepend b (Feed.slice full 0 1) with
+        | () -> false
+        | exception Invalid_argument _ -> true
+      in
+      !same && r.lo = lo && r.hi = hi && overlap_rejected)
+
+(* A synthetic feed whose answers wait in a queue and whose timer ticks by
+   hand: the tests decide when the "network" and the clock move. *)
+let test_feed ?(minutes = 6000) () =
+  let pending = Queue.create () and timers = ref [] in
+  let feed =
+    Feed.synthetic ~minutes ~now:1.7e9
+      ~defer:(fun k -> Queue.push k pending)
+      ~every:(fun _ f -> timers := f :: !timers; fun () -> timers := [])
+      [ ({ Feed.name = "UREA"; description = "" }, 400.); ({ Feed.name = "DAP"; description = "" }, 600.) ]
+  in
+  let flush () = while not (Queue.is_empty pending) do (Queue.pop pending) () done in
+  let fire k = for _ = 1 to k do List.iter (fun f -> f ()) !timers done in
+  (feed, flush, fire)
+
+let session_pages_all_history =
+  QCheck.Test.make ~count:30 ~name:"session: backfill pages down to the first bar, view keeps its bars"
+    QCheck.(pair (int_range 300 6000) (int_range 50 900))
+    (fun (minutes, page) ->
+      let feed, flush, _ = test_feed ~minutes () in
+      let b0 = Gen.bars 1 in
+      let m = candle_model b0 ~width:600. in
+      let s = Feed.session ~page feed m in
+      Feed.load s ~symbol:"UREA" ~interval:(Minutes 1);
+      flush ();
+      let first_page = Model.length m = Int.min page minutes in
+      Model.show_last m 100;
+      let ok = ref first_page and guard = ref 0 in
+      while !ok && not (Feed.exhausted s) && !guard < 100 do
+        incr guard;
+        let v = Model.view m in
+        v.x0 <- -10.; v.x1 <- 50.;  (* near the left edge *)
+        let t0 = Model.time_of_x m 0. in
+        Feed.backfill s;
+        flush ();
+        (* The bar that was first is still at the same place on screen. *)
+        if Float.abs (Model.time_of_x m (v.x0 +. 10.) -. t0) > 1e-6 then ok := false
+      done;
+      let b = Model.bars m in
+      let increasing = ref true in
+      for i = 1 to Bars.length b - 1 do
+        if Bars.time b i <= Bars.time b (i - 1) then increasing := false
+      done;
+      !ok && Model.length m = minutes && !increasing)
+
+let session_drops_stale =
+  QCheck.Test.make ~count:20 ~name:"session: answers for a replaced symbol are dropped"
+    QCheck.(int_range 100 2000)
+    (fun page ->
+      let feed, flush, _ = test_feed () in
+      let m = candle_model (Gen.bars 1) ~width:600. in
+      let s = Feed.session ~page feed m in
+      Feed.load s ~symbol:"UREA" ~interval:(Minutes 1);
+      Feed.load s ~symbol:"DAP" ~interval:(Minutes 5);
+      flush ();  (* UREA's answer arrives first, then DAP's *)
+      let b = Model.bars m in
+      String.equal (Feed.symbol s) "DAP"
+      && Bars.last_close b > 300.  (* DAP starts near 600, UREA near 400 *)
+      && Bars.length b >= 2
+      && Bars.time b 1 -. Bars.time b 0 >= 300.)
+
+let session_live_trades =
+  QCheck.Test.make ~count:30 ~name:"session: live trades form bars at the session's interval"
+    QCheck.(pair (make ~print:Interval.label (QCheck.Gen.oneof_list Interval.[ Minutes 1; Minutes 5 ])) (int_range 1 200))
+    (fun (interval, trades) ->
+      let feed, flush, fire = test_feed () in
+      let m = candle_model (Gen.bars 1) ~width:600. in
+      let s = Feed.session ~page:500 feed m in
+      Feed.load s ~symbol:"UREA" ~interval;
+      flush ();
+      let b = Model.bars m in
+      let n0 = Bars.length b and t0 = Bars.last_time b in
+      (* Trades are 5 s apart, counted from the feed's last one-minute bar. *)
+      let minute = ref nan in
+      feed.history ~symbol:"UREA" ~interval:(Minutes 1) ~before:infinity ~count:1 (fun p ->
+          minute := Bars.last_time p);
+      flush ();
+      fire trades;
+      let last_trade = !minute +. (5. *. float_of_int trades) in
+      let expected_new =
+        int_of_float ((Interval.bar_start interval last_trade -. t0) /. Interval.seconds interval)
+      in
+      (Bars.length b - n0 = expected_new && Bars.last_time b = Interval.bar_start interval last_trade)
+      || QCheck.Test.fail_reportf "new %d expected %d; t0 %.0f last %.0f want %.0f" (Bars.length b - n0)
+           expected_new t0 (Bars.last_time b) (Interval.bar_start interval last_trade))
+
+let indicators_after_prepend =
+  QCheck.Test.make ~count:100 ~name:"indicators after prepend = from-scratch definitions"
+    QCheck.(pair arb_spec (pair (int_range 2 1500) (int_range 0 500)))
+    (fun (spec, (n, seed)) ->
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:3600. n in
+      let cut = 1 + (seed mod (n - 1)) in
+      let b = Feed.slice full cut n in
+      let ind = Indicator.create spec in
+      Indicator.update ind b;
+      Bars.prepend b (Feed.slice full 0 cut);
+      Indicator.update ind b;
+      matches ind (naive spec b))
+
+
+(* ---- Chart styles ---- *)
+
+(* Random appends, ticks, edits and a prepend, applied to bars. *)
+let mutate b r ops =
+  List.iter
+    (fun (op, k) ->
+      let p = Bars.last_close b in
+      match op with
+      | 0 ->
+          Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:(p +. Gen.next r)
+            ~low:(p -. Gen.next r) ~close:(p +. Gen.next r -. 0.5) ~volume:(10. *. Gen.next r)
+      | 1 -> Bars.tick b ~price:(p +. Gen.next r -. 0.5) ~volume:2.
+      | 2 ->
+          let i = k mod Bars.length b and q = 100. +. Gen.next r in
+          Bars.set b i ~open_:q ~high:(q +. 1.) ~low:(q -. 1.) ~close:(q +. 0.3) ~volume:5.
+      | _ ->
+          let older = Gen.bars ~start:(Bars.first_time b -. 6000.) 3 in
+          if Bars.last_time older < Bars.first_time b then Bars.prepend b older)
+    ops
+
+let gen_mut_ops = QCheck.(make Gen.(list_size (int_range 0 30) (pair (int_range 0 3) nat)))
+
+let heikin_ashi_matches =
+  QCheck.Test.make ~count:200 ~name:"heikin-ashi = definition, after appends/ticks/edits/prepends"
+    QCheck.(triple (int_range 1 600) (int_range 0 500) gen_mut_ops)
+    (fun (n, seed, ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let d = Style.derived () in
+      ignore (Style.heikin_ashi d b);
+      let r = Gen.rng 21l in
+      let ok = ref true in
+      List.iter
+        (fun op ->
+          mutate b r [ op ];
+          let ha = Style.heikin_ashi d b in
+          let po = ref nan and pc = ref nan in
+          if Bars.length ha <> Bars.length b then ok := false
+          else
+            for i = 0 to Bars.length b - 1 do
+              let o = Bars.open_ b i and h = Bars.high b i and l = Bars.low b i and c = Bars.close b i in
+              let hc = (o +. h +. l +. c) /. 4. in
+              let ho = if i = 0 then (o +. c) /. 2. else (!po +. !pc) /. 2. in
+              let near a b = Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs b) in
+              if not (near (Bars.close ha i) hc && near (Bars.open_ ha i) ho
+                      && near (Bars.high ha i) (Float.max h (Float.max ho hc))
+                      && near (Bars.low ha i) (Float.min l (Float.min ho hc))
+                      && Bars.time ha i = Bars.time b i)
+              then ok := false;
+              po := ho;
+              pc := hc
+            done)
+        ops;
+      !ok)
+
+let closes_follow =
+  QCheck.Test.make ~count:200 ~name:"close series follows the bars"
+    QCheck.(triple (int_range 1 600) (int_range 0 500) gen_mut_ops)
+    (fun (n, seed, ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let d = Style.derived () in
+      ignore (Style.closes d b);
+      let r = Gen.rng 22l and ok = ref true in
+      List.iter
+        (fun op ->
+          mutate b r [ op ];
+          let s = Style.closes d b in
+          if Series.length s <> Bars.length b then ok := false
+          else
+            for i = 0 to Bars.length b - 1 do
+              if Series.y s i <> Bars.close b i || Series.x s i <> float_of_int i then ok := false
+            done)
+        ops;
+      !ok)
+
+let layouts_well_formed =
+  QCheck.Test.make ~count:200 ~name:"hollow / OHLC / hidden layouts: rects well formed, in their slot"
+    QCheck.(quad (int_range 1 3000) (int_range 0 500) (int_range 40 1200) (make (Gen.oneof_list Candles.[ Body; Hollow; Ohlc; Hidden ])))
+    (fun (n, seed, width, layout) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let m = candle_model b ~width:(float_of_int width) in
+      Model.show_last m (1 + (seed mod n));
+      let o = Model.candles m in
+      Candles.set_layout o layout;
+      Model.update m;
+      let rs = Candles.rects o and ok = ref true in
+      let nc = Candles.candle_rects o in
+      let slot = float_of_int (Candles.group o) *. float_of_int width /. View.span_x (Model.view m) in
+      (match layout with
+      | Candles.Hidden -> if nc <> 0 then ok := false
+      | _ -> if nc > 6 * Candles.drawn o then ok := false);
+      if Candles.volume_rects o = 0 && Candles.drawn o > 0 then ok := false;
+      for k = 0 to nc + Candles.volume_rects o - 1 do
+        let g i = Float.Array.get rs ((k * Candles.stride) + i) in
+        if not (g 2 > g 0 && g 3 > g 1 && g 2 > -.slot && g 0 < float_of_int width +. slot
+                && g 2 -. g 0 <= Float.max 1. slot +. 1.)
+        then ok := false
+      done;
+      !ok)
+
+let unit_checks () =
+  assert (Text.fixed 2 1.005 = "1.01" || Text.fixed 2 1.005 = "1.00");
+  assert (Text.fixed 0 (-0.4) = "0");
+  assert (Text.fixed 3 0.5 = "0.500");
+  assert (Text.fixed 2 12345678901234.5 = "12345678901234.50");
+  assert (Text.number ~decimals:1 (-1234567.25) = "-1,234,567.3");
+  assert (Theme.css (Theme.rgb ~a:0.5 0xff8000) = "rgba(255,128,0,0.500)");
+  assert (Ticks.civil_of_days 0 = (1970, 1, 1));
+  assert (Ticks.days_of_civil 2024 2 29 = 19782);
+  assert (Ticks.format_number ~decimals:2 12345.678 = "12,345.68");
+  assert (Ticks.format_number ~decimals:0 (-1234567.) = "-1,234,567");
+  assert (Ticks.format_number ~decimals:2 999.5 = "999.50");
+  assert (Ticks.format_time ~with_time:true 0. = "Thu 1 Jan '70  00:00");
+  let l = Ticks.label_for ~unit_:(Ticks.Seconds 3600.) 1704067200. in
+  assert (l.label = "2024" && l.weight = 3);
+  let s = Series.create () in
+  Series.append s 0. 1.;
+  (match Series.append s (-1.) 0. with
+  | () -> assert false
+  | exception Invalid_argument _ -> ());
+  lod_cache_hits ();
+  assert (Text.compact 950. = "950");
+  assert (Text.compact 12345. = "12.3K");
+  assert (Text.compact 4_560_000. = "4.56M");
+  assert (Text.compact 1.2e9 = "1.20B");
+  let b = Gen.bars 20_000 in
+  for i = 0 to Bars.length b - 1 do
+    let wd = (int_of_float (Float.floor (Bars.time b i /. 86400.)) + 3) mod 7 in
+    assert (wd < 5)
+  done;
+  (match Bars.append b ~time:(Bars.last_time b) ~open_:1. ~high:1. ~low:1. ~close:1. ~volume:1. with
+  | () -> assert false
+  | exception Invalid_argument _ -> ());
+  let a = Series.indexed () and c = Series.indexed () in
+  for i = 0 to 2999 do Series.append a (float_of_int i) 1.; Series.append c (float_of_int i) 2. done;
+  assert (Series.x a 2999 = 2999. && Series.x c 17 = 17.);
+  (match Series.append a 5. 0. with () -> assert false | exception Invalid_argument _ -> ());
+  (match Indicator.create (Sma 0) with _ -> assert false | exception Invalid_argument _ -> ());
+  print_endline "unit checks: ok"
+
+let () =
+  unit_checks ();
+  QCheck_base_runner.run_tests_main
+    [ minmax_matches_naive; minmax_after_edits; bounds_correct; lod_preserves_extent;
+      civil_roundtrip; numeric_ticks; time_ticks; fixed_matches_printf; lod_cache_is_invisible;
+      bars_ranges; candles_aggregate; candle_cache_is_invisible; candle_rects_well_formed;
+      bar_ticks; indicators_match_definitions; indicators_incremental; histogram_well_formed;
+      grouped_line_extent; bulk_commit_minmax; log_candles_equivalent; log_lines_equivalent;
+      log_ticks; log_autoscale; time_x_roundtrip; drawings_roundtrip; drawing_hits;
+      ray_reaches_edge; translate_inverts; magnet_snaps_to_ohlc; bar_start_aligned;
+      resample_matches_naive; prepend_restores; session_pages_all_history; session_drops_stale;
+      session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
+      layouts_well_formed ]

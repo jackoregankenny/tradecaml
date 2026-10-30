@@ -1,0 +1,7 @@
+; Library-only browser bundle exposing a small JavaScript API.
+; Minify with scripts/bundle.sh.
+(executable
+ (name tradecaml_js)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web))

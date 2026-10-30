@@ -1,0 +1,218 @@
+(* Native micro-benchmarks for the core engine. Run:
+     dune exec --root . -j 1 bench/bench.exe -- [points] *)
+open Tradecaml
+
+let now = Clock.now
+
+(* Minor-heap words allocated per measured call: 0 means the hot path is
+   allocation-free. *)
+let words = ref 0.
+
+let report ?(calls = 1) name st =
+  let s = Stats.summary st in
+  Printf.printf "  %-34s p50 %8.4f  p95 %8.4f  p99 %8.4f  max %8.4f ms  alloc %6.1f w/call\n%!"
+    name s.p50 s.p95 s.p99 s.max (!words /. float_of_int calls)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  Printf.printf "tradecaml core benchmark: %d points\n%!" n;
+  let t0 = now () in
+  let xs, ys = Gen.walk n in
+  let t1 = now () in
+  let s = Series.of_arrays xs ys in
+  let t2 = now () in
+  Printf.printf "  generate %.1f ms, build series+pyramid %.1f ms, footprint %.1f MB\n%!"
+    (t1 -. t0) (t2 -. t1)
+    (float_of_int (Series.footprint s) /. 1048576.);
+  let m = Model.create ~series:s () in
+  (* 1500 CSS px plot on a 2x display. *)
+  (Model.plot m).width <- 3000.;
+  (Model.plot m).height <- 1400.;
+  Model.fit m;
+  let frames = 2000 in
+  let run name setup step =
+    setup ();
+    let st = Stats.create frames in
+    words := 0.;
+    for i = 0 to frames - 1 do
+      step i;
+      let w0 = Gc.minor_words () in
+      let a = now () in
+      Model.update m;
+      let b = now () in
+      words := !words +. (Gc.minor_words () -. w0);
+      Stats.add st (b -. a)
+    done;
+    report ~calls:frames (Printf.sprintf "%s (%d verts)" name (Lod.length (Model.lod m))) st
+  in
+  run "update, all data visible" (fun () -> Model.fit m) (fun _ -> ());
+  run "update, panning full view" (fun () -> Model.fit m) (fun i ->
+      Model.pan_px m (if i mod 400 < 200 then 7. else -7.));
+  run "update, 10% view panning"
+    (fun () -> Model.fit m; Model.zoom_x_at m ~px:1500. ~factor:0.1)
+    (fun i -> Model.pan_px m (if i mod 400 < 200 then 7. else -7.));
+  run "update, zoom in/out sweep" (fun () -> Model.fit m) (fun i ->
+      Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95));
+  run "update, 2k points visible"
+    (fun () -> Model.fit m; Model.zoom_x_at m ~px:1500. ~factor:(2000. /. float_of_int n))
+    (fun i -> Model.pan_px m (if i mod 400 < 200 then 3. else -3.));
+  (* Live updates: append + recompute, following the right edge. *)
+  Model.fit m;
+  let st = Stats.create frames in
+  words := 0.;
+  let r = Gen.rng 7l in
+  for _ = 1 to frames do
+    let x = Series.last_x (Model.series m) +. 60. in
+    let y = Gen.tick r ~last:(Series.last_y (Model.series m)) ~vol:0.001 in
+    let a = now () in
+    Model.append m x y;
+    Model.set_last m (y *. 1.0001);
+    Model.update m;
+    Stats.add st (now () -. a)
+  done;
+  words := 0.;
+  report "append + set_last + update" st;
+  words := 0.;
+  let st = Stats.create 100_000 in
+  let rr = Series.range () in
+  let len = Series.length s in
+  for i = 0 to 99_999 do
+    let a = (i * 7919) mod len in
+    let b = min len (a + ((i * 104729) mod len)) in
+    let t = now () in
+    Series.minmax s a b rr;
+    Stats.add st (now () -. t)
+  done;
+  report "minmax, random ranges" st
+
+(* ---- Candles ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  Printf.printf "candles: %d bars\n%!" n;
+  let t0 = now () in
+  let b = Gen.bars n in
+  Printf.printf "  generate + build %.1f ms, footprint %.1f MB\n%!" (now () -. t0)
+    (float_of_int (Bars.footprint b) /. 1048576.);
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m and vol = Model.volume_plot m in
+  plot.width <- 3000.;
+  plot.height <- 1120.;
+  vol.top <- 1122.;
+  vol.width <- 3000.;
+  vol.height <- 278.;
+  Model.fit m;
+  let a = now () in
+  Model.update ~min_bar_px:6. ~wick:2. m;
+  Printf.printf "  first frame, all bars (builds merged levels) %.2f ms\n%!" (now () -. a);
+  let frames = 2000 in
+  let run name setup step =
+    setup ();
+    let st = Stats.create frames in
+    words := 0.;
+    for i = 0 to frames - 1 do
+      step i;
+      let w0 = Gc.minor_words () in
+      let a = now () in
+      Model.update ~min_bar_px:6. ~wick:2. m;
+      let b = now () in
+      words := !words +. (Gc.minor_words () -. w0);
+      Stats.add st (b -. a)
+    done;
+    let o = Model.candles m in
+    report ~calls:frames
+      (Printf.sprintf "%s (%d candles x%d)" name (Candles.drawn o) (Candles.group o))
+      st
+  in
+  let pan i = Model.pan_px m (if i mod 400 < 200 then 7. else -7.) in
+  run "all bars, panning" (fun () -> Model.fit m) pan;
+  run "last 150 bars, panning" (fun () -> Model.show_last m 150) pan;
+  run "last 2000 bars, panning" (fun () -> Model.show_last m 2000) pan;
+  run "zoom in/out sweep" (fun () -> Model.fit m) (fun i ->
+      Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95));
+  let r = Gen.rng 9l in
+  run "live tick + new bar every 10" (fun () -> Model.show_last m 150) (fun i ->
+      let p = Bars.last_close b in
+      if i mod 10 = 0 then
+        Model.append_bar m ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:0.
+      else Model.tick m ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.001))) ~volume:7.);
+  run "live tick, all bars in view" (fun () -> Model.fit m) (fun _ ->
+      let p = Bars.last_close b in
+      Model.tick m ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.001))) ~volume:7.)
+
+(* ---- Indicators ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  Printf.printf "indicators: %d bars\n%!" n;
+  let b = Gen.bars n in
+  let specs =
+    Indicator.[ Sma 20; Ema 50; Bollinger (20, 2.); Vwap; Rsi 14; Macd (12, 26, 9) ]
+  in
+  let inds =
+    List.map
+      (fun spec ->
+        let ind = Indicator.create spec in
+        let a = now () in
+        Indicator.update ind b;
+        Printf.printf "  %-14s full %6.1f ms\n%!" (Indicator.name ind) (now () -. a);
+        ind)
+      specs
+  in
+  let frames = 2000 in
+  let st = Stats.create frames and r = Gen.rng 5l in
+  words := 0.;
+  for i = 0 to frames - 1 do
+    let p = Bars.last_close b in
+    if i mod 10 = 0 then
+      Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:0.
+    else Bars.tick b ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.001))) ~volume:7.;
+    let a = now () in
+    List.iter (fun ind -> Indicator.update ind b) inds;
+    Stats.add st (now () -. a)
+  done;
+  report "all six, live tick (new bar /10)" st;
+  (* Overlay lines through the line LOD, as the chart draws them. *)
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m in
+  plot.width <- 3000.;
+  plot.height <- 1120.;
+  let lines = List.concat_map (fun ind -> Array.to_list (Indicator.outputs ind)) inds in
+  let lods = List.map (fun _ -> Lod.out ()) lines in
+  let run name setup step =
+    setup ();
+    let st = Stats.create frames in
+    for i = 0 to frames - 1 do
+      step i;
+      Model.update ~min_bar_px:6. ~wick:2. m;
+      let group = Candles.group (Model.candles m) in
+      let a = now () in
+      List.iter2 (fun s o -> Lod.compute_grouped s (Model.view m) plot ~group o) lines lods;
+      Stats.add st (now () -. a)
+    done;
+    report (Printf.sprintf "%s (%d lines)" name (List.length lines)) st
+  in
+  let pan i = Model.pan_px m (if i mod 400 < 200 then 7. else -7.) in
+  run "lines, all bars, panning" (fun () -> Model.fit m) pan;
+  run "lines, last 150 bars, panning" (fun () -> Model.show_last m 150) pan;
+  run "lines, zoom sweep" (fun () -> Model.fit m) (fun i ->
+      Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95))
+
+(* ---- History backfill ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  let full = Gen.bars (n + 2000) in
+  let b = Feed.slice full 2000 (n + 2000) and older = Feed.slice full 0 2000 in
+  let inds = List.map Indicator.create Indicator.[ Sma 20; Ema 50; Rsi 14; Macd (12, 26, 9) ] in
+  List.iter (fun i -> Indicator.update i b) inds;
+  let o = Candles.out () in
+  Candles.warm b o;
+  let a = now () in
+  Bars.prepend b older;
+  let p = now () in
+  List.iter (fun i -> Indicator.update i b) inds;
+  let q = now () in
+  Candles.warm b o;
+  Printf.printf "backfill 2000 bars onto %d: prepend %.1f ms, 4 indicators %.1f ms, candle levels %.1f ms\n%!"
+    n (p -. a) (q -. p) (now () -. q)
