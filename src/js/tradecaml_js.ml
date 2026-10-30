@@ -42,7 +42,7 @@ let theme_of = function Some "light" -> Theme.light | _ -> Theme.dark
 let series_of x y =
   let n = Jsx.to_int (Jsx.get x "length") in
   if Jsx.to_int (Jsx.get y "length") <> n then invalid_arg "tradecaml: x and y differ in length";
-  let s = Series.create ~capacity:(Int.max 1024 (n + (n / 8))) () in
+  let s = Series.create () in
   for i = 0 to n - 1 do
     Series.append s (geti x i) (geti y i)
   done;
@@ -58,7 +58,7 @@ let bars_of o =
   let n = Jsx.to_int (Jsx.get time "length") in
   let op = column o "open" n and hi = column o "high" n and lo = column o "low" n in
   let cl = column o "close" n and vo = column o "volume" n in
-  let b = Bars.create ~capacity:(Int.max 1024 (n + (n / 8))) () in
+  let b = Bars.create () in
   for i = 0 to n - 1 do
     Bars.append b ~time:(geti time i) ~open_:(geti op i) ~high:(geti hi i) ~low:(geti lo i)
       ~close:(geti cl i) ~volume:(geti vo i)

@@ -1,29 +1,30 @@
 (* Columnar OHLCV bars.
 
-   One Float.Array per field, so hot loops read flat memory. Pyramids over
-   high, low and volume give O(log n) range extrema for autoscaling. As in
-   Series, every mutation is recorded in a small ring so caches (the candle
-   LOD levels) can recompute only what changed. *)
+   One chunked column per field (see Column), so appending never copies and
+   older history goes in front at the cost of the new bars alone. Pyramids
+   over high, low and volume give O(log n) range extrema for autoscaling. As
+   in Series, every mutation is recorded in a small ring so caches (the
+   candle LOD levels) can recompute only what changed. *)
 
 let edit_ring = 64
 
 type t = {
-  mutable time : Float.Array.t;
-  mutable o : Float.Array.t;
-  mutable h : Float.Array.t;
-  mutable l : Float.Array.t;
-  mutable c : Float.Array.t;
-  mutable v : Float.Array.t;
+  time : Column.t;
+  o : Column.t;
+  h : Column.t;
+  l : Column.t;
+  c : Column.t;
+  v : Column.t;
   mutable len : int;
   hp : Pyramid.t;
   lp : Pyramid.t;
   vp : Pyramid.t;
   mutable version : int;
-  edits : int array;
+  edits : int array;  (* physical positions; max_int: none (see Series) *)
 }
 
-let create ?(capacity = 1024) () =
-  let col () = Float.Array.create capacity in
+let create () =
+  let col () = Column.create () in
   {
     time = col (); o = col (); h = col (); l = col (); c = col (); v = col (); len = 0;
     hp = Pyramid.create (); lp = Pyramid.create (); vp = Pyramid.create ();
@@ -32,19 +33,21 @@ let create ?(capacity = 1024) () =
 
 let length t = t.len
 let version t = t.version
-let time t i = Float.Array.get t.time i
-let open_ t i = Float.Array.get t.o i
-let high t i = Float.Array.get t.h i
-let low t i = Float.Array.get t.l i
-let close t i = Float.Array.get t.c i
-let volume t i = Float.Array.get t.v i
-let first_time t = Float.Array.get t.time 0
-let last_time t = Float.Array.get t.time (t.len - 1)
-let last_close t = Float.Array.get t.c (t.len - 1)
+let origin t = Column.origin t.time
+let check t i = if i < 0 || i >= t.len then invalid_arg "index out of bounds"
+let time t i = check t i; Column.get t.time i
+let open_ t i = check t i; Column.get t.o i
+let high t i = check t i; Column.get t.h i
+let low t i = check t i; Column.get t.l i
+let close t i = check t i; Column.get t.c i
+let volume t i = check t i; Column.get t.v i
+let first_time t = time t 0
+let last_time t = time t (t.len - 1)
+let last_close t = close t (t.len - 1)
 
-let bump t i =
+let bump t p =
   t.version <- t.version + 1;
-  Array.unsafe_set t.edits (t.version land (edit_ring - 1)) i
+  Array.unsafe_set t.edits (t.version land (edit_ring - 1)) p
 
 let min_edit_since t v =
   if v = t.version then max_int
@@ -52,75 +55,74 @@ let min_edit_since t v =
   else begin
     let m = ref max_int in
     for u = v + 1 to t.version do
-      let i = Array.unsafe_get t.edits (u land (edit_ring - 1)) in
-      if i < !m then m := i
+      let p = Array.unsafe_get t.edits (u land (edit_ring - 1)) in
+      if p < !m then m := p
     done;
-    !m
+    if !m = max_int then max_int else !m - origin t
   end
 
+(* Summaries for logical indices [a, b), just written. *)
+let touch t a b =
+  let org = origin t in
+  let lo = org and hi = org + t.len and a = org + a and b = org + b in
+  Pyramid.touch t.hp t.h ~lo ~hi a b;
+  Pyramid.touch t.lp t.l ~lo ~hi a b;
+  Pyramid.touch t.vp t.v ~lo ~hi a b
+
 let append t ~time ~open_ ~high ~low ~close ~volume =
-  if t.len > 0 && time <= Float.Array.unsafe_get t.time (t.len - 1) then
-    invalid_arg "Bars.append: time must be increasing";
   let n = t.len in
-  let grow a = Pyramid.grow a n (n + 1) in
-  t.time <- grow t.time; t.o <- grow t.o; t.h <- grow t.h;
-  t.l <- grow t.l; t.c <- grow t.c; t.v <- grow t.v;
-  Float.Array.unsafe_set t.time n time;
-  Float.Array.unsafe_set t.o n open_;
-  Float.Array.unsafe_set t.h n high;
-  Float.Array.unsafe_set t.l n low;
-  Float.Array.unsafe_set t.c n close;
-  Float.Array.unsafe_set t.v n volume;
+  if n > 0 && time <= Column.get t.time (n - 1) then
+    invalid_arg "Bars.append: time must be increasing";
+  let reserve c = Column.reserve c (n + 1) in
+  reserve t.time; reserve t.o; reserve t.h; reserve t.l; reserve t.c; reserve t.v;
+  Column.set t.time n time;
+  Column.set t.o n open_;
+  Column.set t.h n high;
+  Column.set t.l n low;
+  Column.set t.c n close;
+  Column.set t.v n volume;
   t.len <- n + 1;
-  Pyramid.appended t.hp t.h t.len;
-  Pyramid.appended t.lp t.l t.len;
-  Pyramid.appended t.vp t.v t.len;
-  bump t n
+  touch t n (n + 1);
+  bump t (origin t + n)
 
 let set t i ~open_ ~high ~low ~close ~volume =
   if i < 0 || i >= t.len then invalid_arg "Bars.set";
-  Float.Array.unsafe_set t.o i open_;
-  Float.Array.unsafe_set t.h i high;
-  Float.Array.unsafe_set t.l i low;
-  Float.Array.unsafe_set t.c i close;
-  Float.Array.unsafe_set t.v i volume;
-  Pyramid.changed t.hp t.h i;
-  Pyramid.changed t.lp t.l i;
-  Pyramid.changed t.vp t.v i;
-  bump t i
+  Column.set t.o i open_;
+  Column.set t.h i high;
+  Column.set t.l i low;
+  Column.set t.c i close;
+  Column.set t.v i volume;
+  touch t i (i + 1);
+  bump t (origin t + i)
 
 let tick t ~price ~volume =
   if t.len = 0 then invalid_arg "Bars.tick: no bars";
   let i = t.len - 1 in
-  set t i ~open_:(Float.Array.unsafe_get t.o i)
-    ~high:(Float.max price (Float.Array.unsafe_get t.h i))
-    ~low:(Float.min price (Float.Array.unsafe_get t.l i))
+  set t i ~open_:(Column.get t.o i)
+    ~high:(Float.max price (Column.get t.h i))
+    ~low:(Float.min price (Column.get t.l i))
     ~close:price
-    ~volume:(Float.Array.unsafe_get t.v i +. volume)
+    ~volume:(Column.get t.v i +. volume)
 
-(* Older bars in front. Every column is copied (with fresh headroom) and
-   the summaries rebuilt in bulk; the edit is recorded at index 0, so caches
-   keyed on this series (candle levels, indicators, LOD) start over. *)
+(* Older bars in front: O(k + log n), nothing existing moves. The mutation
+   edits no existing bar, so min_edit_since doesn't report it; caches notice
+   through [origin] and extend themselves. *)
 let prepend t older =
   let k = older.len in
   if k > 0 then begin
-    if t.len > 0 && Float.Array.get older.time (k - 1) >= Float.Array.get t.time 0 then
+    if t.len > 0 && Column.get older.time (k - 1) >= Column.get t.time 0 then
       invalid_arg "Bars.prepend: bars must end before the first bar";
-    let n = k + t.len in
-    let cap = Int.max 1024 (n + (n / 8)) in
-    let join a b =
-      let c = Float.Array.create cap in
-      Float.Array.blit a 0 c 0 k;
-      Float.Array.blit b 0 c k t.len;
-      c
+    let front dst src =
+      Column.prepend dst k;
+      for i = 0 to k - 1 do
+        Column.set dst i (Column.get src i)
+      done
     in
-    t.time <- join older.time t.time; t.o <- join older.o t.o; t.h <- join older.h t.h;
-    t.l <- join older.l t.l; t.c <- join older.c t.c; t.v <- join older.v t.v;
-    t.len <- n;
-    Pyramid.rebuild_from t.hp t.h n 0;
-    Pyramid.rebuild_from t.lp t.l n 0;
-    Pyramid.rebuild_from t.vp t.v n 0;
-    bump t 0
+    front t.time older.time; front t.o older.o; front t.h older.h;
+    front t.l older.l; front t.c older.c; front t.v older.v;
+    t.len <- t.len + k;
+    touch t 0 k;
+    bump t max_int
   end
 
 let of_arrays ~time ~open_ ~high ~low ~close ~volume =
@@ -128,7 +130,7 @@ let of_arrays ~time ~open_ ~high ~low ~close ~volume =
   List.iter
     (fun a -> if Float.Array.length a <> n then invalid_arg "Bars.of_arrays: lengths differ")
     [ open_; high; low; close; volume ];
-  let t = create ~capacity:(Int.max 1024 (n + (n / 8))) () in
+  let t = create () in
   let g a i = Float.Array.unsafe_get a i in
   for i = 0 to n - 1 do
     append t ~time:(g time i) ~open_:(g open_ i) ~high:(g high i) ~low:(g low i) ~close:(g close i)
@@ -139,20 +141,24 @@ let of_arrays ~time ~open_ ~high ~low ~close ~volume =
 let scratch = Pyramid.range ()
 
 let price_range t i j (r : Pyramid.range) =
-  Pyramid.minmax t.lp t.l t.len i j scratch;
+  let org = origin t in
+  let a = org + Int.max 0 i and b = org + Int.min t.len j in
+  Pyramid.minmax t.lp t.l a b scratch;
   let lo = scratch.lo in
-  Pyramid.minmax t.hp t.h t.len i j scratch;
+  Pyramid.minmax t.hp t.h a b scratch;
   r.lo <- lo;
   r.hi <- scratch.hi
 
-let volume_range t i j r = Pyramid.minmax t.vp t.v t.len i j r
+let volume_range t i j r =
+  let org = origin t in
+  Pyramid.minmax t.vp t.v (org + Int.max 0 i) (org + Int.min t.len j) r
 
 (* First index whose time is >= [v] (a float record, so the key isn't boxed). *)
 let lower_bound t (r : Pyramid.range) =
   let lo = ref 0 and hi = ref t.len in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if Float.Array.unsafe_get t.time mid < r.lo then lo := mid + 1 else hi := mid
+    if Column.get t.time mid < r.lo then lo := mid + 1 else hi := mid
   done;
   !lo
 
@@ -163,7 +169,7 @@ let index_at_or_after t time =
   lower_bound t key
 
 let footprint t =
-  (8 * 6 * Float.Array.length t.time)
+  List.fold_left (fun f c -> f + Column.footprint c) 0 [ t.time; t.o; t.h; t.l; t.c; t.v ]
   + Pyramid.footprint t.hp + Pyramid.footprint t.lp + Pyramid.footprint t.vp
 
 let unsafe_time t = t.time

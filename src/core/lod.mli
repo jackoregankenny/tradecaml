@@ -36,7 +36,7 @@ val reduced : out -> bool
 val reused : out -> int
 (** Columns taken from the cache at the last [compute]. *)
 
-val compute_grouped : Series.t -> View.t -> View.rect -> group:int -> out -> unit
+val compute_grouped : Series.t -> View.t -> View.rect -> group:int -> origin:int -> out -> unit
 (** For an indexed series (x = bar index; see {!Series.indexed}) drawn
     under candles merged in groups of [group] bars ({!Candles.group}): one
     first/min/max/last stroke per group at the candle's centre, so the line

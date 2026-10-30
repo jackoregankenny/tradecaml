@@ -10,7 +10,7 @@ let naive_minmax ys i j =
   (!lo, !hi)
 
 let series_of ys =
-  let s = Series.create ~capacity:1 () in
+  let s = Series.create () in
   Array.iteri (fun i y -> Series.append s (float_of_int i) y) ys;
   s
 
@@ -569,7 +569,7 @@ let histogram_well_formed =
       r.width <- float_of_int width; r.height <- 200.;
       let group = 1 lsl gk in
       let o = Histogram.out () in
-      Histogram.compute s v r ~group o;
+      Histogram.compute s v r ~group ~origin:0 o;
       let zero = View.py v r 0. in
       let ok = ref (Histogram.length o <= (n / group) + 2) in
       for m = 0 to Histogram.length o - 1 do
@@ -593,7 +593,7 @@ let grouped_line_extent =
       r.width <- 800.; r.height <- 300.;
       let group = 1 lsl gk in
       let o = Lod.out () in
-      Lod.compute_grouped s v r ~group o;
+      Lod.compute_grouped s v r ~group ~origin:0 o;
       let pts = Lod.points o and ok = ref true and mm = Series.range () in
       let j = ref 0 and groups = (n + group - 1) / group in
       if Lod.length o > (4 * groups) + 2 then ok := false;
@@ -623,7 +623,7 @@ let bulk_commit_minmax =
   QCheck.Test.make ~count:300 ~name:"indexed series: reserve/commit keeps minmax = naive"
     QCheck.(list_size Gen.(int_range 1 25) (triple nat_small (int_range 0 300) (int_range 0 100000)))
     (fun commits ->
-      let s = Series.indexed ~capacity:1 () in
+      let s = Series.indexed () in
       let model = ref [||] in
       List.iter
         (fun (back, grow, seed) ->
@@ -636,7 +636,7 @@ let bulk_commit_minmax =
           Array.blit !model 0 m 0 (Int.min len n);
           for i = from to n - 1 do
             let v = if Gen.next r < 0.05 then nan else (Gen.next r *. 200.) -. 100. in
-            Float.Array.set ys i v;
+            Column.set ys i v;
             m.(i) <- v
           done;
           Series.commit s ~from ~len:n;
@@ -724,8 +724,8 @@ let log_lines_equivalent =
       Float.Array.iteri (fun i y -> Series.append ix (float_of_int i) y; Series.append ix' (float_of_int i) (log y)) ys;
       let v = log_view n !lo !hi in
       Lod.set_log a true;
-      Lod.compute_grouped ix v r ~group:(1 lsl gk) a;
-      Lod.compute_grouped ix' v r ~group:(1 lsl gk) c;
+      Lod.compute_grouped ix v r ~group:(1 lsl gk) ~origin:0 a;
+      Lod.compute_grouped ix' v r ~group:(1 lsl gk) ~origin:0 c;
       m4 && same_floats (Lod.points a) (2 * Lod.length a) (Lod.points c) (2 * Lod.length c))
 
 let log_ticks =
@@ -1170,6 +1170,140 @@ let unit_checks () =
   (match Indicator.create (Sma 0) with _ -> assert false | exception Invalid_argument _ -> ());
   print_endline "unit checks: ok"
 
+(* ---- Chunked storage: growing at both ends ---- *)
+
+let gen_both_ends = QCheck.(make Gen.(list_size (int_range 1 25) (pair (int_range 0 3) (int_range 1 9000))))
+
+(* Starting from the middle of [full], grow at either end or edit a bar. *)
+let grow_both_ends full ~lo ~hi b (op, k) =
+  match op with
+  | 0 when !lo > 0 ->
+      let a = Int.max 0 (!lo - k) in
+      Bars.prepend b (Feed.slice full a !lo);
+      lo := a
+  | 1 ->
+      for i = !hi to Int.min (Bars.length full) (!hi + k) - 1 do
+        Bars.append b ~time:(Bars.time full i) ~open_:(Bars.open_ full i) ~high:(Bars.high full i)
+          ~low:(Bars.low full i) ~close:(Bars.close full i) ~volume:(Bars.volume full i)
+      done;
+      hi := Int.min (Bars.length full) (!hi + k)
+  | 2 ->
+      let i = k mod Bars.length b and q = 50. +. float_of_int (k mod 97) in
+      Bars.set b i ~open_:q ~high:(q +. 1.) ~low:(q -. 1.) ~close:q ~volume:3.;
+      Bars.set full (i + !lo) ~open_:q ~high:(q +. 1.) ~low:(q -. 1.) ~close:q ~volume:3.
+  | _ -> if Bars.length b > 0 then Bars.tick b ~price:(Bars.last_close b) ~volume:0.
+
+let both_ends_ranges =
+  QCheck.Test.make ~count:60 ~name:"bars growing at both ends: values and ranges = naive"
+    QCheck.(pair (int_range 0 500) gen_both_ends)
+    (fun (seed, ops) ->
+      let n = 30_000 in
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let lo = ref (n / 2) and hi = ref ((n / 2) + 5) in
+      let b = Feed.slice full !lo !hi in
+      List.iter (grow_both_ends full ~lo ~hi b) ops;
+      let m = Bars.length b in
+      let r = Pyramid.range () and ok = ref (m = !hi - !lo) in
+      let truth = Feed.slice full !lo !hi in
+      for t = 0 to 60 do
+        let i = t * 7919 * (seed + 1) mod m in
+        let j = Int.min m (i + 1 + (t * t * 131 mod m)) in
+        Bars.price_range b i j r;
+        let l, h, _ = naive_bars truth i j in
+        if r.lo <> l || r.hi <> h then ok := false;
+        if Bars.close b i <> Bars.close full (i + !lo) || Bars.time b i <> Bars.time full (i + !lo)
+        then ok := false
+      done;
+      !ok)
+
+let both_ends_candles =
+  QCheck.Test.make ~count:40 ~name:"candle levels growing at both ends = built from scratch"
+    QCheck.(triple (int_range 0 500) (int_range 0 11) gen_both_ends)
+    (fun (seed, zoom, ops) ->
+      let n = 12_000 in
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let lo = ref (n / 2) and hi = ref ((n / 2) + 5) in
+      let b = Feed.slice full !lo !hi in
+      let price = View.rect () and volume = View.rect () in
+      price.width <- 1000.; price.height <- 400.;
+      volume.top <- 400.; volume.width <- 1000.; volume.height <- 100.;
+      let cached = Candles.out () and ok = ref true in
+      let frame () =
+        let m = Bars.length b in
+        let span = Float.min (float_of_int m) (float_of_int (100 lsl zoom)) in
+        let v = View.create () in
+        v.x0 <- float_of_int m -. span -. 0.5;
+        v.x1 <- float_of_int m -. 0.5;
+        v.y0 <- 0.;
+        v.y1 <- 1000.;
+        let fresh = Candles.out () in
+        Candles.compute b v ~price ~volume ~min_px:3. ~wick:1. cached;
+        Candles.compute b v ~price ~volume ~min_px:3. ~wick:1. fresh;
+        let count = Candles.candle_rects cached + Candles.volume_rects cached in
+        if count <> Candles.candle_rects fresh + Candles.volume_rects fresh then ok := false
+        else
+          for i = 0 to (count * Candles.stride) - 1 do
+            let x = Float.Array.get (Candles.rects cached) i and y = Float.Array.get (Candles.rects fresh) i in
+            if x <> y && not (x <> x && y <> y) then ok := false
+          done
+      in
+      frame ();
+      List.iter (fun op -> grow_both_ends full ~lo ~hi b op; frame ()) ops;
+      !ok)
+
+let grouped_follows_origin =
+  QCheck.Test.make ~count:200 ~name:"grouped lines stay under their candles after history arrives"
+    QCheck.(triple (int_range 1 6) (int_range 1 400) (int_range 1 400))
+    (fun (gk, k, n) ->
+      let full = Gen.bars (k + n) in
+      let b = Feed.slice full k (k + n) in
+      Bars.prepend b (Feed.slice full 0 k);
+      let d = Style.derived () in
+      let s = Style.closes d b in
+      let v = View.create () in
+      v.x0 <- -0.5; v.x1 <- float_of_int (k + n) -. 0.5; v.y0 <- 0.; v.y1 <- 1000.;
+      let r = View.rect () in
+      r.width <- 1000.; r.height <- 400.;
+      let g = 1 lsl gk and org = Bars.origin b in
+      let o = Lod.out () in
+      Lod.compute_grouped s v r ~group:g ~origin:org o;
+      (* Every vertex sits at the centre of a group pinned to the origin. *)
+      let sx = r.width /. (v.x1 -. v.x0) and ok = ref true in
+      for i = 0 to Lod.length o - 1 do
+        let x = Float.Array.get (Lod.points o) (2 * i) in
+        if x < Lod.break then begin
+          let bar = (x /. sx) +. v.x0 in
+          let start = (((int_of_float (Float.floor (bar +. 1e-6)) + org) asr gk) lsl gk) - org in
+          let a = Int.max 0 start and c = Int.min (k + n - 1) (start + g - 1) in
+          if Float.abs ((float_of_int (a + c) *. 0.5) -. bar) > 1e-6 then ok := false
+        end
+      done;
+      !ok && Series.length s = k + n)
+
+let front_is_cheap =
+  QCheck.Test.make ~count:20 ~name:"indicators after prepend leave old values past the change alone"
+    QCheck.(int_range 0 500)
+    (fun seed ->
+      let n = 50_000 and k = 10 in
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:3600. (n + k) in
+      List.for_all
+        (fun spec ->
+          let b = Feed.slice full k (n + k) in
+          let ind = Indicator.create spec in
+          Indicator.update ind b;
+          let series = (Indicator.outputs ind).(0) in
+          (* A value no recomputation would produce, far from the front. *)
+          Series.set_y series 40_000 12345.;
+          Bars.prepend b (Feed.slice full 0 k);
+          Indicator.update ind b;
+          let fresh = Indicator.create spec in
+          Indicator.update fresh b;
+          let near a c = Float.abs (a -. c) <= 1e-8 *. Float.abs c in
+          (Indicator.outputs ind).(0) == series
+          && Indicator.value ind 0 (40_000 + k) = 12345.
+          && near (Indicator.value ind 0 (n + k - 1)) (Indicator.value fresh 0 (n + k - 1)))
+        Indicator.[ Sma 20; Ema 50; Bollinger (20, 2.); Rsi 14; Macd (12, 26, 9); Vwap ])
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1182,4 +1316,5 @@ let () =
       ray_reaches_edge; translate_inverts; magnet_snaps_to_ohlc; bar_start_aligned;
       resample_matches_naive; prepend_restores; session_pages_all_history; session_drops_stale;
       session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
-      layouts_well_formed ]
+      layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
+      front_is_cheap ]

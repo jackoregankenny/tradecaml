@@ -5,7 +5,7 @@ alternative. It draws candlesticks over a volume pane, with indicators over
 the price or in panes of their own, or a line. It stays at 120 FPS with a
 million or more bars or points, live updates included.
 
-The library ships as **117 KB raw / 45 KB gzip / 40 KB brotli** (uPlot is ~21 KB
+The library ships as **120 KB raw / 46 KB gzip / 41 KB brotli** (uPlot is ~21 KB
 gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 ## Layout
@@ -200,6 +200,21 @@ JavaScript:
   distance (round joins, exact anti-aliasing). MAX blending prevents
   double-darkening; the fill goes underneath with destination-over blending.
 
+### Chunked storage
+
+Every column is a directory of 4096-value chunks (`Column`), so growing never
+copies. A value's physical position never changes, even when history is added in
+front, and pyramids and merged candle groups are pinned to those positions. A
+backfill therefore only adds entries. Indicators recompute from the new first bar
+until their values match what was already there.
+
+Backfilling 2,000 bars onto 1M, with four indicators and candle levels:
+
+| | Flat arrays | Chunked |
+|---|---|---|
+| Native | 222 ms | 3.2 ms |
+| Node | ~360 ms for the copy alone | 18 ms |
+
 ## Keeping it tiny
 
 Two rules, enforced by `scripts/bundle.sh` (it fails the build if either is broken):
@@ -343,11 +358,9 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - Indicator settings are fixed at creation; to change a period, remove the
   indicator and add it again. There's no settings UI or drawing tools yet.
 - Pane sizes aren't saved, and panes can't be reordered or moved to another pane.
-- Loading older history onto a large dataset is O(n). The columns are copied
-  and every indicator recomputes from the first bar. A 2,000-bar page onto 1M
-  loaded bars costs ~66 ms natively and ~360 ms in the browser; at typical feed
-  sizes (tens of thousands of bars) it's a few ms. Chunked storage would make the
-  copy O(page).
+- Recursive indicators (EMA, RSI, MACD) keep old values once they're within
+  1e-10 of what a recompute from the new first bar gives, so after a backfill
+  they can differ from a full recompute by about that much.
 - Feeds have no symbol search UI, no error or retry handling, and no
   exchange-session awareness: a feed's times are taken as they come.
 - The baseline level sits at 50% of the pane and can't be dragged yet. Line
@@ -363,8 +376,12 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - No exchange calendars. The bar axis closes whatever gaps the bar times have,
   but there's no session shading or holiday knowledge.
 - UTC only. No time zone support yet.
-- Arrays grow by doubling. At 10M points the copy costs about 18 ms in one frame.
-  Fix: chunked storage.
+- Growing to 10M bars still has occasional slow appends (worst seen 17 ms natively,
+  81 ms in Node, down from 172 ms natively), from allocating chunks and the GC
+  rather than from copying.
+- Chunked reads add one indirection: line-chart and indicator-line frames cost
+  roughly 1.3-2x what they did on flat arrays, on a noisy laptop. They're still
+  well under a millisecond when panning.
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.

@@ -187,7 +187,7 @@ let () =
       Model.update ~min_bar_px:6. ~wick:2. m;
       let group = Candles.group (Model.candles m) in
       let a = now () in
-      List.iter2 (fun s o -> Lod.compute_grouped s (Model.view m) plot ~group o) lines lods;
+      List.iter2 (fun s o -> Lod.compute_grouped s (Model.view m) plot ~group ~origin:(Bars.origin b) o) lines lods;
       Stats.add st (now () -. a)
     done;
     report (Printf.sprintf "%s (%d lines)" name (List.length lines)) st
@@ -216,3 +216,20 @@ let () =
   Candles.warm b o;
   Printf.printf "backfill 2000 bars onto %d: prepend %.1f ms, 4 indicators %.1f ms, candle levels %.1f ms\n%!"
     n (p -. a) (q -. p) (now () -. q)
+
+(* ---- Growth ---- *)
+
+let () =
+  let n = 10_000_000 in
+  let b = Bars.create () and worst = ref 0. and slow = ref 0 in
+  let t0 = now () in
+  for i = 0 to n - 1 do
+    let p = 100. +. float_of_int (i land 255) in
+    let a = now () in
+    Bars.append b ~time:(float_of_int i) ~open_:p ~high:(p +. 1.) ~low:(p -. 1.) ~close:p ~volume:1.;
+    let d = now () -. a in
+    if d > !worst then worst := d;
+    if d > 1. then incr slow
+  done;
+  Printf.printf "growth to %d bars: total %.0f ms, worst append %.2f ms, %d over 1 ms\n%!" n
+    (now () -. t0) !worst !slow

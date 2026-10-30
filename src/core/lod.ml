@@ -31,6 +31,7 @@ type out = {
   mutable reduced : bool;
   (* Bin cache. Bin j covers k = ka + j and indices [bnd.(j), bnd.(j+1)). *)
   mutable owner : Series.t;
+  mutable org : int;  (* the owner's origin: history in front moves every index *)
   mutable ver : int;
   bin : bins;
   mutable nb : int;
@@ -44,12 +45,12 @@ type out = {
   mutable log : bool;  (* map y through View.log_y (log price scale) *)
 }
 
-let no_series = Series.create ~capacity:1 ()
+let no_series = Series.create ()
 
 let out () =
   {
     pts = Float.Array.create 8192; n = 0; visible = 0; reduced = false;
-    owner = no_series; ver = -1; bin = { w = nan; ka = 0. }; nb = 0;
+    owner = no_series; org = 0; ver = -1; bin = { w = nan; ka = 0. }; nb = 0;
     bnd = [||]; lo = Float.Array.create 0; hi = Float.Array.create 0;
     bnd' = [||]; lo' = Float.Array.create 0; hi' = Float.Array.create 0;
     reused = 0; log = false;
@@ -74,7 +75,7 @@ let search xs key lo hi =
   let lo = ref lo and hi = ref hi in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if Float.Array.unsafe_get xs mid < key.v then lo := mid + 1 else hi := mid
+    if Column.get xs mid < key.v then lo := mid + 1 else hi := mid
   done;
   !lo
 
@@ -94,7 +95,7 @@ let[@inline] same_width a b = Float.abs (a -. b) <= 1e-9 *. Float.abs b
 let rebuild_bins o (s : Series.t) ~nb =
   let w = key.bw and ka = key.bka in
   let len = Series.length s and xs = Series.unsafe_xs s in
-  let cached = o.owner == s && same_width w o.bin.w in
+  let cached = o.owner == s && o.org = Series.origin s && same_width w o.bin.w in
   let w = if cached then o.bin.w else w in
   (* Cached bins whose range reaches the first edited index are stale. *)
   let stale_from = if cached then Series.min_edit_since s o.ver else 0 in
@@ -134,7 +135,7 @@ let rebuild_bins o (s : Series.t) ~nb =
   (* Swap buffers: the new bins become the cache. *)
   o.bnd' <- o.bnd; o.lo' <- o.lo; o.hi' <- o.hi;
   o.bnd <- bnd; o.lo <- lo; o.hi <- hi;
-  o.owner <- s; o.ver <- Series.version s; o.bin.w <- w; o.bin.ka <- ka; o.nb <- nb;
+  o.owner <- s; o.org <- Series.origin s; o.ver <- Series.version s; o.bin.w <- w; o.bin.ka <- ka; o.nb <- nb;
   o.reused <- !reused
 
 let compute (s : Series.t) (v : View.t) (r : View.rect) o =
@@ -159,14 +160,14 @@ let compute (s : Series.t) (v : View.t) (r : View.rect) o =
     let n = ref 0 in
     let lg = o.log in
     let raw i =
-      let k = 2 * !n and y = Float.Array.unsafe_get ys i in
+      let k = 2 * !n and y = Column.get ys i in
       let y = if lg then View.log_y y else y in
       if Float.is_nan y then begin
         Float.Array.unsafe_set pts k break;
         Float.Array.unsafe_set pts (k + 1) 0.
       end
       else begin
-        Float.Array.unsafe_set pts k (ox +. (Float.Array.unsafe_get xs i *. sx));
+        Float.Array.unsafe_set pts k (ox +. (Column.get xs i *. sx));
         Float.Array.unsafe_set pts (k + 1) (oy -. (y *. sy))
       end;
       incr n
@@ -192,7 +193,7 @@ let compute (s : Series.t) (v : View.t) (r : View.rect) o =
         let cnt = b - a in
         if cnt > 0 && cnt <= 3 then for m = a to b - 1 do raw m done
         else if cnt > 3 then begin
-          let first = Float.Array.unsafe_get ys a and last = Float.Array.unsafe_get ys (b - 1) in
+          let first = Column.get ys a and last = Column.get ys (b - 1) in
           let blo = Float.Array.unsafe_get lo j and bhi = Float.Array.unsafe_get hi j in
           let blo = if lg then View.log_y blo else blo and bhi = if lg then View.log_y bhi else bhi in
           raw a;
@@ -219,7 +220,8 @@ let compute (s : Series.t) (v : View.t) (r : View.rect) o =
 
    For a series whose x is its bar index, drawn under candles merged in
    groups of [group] bars: one first/min/max/last stroke per group at the
-   candle's centre. At most four vertices per candle, extrema from the
+   candle's centre. [origin] is the bars' (Bars.origin), which the groups
+   are pinned to. At most four vertices per candle, extrema from the
    pyramid, nothing to cache: a frame costs O(visible groups * log group). *)
 
 type gq = { mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
@@ -243,7 +245,7 @@ let[@inline] vert o x y =
     o.n <- o.n + 1
   end
 
-let compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group o =
+let compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o =
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- group > 1;
@@ -263,22 +265,22 @@ let compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group o =
     let i1 = Int.min (len - 1) (int_of_float (Float.ceil v.x1) + g) in
     if i0 <= i1 then begin
       o.visible <- i1 - i0 + 1;
-      let j0 = i0 lsr k and j1 = i1 lsr k in
+      let j0 = (i0 + origin) asr k and j1 = (i1 + origin) asr k in
       let need = 2 * ((4 * (j1 - j0 + 1)) + 2) in
       if need > Float.Array.length o.pts then o.pts <- Float.Array.create (need + (need / 2));
       for j = j0 to j1 do
-        let first = j lsl k in
-        let last = Int.min (len - 1) (first + g - 1) in
+        let start = (j lsl k) - origin in
+        let first = Int.max 0 start and last = Int.min (len - 1) (start + g - 1) in
         let cx = gq.ox +. ((float_of_int (first + last) *. 0.5) *. gq.sx) in
         if g = 1 then begin
-          let y = Float.Array.unsafe_get ys first in
+          let y = Column.get ys first in
           if y = y then vert o cx y else gap o
         end
         else begin
           Series.minmax s first (last + 1) mm;
           if mm.lo > mm.hi then gap o
           else begin
-            let fy = Float.Array.unsafe_get ys first and ly = Float.Array.unsafe_get ys last in
+            let fy = Column.get ys first and ly = Column.get ys last in
             if fy = fy then vert o cx fy;
             if fy <= ly || fy <> fy then (vert o cx mm.lo; vert o cx mm.hi)
             else (vert o cx mm.hi; vert o cx mm.lo);

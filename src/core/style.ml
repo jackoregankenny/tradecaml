@@ -29,58 +29,104 @@ let layout = function
 
 (* ---- Derived series ---- *)
 
-let no_bars = Bars.create ~capacity:1 ()
+let no_bars = Bars.create ()
 
 type derived = {
   mutable c_owner : Bars.t;
   mutable c_ver : int;
+  mutable c_org : int;
   mutable closes : Series.t;
   mutable h_owner : Bars.t;
   mutable h_ver : int;
+  mutable h_org : int;
   mutable ha : Bars.t;
 }
 
 let derived () =
-  { c_owner = no_bars; c_ver = -1; closes = Series.indexed (); h_owner = no_bars; h_ver = -1;
-    ha = Bars.create () }
+  { c_owner = no_bars; c_ver = -1; c_org = 0; closes = Series.indexed (); h_owner = no_bars;
+    h_ver = -1; h_org = 0; ha = Bars.create () }
 
-(* First bar to recompute: everything for new source bars or too many edits. *)
-let from_index b ~owner ~ver ~len =
-  if owner != b then 0 else Int.min (Bars.min_edit_since b ver) len
+(* Lowest source bar edited (an index now), or 0 to start over. *)
+let first_edit b ~owner ~ver = if owner != b then 0 else Bars.min_edit_since b ver
 
 let closes d b =
-  let n = Bars.length b in
-  let from = from_index b ~owner:d.c_owner ~ver:d.c_ver ~len:(Series.length d.closes) in
-  if from = 0 then d.closes <- Series.indexed ~capacity:(n + (n / 8) + 64) ();
+  let n = Bars.length b and c = Bars.unsafe_close b in
+  let e = first_edit b ~owner:d.c_owner ~ver:d.c_ver in
+  if e = 0 then begin
+    d.closes <- Series.indexed ();
+    d.c_org <- Bars.origin b
+  end;
+  let s = d.closes in
+  (* History in front: only the new closes. *)
+  let k = d.c_org - Bars.origin b in
+  if k > 0 then begin
+    Series.front s k;
+    let ys = Series.unsafe_ys s in
+    for i = 0 to k - 1 do
+      Column.set ys i (Column.get c i)
+    done;
+    Series.touched s 0 k
+  end;
+  let from = Int.min e (Series.length s) in
   if from < n then begin
-    Series.reserve d.closes n;
-    let ys = Series.unsafe_ys d.closes and c = Bars.unsafe_close b in
-    Float.Array.blit c from ys from (n - from);
-    Series.commit d.closes ~from ~len:n
+    Series.reserve s n;
+    let ys = Series.unsafe_ys s in
+    for i = from to n - 1 do
+      Column.set ys i (Column.get c i)
+    done;
+    Series.commit s ~from ~len:n
   end;
   d.c_owner <- b;
+  d.c_org <- Bars.origin b;
   d.c_ver <- Bars.version b;
-  d.closes
+  s
 
-(* Heikin-Ashi: close = average of OHLC; open = midpoint of the previous HA
-   open and close (the first bar's (open + close) / 2); high and low widened
-   to include them. *)
+(* One Heikin-Ashi bar from source bar [i] and the previous HA open and
+   close: close = average of OHLC; open = midpoint of the previous HA open
+   and close (the first bar's (open + close) / 2); high and low widened to
+   include them. *)
+let ha_bar b i ~prev k =
+  let o = Bars.open_ b i and h = Bars.high b i and l = Bars.low b i and c = Bars.close b i in
+  let close = (o +. h +. l +. c) /. 4. in
+  let open_ =
+    match prev with
+    | None -> (o +. c) /. 2.
+    | Some (po, pc) -> (po +. pc) /. 2.
+  in
+  let high = Float.max h (Float.max open_ close) and low = Float.min l (Float.min open_ close) in
+  k ~open_ ~high ~low ~close ~volume:(Bars.volume b i)
+
 let heikin_ashi d b =
   let n = Bars.length b in
-  let from = from_index b ~owner:d.h_owner ~ver:d.h_ver ~len:(Bars.length d.ha) in
-  if from = 0 then d.ha <- Bars.create ~capacity:(n + (n / 8) + 64) ();
+  let e = first_edit b ~owner:d.h_owner ~ver:d.h_ver in
+  if e = 0 then begin
+    d.ha <- Bars.create ();
+    d.h_org <- Bars.origin b
+  end;
   let ha = d.ha in
-  for i = from to n - 1 do
-    let o = Bars.open_ b i and h = Bars.high b i and l = Bars.low b i and c = Bars.close b i in
-    let close = (o +. h +. l +. c) /. 4. in
-    let open_ =
-      if i = 0 then (o +. c) /. 2. else (Bars.open_ ha (i - 1) +. Bars.close ha (i - 1)) /. 2.
-    in
-    let high = Float.max h (Float.max open_ close) and low = Float.min l (Float.min open_ close) in
-    let volume = Bars.volume b i in
-    if i < Bars.length ha then Bars.set ha i ~open_ ~high ~low ~close ~volume
-    else Bars.append ha ~time:(Bars.time b i) ~open_ ~high ~low ~close ~volume
+  let k = d.h_org - Bars.origin b in
+  let prev bars i = if i = 0 then None else Some (Bars.open_ bars (i - 1), Bars.close bars (i - 1)) in
+  if k > 0 then begin
+    let older = Bars.create () in
+    for i = 0 to k - 1 do
+      ha_bar b i ~prev:(prev older i) (Bars.append older ~time:(Bars.time b i))
+    done;
+    Bars.prepend ha older;
+    (* The open is an average with weight 1/2 on the past: old bars agree
+       with the new start within a few dozen steps. *)
+    let i = ref k and go = ref true in
+    while !go && !i < Bars.length ha do
+      let was = Bars.open_ ha !i in
+      ha_bar b !i ~prev:(prev ha !i) (Bars.set ha !i);
+      if Float.abs (Bars.open_ ha !i -. was) <= 1e-10 *. Float.abs was then go := false;
+      incr i
+    done
+  end;
+  for i = Int.min e (Bars.length ha) to n - 1 do
+    if i < Bars.length ha then ha_bar b i ~prev:(prev ha i) (Bars.set ha i)
+    else ha_bar b i ~prev:(prev ha i) (Bars.append ha ~time:(Bars.time b i))
   done;
   d.h_owner <- b;
+  d.h_org <- Bars.origin b;
   d.h_ver <- Bars.version b;
   ha

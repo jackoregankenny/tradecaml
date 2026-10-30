@@ -30,7 +30,7 @@ type t = {
 
 (* Copy of bars [i, j). *)
 let slice b i j =
-  let out = Bars.create ~capacity:(Int.max 64 (j - i)) () in
+  let out = Bars.create () in
   for k = i to j - 1 do
     Bars.append out ~time:(Bars.time b k) ~open_:(Bars.open_ b k) ~high:(Bars.high b k)
       ~low:(Bars.low b k) ~close:(Bars.close b k) ~volume:(Bars.volume b k)

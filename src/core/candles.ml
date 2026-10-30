@@ -6,9 +6,12 @@
    is drawn per group. Groups are pinned to multiples of 2^k, so panning
    never reshuffles them.
 
-   Level k (groups of 2^k) is built from level k-1 and cached. Edits and
-   appends invalidate only the groups at or after the first touched index,
-   so a live tick recomputes one group per level. Output is axis-aligned
+   Level k (groups of 2^k) is built from level k-1 and cached, entries
+   numbered by the bars' physical positions (see Column): entry j covers
+   positions [j * 2^k, (j + 1) * 2^k). Edits and appends invalidate only the
+   groups at or after the first touched bar, so a live tick recomputes one
+   group per level, and history in front only adds groups (and redoes the
+   one that was partial), without moving any. Output is axis-aligned
    rectangles snapped to device pixels, which both renderers fill as is. *)
 
 let kind_up = 0.
@@ -18,12 +21,13 @@ let kind_vol_down = 3.
 let stride = 5
 
 type level = {
-  mutable o : Float.Array.t;
-  mutable h : Float.Array.t;
-  mutable l : Float.Array.t;
-  mutable c : Float.Array.t;
-  mutable v : Float.Array.t;
-  mutable valid : int;  (* entries [0, valid) are up to date *)
+  mutable o : Column.t;
+  mutable h : Column.t;
+  mutable l : Column.t;
+  mutable c : Column.t;
+  mutable v : Column.t;
+  mutable va : int;  (* entries [va, vb) are up to date *)
+  mutable vb : int;
 }
 
 (* Float-only, so these fields are stored unboxed. *)
@@ -40,6 +44,7 @@ type out = {
   mutable visible : int;
   mutable drawn : int;
   mutable owner : Bars.t;
+  mutable org : int;  (* the owner's origin *)
   mutable ver : int;
   mutable levels : level array;  (* index k: groups of 2^k; 0 unused *)
   base : level;  (* the bars themselves, refreshed every call *)
@@ -49,15 +54,15 @@ type out = {
 }
 
 let empty () =
-  let e = Float.Array.create 0 in
-  { o = e; h = e; l = e; c = e; v = e; valid = 0 }
+  let col () = Column.create () in
+  { o = col (); h = col (); l = col (); c = col (); v = col (); va = 0; vb = 0 }
 
-let no_bars = Bars.create ~capacity:1 ()
+let no_bars = Bars.create ()
 
 let out () =
   {
     rects = Float.Array.create 4096; n_candle = 0; n_volume = 0; group = 1; visible = 0;
-    drawn = 0; owner = no_bars; ver = -1; levels = [||]; base = empty ();
+    drawn = 0; owner = no_bars; org = 0; ver = -1; levels = [||]; base = empty ();
     f = { vtop = 0. }; log = false; layout = Body;
   }
 
@@ -67,6 +72,7 @@ let rects o = o.rects
 let candle_rects o = o.n_candle
 let volume_rects o = o.n_volume
 let group o = o.group
+let origin o = o.org
 let visible o = o.visible
 let drawn o = o.drawn
 let volume_top o = o.f.vtop
@@ -83,54 +89,66 @@ let level o k =
   end;
   o.levels.(k)
 
-let entries n k = (n + (1 lsl k) - 1) lsr k
+(* Entries of level k over physical positions [lo, hi). *)
+let first_entry lo k = lo asr k
+let end_entry hi k = ((hi - 1) asr k) + 1
 
-(* Make level k (k >= 1) valid for [n] bars, from level k - 1. *)
-let rec ensure o n k =
+(* Merge entries [a, b) of level k from level k - 1, whose entries
+   [sa, sb) exist. *)
+let fill lv src ~sa ~sb a b =
+  let get = Column.raw and set = Column.raw_set in
+  for j = a to b - 1 do
+    let x = Int.max (2 * j) sa and y = Int.min ((2 * j) + 1) (sb - 1) in
+    set lv.o j (get src.o x);
+    set lv.c j (get src.c y);
+    set lv.h j (fmax (get src.h x) (get src.h y));
+    set lv.l j (fmin (get src.l x) (get src.l y));
+    let vx = get src.v x in
+    let vx = if vx <> vx then 0. else vx in
+    let vy = if y > x then get src.v y else 0. in
+    let vy = if vy <> vy then 0. else vy in
+    set lv.v j (vx +. vy)
+  done
+
+(* Make level k (k >= 1) valid for bars at physical positions [lo, hi),
+   from level k - 1. *)
+let rec ensure o lo hi k =
   let lv = level o k in
-  let need = entries n k in
-  if lv.valid < need then begin
-    let src = if k = 1 then o.base else (ensure o n (k - 1); o.levels.(k - 1)) in
-    let src_n = entries n (k - 1) in
-    (* Headroom like the bars', so live appends rarely copy a level. *)
-    let g a =
-      if need <= Float.Array.length a then a
-      else begin
-        let b = Float.Array.create (need + (need / 8) + 64) in
-        Float.Array.blit a 0 b 0 lv.valid;
-        b
-      end
-    in
-    lv.o <- g lv.o; lv.h <- g lv.h; lv.l <- g lv.l; lv.c <- g lv.c; lv.v <- g lv.v;
-    for j = lv.valid to need - 1 do
-      let a = 2 * j in
-      let b = Int.min (a + 1) (src_n - 1) in
-      let get arr i = Float.Array.unsafe_get arr i in
-      Float.Array.unsafe_set lv.o j (get src.o a);
-      Float.Array.unsafe_set lv.c j (get src.c b);
-      Float.Array.unsafe_set lv.h j (fmax (get src.h a) (get src.h b));
-      Float.Array.unsafe_set lv.l j (fmin (get src.l a) (get src.l b));
-      let va = get src.v a in
-      let va = if va <> va then 0. else va in
-      let vb = if b > a then get src.v b else 0. in
-      let vb = if vb <> vb then 0. else vb in
-      Float.Array.unsafe_set lv.v j (va +. vb)
-    done;
-    lv.valid <- need
+  let a = first_entry lo k and b = end_entry hi k in
+  if lv.va >= lv.vb then begin
+    lv.va <- a;
+    lv.vb <- a
+  end;
+  if a < lv.va || lv.vb < b then begin
+    let src = if k = 1 then o.base else (ensure o lo hi (k - 1); o.levels.(k - 1)) in
+    let sa = first_entry lo (k - 1) and sb = end_entry hi (k - 1) in
+    let reserve c = Column.reserve_raw c a b in
+    reserve lv.o; reserve lv.h; reserve lv.l; reserve lv.c; reserve lv.v;
+    fill lv src ~sa ~sb a lv.va;
+    fill lv src ~sa ~sb lv.vb b;
+    lv.va <- a;
+    lv.vb <- b
   end
 
 let sync o bars =
-  let n = Bars.length bars in
-  let b = o.base in
+  let b = o.base and org = Bars.origin bars in
   b.o <- Bars.unsafe_open bars; b.h <- Bars.unsafe_high bars; b.l <- Bars.unsafe_low bars;
-  b.c <- Bars.unsafe_close bars; b.v <- Bars.unsafe_volume bars; b.valid <- n;
-  let from = if o.owner == bars then Bars.min_edit_since bars o.ver else 0 in
-  if from < max_int then
+  b.c <- Bars.unsafe_close bars; b.v <- Bars.unsafe_volume bars;
+  let same = o.owner == bars in
+  let from = if same then Bars.min_edit_since bars o.ver else 0 in
+  if not same || from = 0 then
+    for k = 1 to Array.length o.levels - 1 do
+      o.levels.(k).vb <- o.levels.(k).va
+    done
+  else
     for k = 1 to Array.length o.levels - 1 do
       let lv = o.levels.(k) in
-      lv.valid <- Int.min lv.valid (from lsr k)
+      if from < max_int then lv.vb <- Int.min lv.vb ((from + org) asr k);
+      (* The group holding the old first bar may have been partial. *)
+      if org < o.org then lv.va <- Int.max lv.va ((o.org + (1 lsl k) - 1) asr k)
     done;
   o.owner <- bars;
+  o.org <- org;
   o.ver <- Bars.version bars
 
 let[@inline] emit o r x0 y0 x1 y1 kind =
@@ -183,14 +201,16 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
     let k = !k in
     let g = 1 lsl k in
     o.group <- g;
-    if k > 0 then ensure o n k;
+    let org = o.org in
+    if k > 0 then ensure o org (org + n) k;
     let src = if k = 0 then o.base else o.levels.(k) in
     (* Bar i occupies [i - 0.5, i + 0.5]: keep those overlapping the view. *)
     let i0 = Int.max 0 (int_of_float (Float.floor (v.x0 -. 0.5)) + 1) in
     let i1 = Int.min (n - 1) (int_of_float (Float.ceil (v.x1 +. 0.5)) - 1) in
     if i0 <= i1 then begin
       o.visible <- i1 - i0 + 1;
-      let j0 = i0 lsr k and j1 = i1 lsr k in
+      let j0 = (i0 + org) asr k and j1 = (i1 + org) asr k in
+      let j_first = first_entry org k in
       let cnt = j1 - j0 + 1 in
       o.drawn <- cnt;
       let need = 7 * cnt * stride in
@@ -215,11 +235,11 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
       | Hidden -> ()
       | Body | Hollow | Ohlc ->
           for j = j0 to j1 do
-            let op = Float.Array.unsafe_get src.o j and cl = Float.Array.unsafe_get src.c j in
+            let op = Column.raw src.o j and cl = Column.raw src.c j in
             if op = op && cl = cl then begin
-              let hi = Float.Array.unsafe_get src.h j and lo = Float.Array.unsafe_get src.l j in
-              let first = j lsl k in
-              let c = column first (Int.min (n - 1) (first + g - 1)) in
+              let hi = Column.raw src.h j and lo = Column.raw src.l j in
+              let start = (j lsl k) - org in
+              let c = column (Int.max 0 start) (Int.min (n - 1) (start + g - 1)) in
               let top = Float.max op cl and bot = Float.min op cl in
               let wt = py (fmax hi top) and wb = py (fmin lo bot) in
               let wb = if wb -. wt < 1. then wt +. 1. else wb in
@@ -235,7 +255,7 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
                     if not thin then rect o r bx bt (bx +. bw) bb kind
                 | Hollow ->
                     (* Coloured against the previous close; hollow when rising. *)
-                    let prev = if j > 0 then Float.Array.unsafe_get src.c (j - 1) else op in
+                    let prev = if j > j_first then Column.raw src.c (j - 1) else op in
                     let kind = if cl >= prev then kind_up else kind_down in
                     if cl > op && outline then begin
                       if bt > wt then rect o r wx wt (wx +. ww) bt kind;
@@ -264,7 +284,7 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
       if volume.height > 0. then begin
         let vmax = ref 0. in
         for j = j0 to j1 do
-          vmax := fmax !vmax (Float.Array.unsafe_get src.v j)
+          vmax := fmax !vmax (Column.raw src.v j)
         done;
         let vtop = !vmax *. 1.1 in
         o.f.vtop <- vtop;
@@ -272,12 +292,12 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
           let bottom = Float.round (volume.top +. volume.height) in
           let sv = volume.height /. vtop in
           for j = j0 to j1 do
-            let vol = Float.Array.unsafe_get src.v j in
+            let vol = Column.raw src.v j in
             if vol > 0. then begin
-              let op = Float.Array.unsafe_get src.o j and cl = Float.Array.unsafe_get src.c j in
+              let op = Column.raw src.o j and cl = Column.raw src.c j in
               let kind = if cl >= op then kind_vol_up else kind_vol_down in
-              let first = j lsl k in
-              let c = column first (Int.min (n - 1) (first + g - 1)) in
+              let start = (j lsl k) - org in
+              let c = column (Int.max 0 start) (Int.min (n - 1) (start + g - 1)) in
               let top = Float.min (bottom -. 1.) (Float.round (bottom -. (vol *. sv))) in
               emit o !r (c -. half_b) top (c -. half_b +. bw) bottom kind;
               incr r
@@ -295,7 +315,7 @@ let warm bars o =
   let n = Bars.length bars in
   let k = ref 1 in
   while 1 lsl !k < n do incr k done;
-  if n > 1 then ensure o n !k
+  if n > 1 then ensure o o.org (o.org + n) !k
 
 (* Aggregated OHLCV of the group holding bar [i] at the last call's level,
    for crosshair readouts. *)
@@ -304,10 +324,10 @@ let level_of o k = if k = 0 then o.base else o.levels.(k)
 let group_index o i =
   let k = ref 0 in
   while 1 lsl !k < o.group do incr k done;
-  (!k, i lsr !k)
+  (!k, (i + o.org) asr !k)
 
-let group_open o i = let k, j = group_index o i in Float.Array.get (level_of o k).o j
-let group_high o i = let k, j = group_index o i in Float.Array.get (level_of o k).h j
-let group_low o i = let k, j = group_index o i in Float.Array.get (level_of o k).l j
-let group_close o i = let k, j = group_index o i in Float.Array.get (level_of o k).c j
-let group_volume o i = let k, j = group_index o i in Float.Array.get (level_of o k).v j
+let group_open o i = let k, j = group_index o i in Column.raw (level_of o k).o j
+let group_high o i = let k, j = group_index o i in Column.raw (level_of o k).h j
+let group_low o i = let k, j = group_index o i in Column.raw (level_of o k).l j
+let group_close o i = let k, j = group_index o i in Column.raw (level_of o k).c j
+let group_volume o i = let k, j = group_index o i in Column.raw (level_of o k).v j

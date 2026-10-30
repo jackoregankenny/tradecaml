@@ -33,7 +33,7 @@ let bar_start i t =
    highest high, lowest low, last close, summed volume, at the bar start. *)
 let resample i src =
   let n = Bars.length src in
-  let out = Bars.create ~capacity:(Int.max 64 (n / 2)) () in
+  let out = Bars.create () in
   let k = ref 0 in
   while !k < n do
     let start = bar_start i (Bars.time src !k) in
