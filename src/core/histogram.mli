@@ -11,7 +11,7 @@ type out
 
 val out : unit -> out
 
-val compute : Series.t -> View.t -> View.rect -> group:int -> out -> unit
+val compute : Series.t -> View.t -> View.rect -> group:int -> origin:int -> out -> unit
 
 val rects : out -> Float.Array.t
 val length : out -> int

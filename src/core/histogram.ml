@@ -17,7 +17,7 @@ let geo = { left = 0.; x0 = 0.; sx = 0.; top = 0.; y1 = 0.; sy = 0. }
 let[@inline] py y = Float.round (geo.top +. ((geo.y1 -. y) *. geo.sy))
 let mm = Series.range ()
 
-let compute s (v : View.t) (r : View.rect) ~group o =
+let compute s (v : View.t) (r : View.rect) ~group ~origin o =
   o.n <- 0;
   let n = Series.length s in
   if n > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0 then begin
@@ -27,7 +27,7 @@ let compute s (v : View.t) (r : View.rect) ~group o =
     let i0 = Int.max 0 (int_of_float (Float.floor (v.x0 -. 0.5)) + 1) in
     let i1 = Int.min (n - 1) (int_of_float (Float.ceil (v.x1 +. 0.5)) - 1) in
     if i0 <= i1 then begin
-      let j0 = i0 lsr k and j1 = i1 lsr k in
+      let j0 = (i0 + origin) asr k and j1 = (i1 + origin) asr k in
       let need = (j1 - j0 + 1) * Candles.stride in
       if need > Float.Array.length o.rects then o.rects <- Float.Array.create (need + (need / 2));
       geo.left <- r.left; geo.x0 <- v.x0; geo.sx <- r.width /. (v.x1 -. v.x0);
@@ -37,8 +37,8 @@ let compute s (v : View.t) (r : View.rect) ~group o =
       let zero = py 0. in
       let a = o.rects and m = ref 0 in
       for j = j0 to j1 do
-        let first = j lsl k in
-        let last = Int.min (n - 1) (first + g - 1) in
+        let start = (j lsl k) - origin in
+        let first = Int.max 0 start and last = Int.min (n - 1) (start + g - 1) in
         Series.minmax s first (last + 1) mm;
         if mm.lo <= mm.hi then begin
           let value = if Float.abs mm.hi >= Float.abs mm.lo then mm.hi else mm.lo in

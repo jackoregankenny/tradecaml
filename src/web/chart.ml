@@ -499,10 +499,10 @@ and update_geometry t =
       let shown = match t.chart_style with Style.Heikin_ashi -> Style.heikin_ashi t.derived b | _ -> b in
       Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
         ~wick:(Float.max 1. (Float.floor t.dpr)) candles;
-      let group = Candles.group candles in
+      let group = Candles.group candles and origin = Candles.origin candles in
       if line_style t then begin
         Lod.set_log t.main_lod (is_log t);
-        Lod.compute_grouped (Style.closes t.derived b) v plot ~group t.main_lod
+        Lod.compute_grouped (Style.closes t.derived b) v plot ~group ~origin t.main_lod
       end;
       List.iter
         (fun st ->
@@ -513,8 +513,8 @@ and update_geometry t =
               match styles.(k) with
               | Indicator.Line ->
                   Lod.set_log st.lods.(k) (Option.is_none st.pane && is_log t);
-                  Lod.compute_grouped out yv rect ~group st.lods.(k)
-              | Indicator.Histogram -> Histogram.compute out yv rect ~group st.hist)
+                  Lod.compute_grouped out yv rect ~group ~origin st.lods.(k)
+              | Indicator.Histogram -> Histogram.compute out yv rect ~group ~origin st.hist)
             (Indicator.outputs st.ind))
         t.studies
 
@@ -832,9 +832,9 @@ and draw_ui t =
     let group_of i =
       match Model.data m with
       | Model.Bars _ ->
-          let g = Candles.group candles in
-          let first = i / g * g in
-          (first, Int.min (n - 1) (first + g - 1))
+          let g = Candles.group candles and org = Candles.origin candles in
+          let start = ((i + org) land lnot (g - 1)) - org in
+          (Int.max 0 start, Int.min (n - 1) (start + g - 1))
       | Model.Line _ -> (i, i)
     in
     let up_down up = if up then s.s_up else s.s_down in

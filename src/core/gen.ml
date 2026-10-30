@@ -45,7 +45,7 @@ let tick r ~last ~vol = last *. exp (vol *. (next r +. next r -. 1.) *. sqrt 6.)
    has gaps to close. Volume rises with the bar's range. *)
 let bars ?(seed = 7l) ?(start = start_time) ?(step = 60.) ?(p0 = 100.) ?(sub = 4) n =
   let r = rng seed in
-  let b = Bars.create ~capacity:(Int.max 1024 (n + (n / 8))) () in
+  let b = Bars.create () in
   let base = 0.0009 /. sqrt (float_of_int sub) in
   let a = 0.06 and bb = 0.92 in
   let w = base *. base *. (1. -. a -. bb) in

@@ -5,6 +5,9 @@
    free. Recursive state (EMA values, Wilder averages, session sums) lives
    in hidden columns. [update] recomputes only from the first bar edited or
    appended since the last call: a live tick costs one step per output.
+   History added in front recomputes from the new first bar only as far as
+   the values change: windows are soon past it, and recursive state forgets
+   its start geometrically, so old values within 1e-10 of the new ones stay.
 
    Definitions follow TradingView's defaults: EMAs are seeded with the SMA
    of their first [p] inputs, RSI uses Wilder smoothing, Bollinger bands use
@@ -24,12 +27,13 @@ type t = {
   spec : spec;
   mutable owner : Bars.t;
   mutable ver : int;
+  mutable org : int;  (* the owner's origin *)
   mutable n : int;  (* bars computed *)
   mutable outs : Series.t array;
-  mutable hidden : Float.Array.t array;
+  mutable hidden : Column.t array;
 }
 
-let no_bars = Bars.create ~capacity:1 ()
+let no_bars = Bars.create ()
 
 let name t =
   let i = string_of_int in
@@ -72,9 +76,9 @@ let valid spec =
 
 let create spec =
   if not (valid spec) then invalid_arg "Indicator.create: bad parameters";
-  let t = { spec; owner = no_bars; ver = -1; n = 0; outs = [||]; hidden = [||] } in
+  let t = { spec; owner = no_bars; org = 0; ver = -1; n = 0; outs = [||]; hidden = [||] } in
   t.outs <- Array.init (Array.length (output_names t)) (fun _ -> Series.indexed ());
-  t.hidden <- Array.init (hidden_count spec) (fun _ -> Float.Array.create 0);
+  t.hidden <- Array.init (hidden_count spec) (fun _ -> Column.create ());
   t
 
 let spec t = t.spec
@@ -86,8 +90,8 @@ let value t k i = Series.y t.outs.(k) i
    Outputs are written straight into their series' arrays (see
    Series.reserve / commit), so a full computation is a few tight passes. *)
 
-let[@inline] get a i = Float.Array.unsafe_get a i
-let[@inline] set a i v = Float.Array.unsafe_set a i v
+let[@inline] get a i = Column.get a i
+let[@inline] set a i v = Column.set a i v
 
 let window_sum src j p =
   let s = ref 0. in
@@ -120,18 +124,6 @@ let ema ~src ~dst ~first ~p ~from ~n =
     else if i = seed then set dst i (window_sum src i p /. float_of_int p)
     else set dst i ((alpha *. get src i) +. ((1. -. alpha) *. get dst (i - 1)))
   done
-
-let ensure_hidden t n =
-  t.hidden <-
-    Array.map
-      (fun a ->
-        if Float.Array.length a >= n then a
-        else begin
-          let b = Float.Array.create (n + (n / 8) + 64) in
-          Float.Array.blit a 0 b 0 (Int.min t.n (Float.Array.length a));
-          b
-        end)
-      t.hidden
 
 (* ---- Recompute bars [from, n) ---- *)
 
@@ -211,25 +203,54 @@ let recompute t b ~from ~n =
         set r i (if vs > 0. then pv /. vs else tp)
       done
 
-let update t b =
-  let n = Bars.length b in
-  let from =
-    if t.owner != b then 0
-    else
-      let e = Bars.min_edit_since b t.ver in
-      if e = max_int then n else Int.min e t.n
+(* Bars from the front before a recursive output can have reached its
+   steady form, in the old numbering. *)
+let warmup = function
+  | Sma p | Ema p | Bollinger (p, _) | Rsi p -> p
+  | Macd (f, s, g) -> Int.max f s + g
+  | Vwap -> 1
+
+let[@inline] close_enough (a : float) (b : float) =
+  (a <> a && b <> b) || Float.abs (a -. b) <= (1e-10 *. (Float.abs a +. Float.abs b)) +. 1e-12
+
+(* [k] bars arrived in front of the [t.n] computed. Recompute from bar 0 in
+   growing batches, until the state after a batch matches what was there. *)
+let extend_front t b k =
+  Array.iter (fun s -> Series.front s k) t.outs;
+  Array.iter (fun c -> Column.prepend c k) t.hidden;
+  t.n <- t.n + k;
+  let state =
+    Array.append (Array.map Series.unsafe_ys t.outs) t.hidden
   in
-  if from < n || t.owner != b then begin
-    if from = 0 then begin
-      t.outs <- Array.map (fun _ -> Series.indexed ~capacity:(n + (n / 8) + 64) ()) t.outs;
-      t.hidden <- Array.map (fun _ -> Float.Array.create 0) t.hidden;
-      t.n <- 0
-    end;
-    ensure_hidden t n;
+  let rec go a e step =
+    let was = Array.map (fun c -> Column.get c (e - 1)) state in
+    recompute t b ~from:a ~n:e;
+    let same = ref (e > k) in
+    Array.iteri (fun i c -> if not (close_enough was.(i) (Column.get c (e - 1))) then same := false) state;
+    if !same || e >= t.n then e else go e (Int.min t.n (e + step)) (2 * step)
+  in
+  let e = go 0 (Int.min t.n (k + warmup t.spec + 1)) 256 in
+  Array.iter (fun s -> Series.touched s 0 e) t.outs
+
+let update t b =
+  let n = Bars.length b and org = Bars.origin b in
+  let same = t.owner == b in
+  let e = if same then Bars.min_edit_since b t.ver else 0 in
+  if e = 0 then begin
+    t.outs <- Array.map (fun _ -> Series.indexed ()) t.outs;
+    t.hidden <- Array.map (fun _ -> Column.create ()) t.hidden;
+    t.n <- 0
+  end
+  else if org < t.org then extend_front t b (t.org - org);
+  (* [e] is an index now, so it needs no shifting. *)
+  let from = if e = max_int then t.n else Int.min e t.n in
+  if from < n then begin
+    Array.iter (fun c -> Column.reserve c n) t.hidden;
     Array.iter (fun s -> Series.reserve s n) t.outs;
     recompute t b ~from ~n;
     Array.iter (fun s -> Series.commit s ~from ~len:n) t.outs
   end;
   t.owner <- b;
+  t.org <- org;
   t.ver <- Bars.version b;
   t.n <- n

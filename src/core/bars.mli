@@ -6,7 +6,7 @@
 
 type t
 
-val create : ?capacity:int -> unit -> t
+val create : unit -> t
 
 val of_arrays :
   time:Float.Array.t ->
@@ -23,8 +23,15 @@ val version : t -> int
 (** Incremented on every mutation. *)
 
 val min_edit_since : t -> int -> int
-(** Lowest index appended or edited after version [v]: [max_int] when
-    nothing changed, [0] when more than 64 mutations happened. *)
+(** Lowest index appended or edited after version [v], as an index now:
+    [max_int] when no existing bar changed, [0] when more than 64 mutations
+    happened. {!prepend} edits no existing bar and isn't reported: compare
+    {!origin}. *)
+
+val origin : t -> int
+(** Physical position of bar 0 (see {!Column}): falls by [k] when {!prepend}
+    adds [k] bars. Merged groups are pinned to multiples of their size in
+    this numbering, so they don't change when history is added. *)
 
 val time : t -> int -> float
 val open_ : t -> int -> float
@@ -45,8 +52,8 @@ val set :
 
 val prepend : t -> t -> unit
 (** [prepend t older] puts [older]'s bars in front of [t]'s (history
-    loaded on the left). O(n): the columns are copied and summaries rebuilt.
-    Caches keyed on [t] see an edit at index 0 and start over.
+    loaded on the left). O(k + log n): nothing existing moves, and caches
+    keyed on [t] extend themselves by the new bars.
     @raise Invalid_argument unless [older] ends before [t] starts. *)
 
 val tick : t -> price:float -> volume:float -> unit
@@ -66,12 +73,11 @@ val footprint : t -> int
 
 (** {2 Unsafe access for hot loops}
 
-    The backing arrays, valid until the next mutation. Only indices below
-    [length t] are meaningful. *)
+    The backing columns. Only indices below [length t] are meaningful. *)
 
-val unsafe_time : t -> Float.Array.t
-val unsafe_open : t -> Float.Array.t
-val unsafe_high : t -> Float.Array.t
-val unsafe_low : t -> Float.Array.t
-val unsafe_close : t -> Float.Array.t
-val unsafe_volume : t -> Float.Array.t
+val unsafe_time : t -> Column.t
+val unsafe_open : t -> Column.t
+val unsafe_high : t -> Column.t
+val unsafe_low : t -> Column.t
+val unsafe_close : t -> Column.t
+val unsafe_volume : t -> Column.t

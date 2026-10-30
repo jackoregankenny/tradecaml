@@ -5,10 +5,10 @@
 
 type t
 
-val create : ?capacity:int -> unit -> t
+val create : unit -> t
 val of_arrays : Float.Array.t -> Float.Array.t -> t
 
-val indexed : ?capacity:int -> unit -> t
+val indexed : unit -> t
 (** A series whose x is its index: point [i] has x = [i]. Every indexed
     series shares one x column, so they cost only their y values.
     {!append} must then be given x = [length t]. *)
@@ -20,8 +20,12 @@ val version : t -> int
 
 val min_edit_since : t -> int -> int
 (** [min_edit_since t v] is the lowest index appended or edited after
-    version [v]: [max_int] when nothing changed, [0] when more than 64
-    mutations happened (callers should then assume everything changed). *)
+    version [v], as an index now: [max_int] when nothing changed, [0] when
+    more than 64 mutations happened (callers should then assume everything
+    changed). {!front} isn't reported: compare {!origin}. *)
+
+val origin : t -> int
+(** Physical position of point 0 (see {!Column}). *)
 
 val x : t -> int -> float
 val y : t -> int -> float
@@ -42,6 +46,14 @@ val commit : t -> from:int -> len:int -> unit
 (** Indexed series only: values from index [from] were written through
     {!unsafe_ys} and the series is now [len] long. Rebuilds the affected
     summaries in bulk and records one edit at [from]. *)
+
+val front : t -> int -> unit
+(** Indexed series only: [k] new points in front. Write indices [\[0, k)]
+    through {!unsafe_ys}, then call {!touched}. *)
+
+val touched : t -> int -> int -> unit
+(** Values at indices [\[a, b)] were written through {!unsafe_ys}: update
+    their summaries and record one edit. *)
 
 val set_last : t -> float -> unit
 
@@ -68,8 +80,7 @@ val footprint : t -> int
 
 (** {2 Unsafe access for hot loops}
 
-    The backing arrays, valid until the next mutation. Only indices below
-    [length t] are meaningful. *)
+    The backing columns. Only indices below [length t] are meaningful. *)
 
-val unsafe_xs : t -> Float.Array.t
-val unsafe_ys : t -> Float.Array.t
+val unsafe_xs : t -> Column.t
+val unsafe_ys : t -> Column.t

@@ -64,6 +64,9 @@ val volume_rects : out -> int
 (** Number of volume rectangles, after the candles. *)
 
 val group : out -> int
+val origin : out -> int
+(** {!Bars.origin} of the bars at the last call: groups are pinned to it. *)
+
 (** Bars per candle at the last [compute] (a power of two). *)
 
 val visible : out -> int
