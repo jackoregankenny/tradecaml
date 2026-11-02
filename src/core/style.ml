@@ -11,24 +11,25 @@
 
 type t =
   | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
-  | Area | Hlc_area | Baseline | Svp | Tpo
+  | Area | Hlc_area | Baseline | Svp | Tpo | Heatmap
 
 let all =
   [ Candles; Hollow; Volume_candles; Heikin_ashi; Bars; High_low; Columns; Line; Markers; Step; Area;
-    Hlc_area; Baseline; Svp; Tpo ]
+    Hlc_area; Baseline; Svp; Tpo; Heatmap ]
 
 let name = function
   | Candles -> "candles" | Hollow -> "hollow" | Volume_candles -> "volume-candles"
   | Heikin_ashi -> "heikin-ashi" | Bars -> "bars" | High_low -> "high-low" | Columns -> "columns"
   | Line -> "line" | Markers -> "line-markers" | Step -> "step-line" | Area -> "area"
   | Hlc_area -> "hlc-area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
+  | Heatmap -> "heatmap"
 
 let label = function
   | Candles -> "Candles" | Hollow -> "Hollow candles" | Volume_candles -> "Volume candles"
   | Heikin_ashi -> "Heikin Ashi" | Bars -> "Bars" | High_low -> "High-low" | Columns -> "Columns"
   | Line -> "Line" | Markers -> "Line with markers" | Step -> "Step line" | Area -> "Area"
   | Hlc_area -> "HLC area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
-  | Tpo -> "TPO"
+  | Tpo -> "TPO" | Heatmap -> "Liquidity heatmap"
 
 let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
 
@@ -40,7 +41,7 @@ let layout = function
   | High_low -> Candles.High_low
   | Columns -> Candles.Columns
   | Hlc_area -> Candles.Band
-  | Line | Markers | Step | Area | Baseline | Tpo -> Candles.Hidden
+  | Line | Markers | Step | Area | Baseline | Tpo | Heatmap -> Candles.Hidden
 
 (* ---- Derived series ---- *)
 

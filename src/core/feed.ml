@@ -85,9 +85,11 @@ let synthetic ?(minutes = 200_000) ?(trade_every = 0.25) ?(trade_step = 5.) ~now
   let subscribe ~symbol ~interval:_ f =
     let b = minute_bars symbol in
     let r = Gen.rng (Int32.add (seed_of symbol) 99l) in
-    (* Simulated time: each trade is [trade_step] seconds after the last. *)
-    let clock = ref (Bars.last_time b) in
+    (* Simulated time: each trade is [trade_step] seconds after the last.
+       A symbol without history has nothing to continue from: no trades. *)
+    let clock = ref (if Bars.length b = 0 then neg_infinity else Bars.last_time b) in
     every trade_every (fun () ->
+        if Bars.length b > 0 then begin
         clock := Float.max !clock (Bars.last_time b) +. trade_step;
         let time = !clock in
         let price = Gen.tick r ~last:(Bars.last_close b) ~vol:0.0004 in
@@ -99,7 +101,8 @@ let synthetic ?(minutes = 200_000) ?(trade_every = 0.25) ?(trade_step = 5.) ~now
           derived := List.filter (fun (k, _) -> not (String.starts_with ~prefix:(symbol ^ "/") k)) !derived
         end
         else Bars.tick b ~price ~volume;
-        f ~time ~price ~volume)
+        f ~time ~price ~volume
+        end)
   in
   { symbols = List.map fst symbols; history; subscribe }
 

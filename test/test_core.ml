@@ -959,7 +959,8 @@ let session_pages_all_history =
       let first_page = Model.length m = Int.min page minutes in
       Model.show_last m 100;
       let ok = ref first_page and guard = ref 0 in
-      while !ok && not (Feed.exhausted s) && !guard < 100 do
+      (* Enough pages for all the history, and a few more. *)
+      while !ok && not (Feed.exhausted s) && !guard < (minutes / page) + 10 do
         incr guard;
         let v = Model.view m in
         v.x0 <- -10.; v.x1 <- 50.;  (* near the left edge *)
@@ -1507,6 +1508,100 @@ let step_line_shape =
       done;
       !ok)
 
+(* ---- Order book depth ---- *)
+
+let book_bytes bk =
+  let out = Buffer.create 1024 in
+  for i = Book.first bk to Book.length bk - 1 do
+    let b, o = Book.column bk ~k:0 ~j:(i + Book.origin bk) in
+    Buffer.add_string out (Bytes.sub_string b o (Book.rows bk))
+  done;
+  Buffer.contents out
+
+let book_incremental =
+  QCheck.Test.make ~count:60 ~name:"book: appends and ticks give the same depth as one sync"
+    QCheck.(triple (int_range 0 500) (int_range 2 600) (list_size Gen.(int_range 0 60) (int_range 0 2)))
+    (fun (seed, n, ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let bk = Book.create ~seed () in
+      Book.sync bk b;
+      let r = Gen.rng 3l in
+      List.iter
+        (fun op ->
+          let p = Bars.last_close b in
+          (match op with
+          | 0 ->
+              Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:(p +. 0.05) ~low:(p -. 0.05)
+                ~close:p ~volume:10.
+          | _ -> Bars.tick b ~price:(p +. ((Gen.next r -. 0.5) *. 0.1)) ~volume:3.);
+          Book.sync bk b)
+        ops;
+      let fresh = Book.create ~seed () in
+      Book.sync fresh b;
+      (* A rebuild (price leaving the grid) restarts the walls, so only
+         compare books on the same grid. *)
+      Book.epoch bk > 1
+      || Book.rows bk <> Book.rows fresh || Book.row0 bk <> Book.row0 fresh
+      || not (Float.equal (Book.tick bk) (Book.tick fresh))
+      || book_bytes bk = book_bytes fresh)
+
+let book_levels_are_max =
+  QCheck.Test.make ~count:60 ~name:"book: merged levels hold the largest size per row"
+    QCheck.(triple (int_range 0 500) (int_range 2 3000) (int_range 1 6))
+    (fun (seed, n, k) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let bk = Book.create ~seed () in
+      Book.sync bk b;
+      ignore (Book.column bk ~k ~j:((Book.first bk + Book.origin bk) asr k));
+      let a, z = Book.entries bk k in
+      let ok = ref true in
+      for j = a to z - 1 do
+        let col, off = Book.column bk ~k ~j in
+        for r = 0 to Book.rows bk - 1 do
+          let best = ref 0 in
+          for i = Int.max (Book.first bk) ((j lsl k) - Book.origin bk)
+                to Int.min (Book.length bk - 1) (((j + 1) lsl k) - 1 - Book.origin bk) do
+            best := Int.max !best (int_of_float (Float.round (Book.depth bk i r *. 255.)))
+          done;
+          if Char.code (Bytes.get col (off + r)) <> !best then ok := false
+        done
+      done;
+      !ok && Book.rows bk > 0 && Book.rows bk < 1200)
+
+let book_backfill =
+  QCheck.Test.make ~count:80 ~name:"book: history in front keeps old columns and levels exact"
+    QCheck.(triple (int_range 0 500) (int_range 20 3000) (int_range 1 6))
+    (fun (seed, n, k) ->
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      let cut = 1 + (seed mod (n - 1)) in
+      let b = Feed.slice full cut n in
+      let bk = Book.create ~seed () in
+      Book.sync bk b;
+      let before = book_bytes bk and epoch = Book.epoch bk in
+      Bars.prepend b (Feed.slice full 0 cut);
+      Book.sync bk b;
+      if Book.epoch bk <> epoch then true (* didn't fit the grid: rebuilt *)
+      else begin
+        (* The old columns are the tail of the new ones, untouched. *)
+        let after = book_bytes bk in
+        let tail = String.sub after (String.length after - String.length before) (String.length before) in
+        let ok = ref (String.equal tail before && Book.length bk = n && Book.first bk = 0) in
+        ignore (Book.column bk ~k ~j:((Book.first bk + Book.origin bk) asr k));
+        let a, z = Book.entries bk k in
+        for j = a to z - 1 do
+          let col, off = Book.column bk ~k ~j in
+          for r = 0 to Book.rows bk - 1 do
+            let best = ref 0 in
+            for i = Int.max 0 ((j lsl k) - Book.origin bk)
+                  to Int.min (n - 1) (((j + 1) lsl k) - 1 - Book.origin bk) do
+              best := Int.max !best (int_of_float (Float.round (Book.depth bk i r *. 255.)))
+            done;
+            if Char.code (Bytes.get col (off + r)) <> !best then ok := false
+          done
+        done;
+        !ok
+      end)
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1522,4 +1617,5 @@ let () =
       layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
       front_is_cheap; profile_matches_naive; value_area_holds_70;
       sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
-      step_line_shape ]
+      step_line_shape; book_incremental; book_levels_are_max;
+      book_backfill ]

@@ -35,6 +35,7 @@ type t = {
   down : rgba;
   palette : rgba array;  (* indicator lines, assigned in order *)
   ramp : rgba array;  (* three stops for gradients: TPO time, profile heat *)
+  heat : rgba array;  (* six stops for the liquidity heatmap, empty to hottest *)
   font : string;
 }
 
@@ -64,6 +65,9 @@ let dark =
     palette =
       [| rgb 0xf5a524; rgb 0x4f8cff; rgb 0xc084fc; rgb 0x22d3ee; rgb 0xf472b6; rgb 0xa3e635 |];
     ramp = [| rgb 0x3b82f6; rgb 0x8b5cf6; rgb 0xec4899 |];
+    heat =
+      [| rgb ~a:0. 0x0b1438; rgb ~a:0.6 0x13235f; rgb ~a:0.85 0x3b82f6; rgb ~a:0.92 0x8b5cf6;
+         rgb ~a:0.96 0xec4899; rgb 0xffe7c4 |];
     font = font_stack;
   }
 
@@ -89,5 +93,8 @@ let light =
     palette =
       [| rgb 0xe8890c; rgb 0x2962ff; rgb 0x9333ea; rgb 0x0891b2; rgb 0xdb2777; rgb 0x65a30d |];
     ramp = [| rgb 0x2563eb; rgb 0x7c3aed; rgb 0xdb2777 |];
+    heat =
+      [| rgb ~a:0. 0xdbe7ff; rgb ~a:0.55 0xc7d7fe; rgb ~a:0.8 0x60a5fa; rgb ~a:0.9 0x7c3aed;
+         rgb ~a:0.95 0xdb2777; rgb 0xf59e0b |];
     font = font_stack;
   }

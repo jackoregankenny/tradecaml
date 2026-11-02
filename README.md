@@ -5,14 +5,14 @@ alternative. It draws candlesticks over a volume pane, with indicators over
 the price or in panes of their own, or a line. It stays at 120 FPS with a
 million or more bars or points, live updates included.
 
-The library ships as **136 KB raw / 52 KB gzip / 46 KB brotli** (uPlot is ~21 KB
+The library ships as **152 KB raw / 59 KB gzip / 52 KB brotli** (uPlot is ~21 KB
 gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Sessions` (session volume profiles and TPO), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
+| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Sessions` (session volume profiles and TPO), `Book` (order-book depth over time; synthetic depth), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
 | `src/web` (`tradecaml.web`) | js_of_ocaml: `Chart` (public widget), `Jsx` (FFI on runtime primitives). `Gpu` and `C2d` are private. |
 | `src/js` | JS entry point, built into `dist/tradecaml.js` |
 | `demo/` | Demo page with HUD, scripted benchmark and `window.tradecamlProfile` |
@@ -72,7 +72,7 @@ the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
 
 **Bar styles.** Candles, hollow candles, volume candles, Heikin Ashi, bars
 (OHLC), high-low, columns, line, line with markers, step line, area, HLC area,
-baseline, session volume profile and TPO, as in TradingView's style menu (`Chart.set_chart_style`,
+baseline, session volume profile, TPO and a liquidity heatmap, as in TradingView's style menu (`Chart.set_chart_style`,
 JS `setStyle("heikin-ashi")`).
 - **Hollow candles** are coloured against the previous close and hollow when
   close > open.
@@ -91,6 +91,41 @@ JS `setStyle("heikin-ashi")`).
 - **Line, area and baseline** draw the closes with the candle-grouped line LOD,
   and autoscale to the closes. Baseline splits at the middle of the price pane,
   each side filled towards the base.
+
+**Liquidity heatmap** (`setStyle("heatmap")`) shows the order book over time,
+Bookmap-style. Each bar gets a column holding the resting size at every price
+tick. Big resting orders show as glowing horizontal bands that end where they
+were pulled or traded through. The price runs over it as a white line, large
+prints show as bubbles (green buys, red sells), and the book right now is drawn
+as bars against the price axis.
+- **Synthetic depth:** depth is synthesised from the bar path until there's a
+  level-2 feed (`Book`). It has a background book thinning away from the price
+  with slowly drifting texture, plus walls: large orders, often at round
+  prices, that sit for tens to hundreds of bars, get pulled now and then, and
+  fade fast once price trades through them. It's deterministic per seed.
+- **Following the bars:** an appended bar costs one column and a live tick
+  redoes the last one (0.03 ms natively). History loaded in front generates
+  only its own columns (41 ms natively for 2,000 bars onto 20,000, about 50 ms
+  per page in the browser), because storage grows at either end and only the
+  merged group straddling the old first bar is redone. The price grid keeps 75%
+  room either side, so older history usually fits. When it doesn't, or past
+  50,000 bars, everything is rebuilt (about 1 s natively for 50,000 bars).
+- **Storage:** each column is one byte per price tick on a log scale, stored in
+  chunks. Columns are merged (maximum per price) into levels of 2^k bars, pinned
+  to the bars' positions like the candles' levels, so any zoom draws at most one
+  column per candle.
+- **WebGPU:** columns live in a ring of 2,048 rows in an `r8unorm` texture.
+  Panning uploads only the columns that scroll in, and a live tick re-uploads
+  one. A single quad's fragment shader finds each pixel's bar and price tick,
+  reads the size and maps it through a six-stop ramp from the theme
+  (`Theme.heat`). Trade bubbles are anti-aliased discs from their own shader.
+- **Canvas 2D:** the visible columns and rows become a small image, one pixel
+  each, scaled over the plot.
+- **Cost:** in the browser, panning and zooming cost 0.2 ms of main-thread
+  work per frame at p50 (under 0.5 ms at p99) on WebGPU, and 0.6 ms on Canvas 2D.
+- **Tests:** following bars by appends and ticks gives byte-identical depth to
+  one rebuild, history in front leaves old columns untouched, and merged levels
+  equal the maximum of their bars.
 
 **Session volume profile and TPO** (`setStyle("svp")`, `setStyle("tpo")`) draw a profile
 inside every session: UTC days for intraday bars, Monday weeks for bars of a few
@@ -440,6 +475,10 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - TPO draws coloured blocks, not TradingView's letters, and has no initial
   balance, single prints or split view yet. Sessions are UTC-based (no exchange
   hours).
+- The heatmap's depth is synthetic: there's no level-2 feed interface yet, and
+  columns are per bar (Bookmap has sub-second columns). Only the last 50,000 bars
+  get depth, a backfill that leaves the price grid rebuilds all of it, and on
+  Canvas 2D a log scale stretches the image linearly.
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.
