@@ -201,10 +201,19 @@ let fill_kind c rs ~first ~count kind (color : Jsx.t) =
   done;
   fill c
 
+let seen = Bytes.make 512 '\000'
+
 (* Rectangles [first, first + count) of [rs], clipped; [colors] by kind. *)
 let draw_rects c ~(colors : Jsx.t array) ~(clip : Tradecaml.View.rect) rs ~first ~count =
   if count > 0 && clip.height > 0. then
     clipped c clip (fun () ->
+        (* One pass per kind present. *)
+        Bytes.fill seen 0 (Bytes.length seen) '\000';
+        for r = first to first + count - 1 do
+          let k = int_of_float (Float.Array.unsafe_get rs ((r * Tradecaml.Candles.stride) + 4)) in
+          if k >= 0 && k < Array.length colors then Bytes.unsafe_set seen k '\001'
+        done;
         for kind = 0 to Array.length colors - 1 do
-          fill_kind c rs ~first ~count (float_of_int kind) colors.(kind)
+          if Bytes.unsafe_get seen kind = '\001' then
+            fill_kind c rs ~first ~count (float_of_int kind) colors.(kind)
         done)

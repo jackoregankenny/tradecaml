@@ -110,7 +110,7 @@ let rect_shader =
 struct R {
   size : vec2f,
   _pad : vec2f,
-  colors : array<vec4f, 12>,
+  colors : array<vec4f, 16>,
 };
 @group(0) @binding(0) var<uniform> u : R;
 @group(0) @binding(1) var<storage, read> rs : array<f32>;
@@ -128,7 +128,19 @@ struct RectOut {
     vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0));
   let c = corner[vi];
   let p = vec2f(mix(rs[b], rs[b + 2u], c.x), mix(rs[b + 1u], rs[b + 3u], c.y));
-  let col = u.colors[u32(rs[b + 4u])];
+  let k = rs[b + 4u];
+  var col : vec4f;
+  if (k >= 100.0) {
+    // Gradient kinds: 100 * family + level, 32 levels; families set opacity.
+    let fam = floor(k / 100.0);
+    let t = (k - fam * 100.0) / 31.0;
+    var alpha = array<f32, 4>(0.85, 0.32, 0.42, 0.15);
+    let rgb = select(mix(u.colors[14].rgb, u.colors[15].rgb, t * 2.0 - 1.0),
+                     mix(u.colors[13].rgb, u.colors[14].rgb, t * 2.0), t < 0.5);
+    col = vec4f(rgb, alpha[u32(fam) - 1u]);
+  } else {
+    col = u.colors[u32(k)];
+  }
   var o : RectOut;
   o.pos = vec4f(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0, 0.0, 1.0);
   o.c = vec4f(col.rgb * col.a, col.a);
@@ -146,7 +158,7 @@ struct RectOut {
    holding only the last draw's data. *)
 type stream = {
   ubuf : Jsx.t;
-  uni : Jsx.t;  (* Float32Array(52), the uniform block *)
+  uni : Jsx.t;  (* Float32Array(68), the uniform block *)
   mutable sbuf : Jsx.t;
   mutable scap : int;  (* floats *)
   mutable sbind : Jsx.t;
@@ -179,8 +191,8 @@ let i = Jsx.int
 let new_stream device =
   { ubuf =
       Jsx.call device "createBuffer"
-        [| o [| ("size", i 208); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
-    uni = Jsx.float32_array 52; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
+        [| o [| ("size", i 272); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
+    uni = Jsx.float32_array 68; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
     stage = Jsx.float32_array 0 }
 
 let ensure_stream t (st : stream) floats =
@@ -316,7 +328,7 @@ let rects t f ~(colors : Tradecaml.Theme.rgba array) (batches : batch list) =
     let u = st.uni in
     fset u 0 f.w;
     fset u 1 f.h;
-    for k = 0 to Int.min 12 (Array.length colors) - 1 do
+    for k = 0 to Int.min 16 (Array.length colors) - 1 do
       set_color u (4 + (4 * k)) colors.(k)
     done;
     ignore (Jsx.call t.queue "writeBuffer" [| st.ubuf; Jsx.int 0; u |]);

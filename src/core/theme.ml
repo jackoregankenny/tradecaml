@@ -34,6 +34,7 @@ type t = {
   up : rgba;
   down : rgba;
   palette : rgba array;  (* indicator lines, assigned in order *)
+  ramp : rgba array;  (* three stops for gradients: TPO time, profile heat *)
   font : string;
 }
 
@@ -62,6 +63,7 @@ let dark =
     down = rgb 0xf0616d;
     palette =
       [| rgb 0xf5a524; rgb 0x4f8cff; rgb 0xc084fc; rgb 0x22d3ee; rgb 0xf472b6; rgb 0xa3e635 |];
+    ramp = [| rgb 0x3b82f6; rgb 0x8b5cf6; rgb 0xec4899 |];
     font = font_stack;
   }
 
@@ -86,5 +88,6 @@ let light =
     down = rgb 0xe5414f;
     palette =
       [| rgb 0xe8890c; rgb 0x2962ff; rgb 0x9333ea; rgb 0x0891b2; rgb 0xdb2777; rgb 0x65a30d |];
+    ramp = [| rgb 0x2563eb; rgb 0x7c3aed; rgb 0xdb2777 |];
     font = font_stack;
   }

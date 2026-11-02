@@ -5,14 +5,14 @@ alternative. It draws candlesticks over a volume pane, with indicators over
 the price or in panes of their own, or a line. It stays at 120 FPS with a
 million or more bars or points, live updates included.
 
-The library ships as **126 KB raw / 48 KB gzip / 43 KB brotli** (uPlot is ~21 KB
+The library ships as **133 KB raw / 52 KB gzip / 45 KB brotli** (uPlot is ~21 KB
 gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
+| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Sessions` (session volume profiles and TPO), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
 | `src/web` (`tradecaml.web`) | js_of_ocaml: `Chart` (public widget), `Jsx` (FFI on runtime primitives). `Gpu` and `C2d` are private. |
 | `src/js` | JS entry point, built into `dist/tradecaml.js` |
 | `demo/` | Demo page with HUD, scripted benchmark and `window.tradecamlProfile` |
@@ -71,7 +71,7 @@ the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
   points in log mode as it does for log-transformed data on a linear scale.
 
 **Bar styles.** Candles, hollow candles, bars (OHLC), Heikin Ashi, line,
-area and baseline, as in TradingView's style menu (`Chart.set_chart_style`,
+area, baseline, session volume profile and TPO, as in TradingView's style menu (`Chart.set_chart_style`,
 JS `setStyle("heikin-ashi")`).
 - **Hollow candles** are coloured against the previous close and hollow when
   close > open.
@@ -82,6 +82,29 @@ JS `setStyle("heikin-ashi")`).
 - **Line, area and baseline** draw the closes with the candle-grouped line LOD,
   and autoscale to the closes. Baseline splits at the middle of the price pane,
   each side filled towards the base.
+
+**Session volume profile and TPO** (`setStyle("svp")`, `setStyle("tpo")`) draw a profile
+inside every session: UTC days for intraday bars, Monday weeks for bars of a few
+hours to a day, and four-week blocks above that.
+- **SVP** draws candles over a soft volume profile per session, half the session
+  wide. Rows are shaded along the theme's gradient, rising volume cool and
+  falling volume warm, brighter the busier the row.
+- **TPO** replaces the candles. Each 30-minute period (a day of a week, a week of
+  a block) adds a block to every price row its range touched, stacked left to
+  right and coloured from the session's first period to its last
+  (blue → violet → pink), so you can read the session's path. Zoomed out until
+  sessions are too narrow for blocks, it shows candles.
+- Both mark each session's POC and draw its value area stronger, with a faint
+  separator between sessions. A session that starts off-screen keeps its
+  profile in view against the plot's edge.
+- Finished sessions' volume profiles are cached, so only the forming one is
+  rebuilt per frame. TPO comes from each period's high and low, which the bars'
+  min/max summaries give directly. With 1M one-minute bars, a frame costs
+  0.01 ms (SVP) and 0.2–0.3 ms (TPO) at p50, natively, with ~10 words allocated.
+- Tests check sessions against UTC days, SVP rows against a naive histogram, and
+  TPO counts against a naive per-period count.
+- Colours come from a three-stop gradient in the theme (`Theme.ramp`), which the
+  GPU shader interpolates. Canvas 2D uses 32 precomputed steps.
 
 **Volume profile.** The visible-range volume profile shows volume at each price
 over the bars in view, growing left from the price axis (`Chart.set_volume_profile`,
@@ -404,8 +427,10 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - The volume profile spreads each bar's volume over its range. TradingView can
   use lower-timeframe bars instead, which is more accurate on wide bars. The first
   profile over 1M bars takes ~100 ms natively, and zooming in past its fine
-  grid rebuilds it. Only the visible-range profile exists so far: no session,
-  fixed-range or anchored profiles, and no TPO.
+  grid rebuilds it. There are no fixed-range or anchored profiles yet.
+- TPO draws coloured blocks, not TradingView's letters, and has no initial
+  balance, single prints or split view yet. Sessions are UTC-based (no exchange
+  hours).
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.
