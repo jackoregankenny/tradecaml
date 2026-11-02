@@ -9,17 +9,25 @@
    first bar edited or appended since the last sync, so a live tick costs one
    step and a prepend a full pass. *)
 
-type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline | Svp | Tpo
+type t =
+  | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
+  | Area | Hlc_area | Baseline | Svp | Tpo
 
-let all = [ Candles; Hollow; Bars; Heikin_ashi; Line; Area; Baseline; Svp; Tpo ]
+let all =
+  [ Candles; Hollow; Volume_candles; Heikin_ashi; Bars; High_low; Columns; Line; Markers; Step; Area;
+    Hlc_area; Baseline; Svp; Tpo ]
 
 let name = function
-  | Candles -> "candles" | Hollow -> "hollow" | Bars -> "bars" | Heikin_ashi -> "heikin-ashi"
-  | Line -> "line" | Area -> "area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
+  | Candles -> "candles" | Hollow -> "hollow" | Volume_candles -> "volume-candles"
+  | Heikin_ashi -> "heikin-ashi" | Bars -> "bars" | High_low -> "high-low" | Columns -> "columns"
+  | Line -> "line" | Markers -> "line-markers" | Step -> "step-line" | Area -> "area"
+  | Hlc_area -> "hlc-area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
 
 let label = function
-  | Candles -> "Candles" | Hollow -> "Hollow candles" | Bars -> "Bars" | Heikin_ashi -> "Heikin Ashi"
-  | Line -> "Line" | Area -> "Area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
+  | Candles -> "Candles" | Hollow -> "Hollow candles" | Volume_candles -> "Volume candles"
+  | Heikin_ashi -> "Heikin Ashi" | Bars -> "Bars" | High_low -> "High-low" | Columns -> "Columns"
+  | Line -> "Line" | Markers -> "Line with markers" | Step -> "Step line" | Area -> "Area"
+  | Hlc_area -> "HLC area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
   | Tpo -> "TPO"
 
 let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
@@ -27,8 +35,12 @@ let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
 let layout = function
   | Candles | Heikin_ashi | Svp -> Candles.Body
   | Hollow -> Candles.Hollow
+  | Volume_candles -> Candles.Volume_width
   | Bars -> Candles.Ohlc
-  | Line | Area | Baseline | Tpo -> Candles.Hidden
+  | High_low -> Candles.High_low
+  | Columns -> Candles.Columns
+  | Hlc_area -> Candles.Band
+  | Line | Markers | Step | Area | Baseline | Tpo -> Candles.Hidden
 
 (* ---- Derived series ---- *)
 

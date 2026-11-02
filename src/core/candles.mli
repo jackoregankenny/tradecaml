@@ -33,7 +33,15 @@ val compute :
     the previous close, hollow when close > open); OHLC bars (high–low line
     with open and close ticks); or nothing but the volume bars, for line
     styles. *)
-type layout = Body | Hollow | Ohlc | Hidden
+type layout = Body | Hollow | Ohlc | Hidden | High_low | Band | Columns | Volume_width
+(** [High_low]: a body over the whole range. [Band]: slot-wide fills from
+    high to close and close to low ({!kind_band_up} / {!kind_band_down}).
+    [Columns]: from the close down to the pane's bottom, coloured against the
+    previous close. [Volume_width]: candle bodies as wide as their volume,
+    relative to the busiest in view. *)
+
+val kind_band_up : float
+val kind_band_down : float
 
 val set_layout : out -> layout -> unit
 (** Default [Body]. *)

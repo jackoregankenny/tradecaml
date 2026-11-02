@@ -110,7 +110,7 @@ let rect_shader =
 struct R {
   size : vec2f,
   _pad : vec2f,
-  colors : array<vec4f, 16>,
+  colors : array<vec4f, 20>,
 };
 @group(0) @binding(0) var<uniform> u : R;
 @group(0) @binding(1) var<storage, read> rs : array<f32>;
@@ -158,7 +158,7 @@ struct RectOut {
    holding only the last draw's data. *)
 type stream = {
   ubuf : Jsx.t;
-  uni : Jsx.t;  (* Float32Array(68), the uniform block *)
+  uni : Jsx.t;  (* Float32Array(84), the uniform block *)
   mutable sbuf : Jsx.t;
   mutable scap : int;  (* floats *)
   mutable sbind : Jsx.t;
@@ -176,6 +176,7 @@ type t = {
   layout : Jsx.t;
   mutable lines : stream array;  (* one per line drawn in a frame *)
   rects : stream;
+  rects_top : stream;  (* rectangles over the lines (markers) *)
 }
 
 type frame = { enc : Jsx.t; pass : Jsx.t; w : float; h : float; mutable next_line : int }
@@ -191,8 +192,8 @@ let i = Jsx.int
 let new_stream device =
   { ubuf =
       Jsx.call device "createBuffer"
-        [| o [| ("size", i 272); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
-    uni = Jsx.float32_array 68; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
+        [| o [| ("size", i 336); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
+    uni = Jsx.float32_array 84; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
     stage = Jsx.float32_array 0 }
 
 let ensure_stream t (st : stream) floats =
@@ -270,7 +271,7 @@ let create canvas (k : (t, string) result -> unit) =
                   line_pipe = pipeline lines_module "vs_line" "fs_line" "triangle-list" max_blend;
                   fill_pipe = pipeline lines_module "vs_fill" "fs_fill" "triangle-strip" under;
                   rect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over;
-                  layout; lines = [||]; rects = new_stream device;
+                  layout; lines = [||]; rects = new_stream device; rects_top = new_stream device;
                 }
               in
               ensure_stream t t.rects 4096;
@@ -319,16 +320,17 @@ let scissor f (r : Tradecaml.View.rect) =
 type batch = { rs : Float.Array.t; first : int; count : int; clip : Tradecaml.View.rect }
 
 (* Every rectangle batch of the frame (candles, volume, histograms), in one
-   buffer: call once per frame. [colors] is indexed by Candles kind. *)
-let rects t f ~(colors : Tradecaml.Theme.rgba array) (batches : batch list) =
-  let st = t.rects in
+   buffer: call once per frame, plus once with [~top:true] for rectangles
+   drawn over the lines. [colors] is indexed by Candles kind. *)
+let rects ?(top = false) t f ~(colors : Tradecaml.Theme.rgba array) (batches : batch list) =
+  let st = if top then t.rects_top else t.rects in
   let stride = Tradecaml.Candles.stride in
   let total = List.fold_left (fun a b -> a + b.count) 0 batches in
   if total > 0 then begin
     let u = st.uni in
     fset u 0 f.w;
     fset u 1 f.h;
-    for k = 0 to Int.min 16 (Array.length colors) - 1 do
+    for k = 0 to Int.min 20 (Array.length colors) - 1 do
       set_color u (4 + (4 * k)) colors.(k)
     done;
     ignore (Jsx.call t.queue "writeBuffer" [| st.ubuf; Jsx.int 0; u |]);

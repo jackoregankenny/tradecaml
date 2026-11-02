@@ -41,3 +41,7 @@ val compute_grouped : Series.t -> View.t -> View.rect -> group:int -> origin:int
     under candles merged in groups of [group] bars ({!Candles.group}): one
     first/min/max/last stroke per group at the candle's centre, so the line
     lines up with the candles. Uncached and O(visible groups * log group). *)
+
+val stepped : out -> unit
+(** Turn the last output into a step line: each vertex holds its y until
+    the next vertex's x. *)

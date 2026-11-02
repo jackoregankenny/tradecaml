@@ -313,3 +313,40 @@ let compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o
       done
     end
   end
+
+(* ---- Step line ----
+
+   Turn the polyline into steps: each vertex holds its y until the next
+   one's x, where it jumps. Gaps stay gaps. *)
+let stepped o =
+  let n = o.n in
+  if n >= 2 then begin
+    let need = 2 * ((2 * n) - 1) in
+    if need > Float.Array.length o.pts then begin
+      let a = Float.Array.create (need + (need / 2)) in
+      Float.Array.blit o.pts 0 a 0 (2 * n);
+      o.pts <- a
+    end;
+    let p = o.pts in
+    (* Back to front, so nothing is overwritten before it's read. *)
+    let w = ref ((2 * n) - 2) in
+    for i = n - 1 downto 1 do
+      let x = Float.Array.unsafe_get p (2 * i) and y = Float.Array.unsafe_get p ((2 * i) + 1) in
+      let px = Float.Array.unsafe_get p (2 * (i - 1)) and py = Float.Array.unsafe_get p ((2 * (i - 1)) + 1) in
+      Float.Array.unsafe_set p (2 * !w) x;
+      Float.Array.unsafe_set p ((2 * !w) + 1) y;
+      decr w;
+      if x < break && px < break then begin
+        Float.Array.unsafe_set p (2 * !w) x;
+        Float.Array.unsafe_set p ((2 * !w) + 1) py;
+        decr w
+      end
+    done;
+    (* The first vertex stays; close the hole left by gaps. *)
+    let first = !w in
+    if first > 0 then begin
+      Float.Array.blit p (2 * (first + 1)) p 2 (2 * ((2 * n) - 2 - first));
+      o.n <- (2 * n) - 1 - first
+    end
+    else o.n <- (2 * n) - 1
+  end
