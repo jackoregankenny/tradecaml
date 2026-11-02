@@ -175,6 +175,8 @@ type t = {
   mutable vp : bool;  (* visible-range volume profile *)
   profile : Profile.out;
   sessions : Sessions.out;  (* SVP / TPO styles *)
+  mutable markers : Float.Array.t;  (* line-with-markers dots, as rects *)
+  mutable n_markers : int;
   derived : Style.derived;  (* Heikin-Ashi bars, close series *)
   main_lod : Lod.out;  (* the close line of line styles *)
   (* data feed *)
@@ -188,8 +190,8 @@ type t = {
 let kind_colors (th : Theme.t) =
   let a = Theme.with_alpha and none = Theme.rgb ~a:0. 0 in
   [| th.up; th.down; a th.up 0.45; a th.down 0.45; a th.up 0.38; a th.down 0.38; a th.up 0.13;
-     a th.down 0.13; a th.text_strong 0.5; none; none; none; th.grid_strong; th.ramp.(0);
-     th.ramp.(1); th.ramp.(2) |]
+     a th.down 0.13; a th.text_strong 0.5; a th.up 0.2; a th.down 0.2; th.background; th.grid_strong;
+     th.ramp.(0); th.ramp.(1); th.ramp.(2); th.line; none; none; none |]
 
 (* Gradient kinds (see Profile.kind_ramp): 32 levels along the theme's ramp
    in four families of opacity, kind = 100 * family + level. *)
@@ -224,7 +226,7 @@ let make_style (th : Theme.t) dpr =
         filled = th.fill_top.a > 0.; width = th.line_width *. dpr };
     kinds =
       Array.init 432 (fun k ->
-          if k < 16 then c (kind_colors th).(k)
+          if k < 20 then c (kind_colors th).(k)
           else if k >= 100 && k mod 100 < 32 then c (ramp_color th ~family:(k / 100) (k mod 100))
           else Jsx.str "transparent");
     kind_rgba = kind_colors th;
@@ -320,14 +322,55 @@ let session_mode t =
   match t.chart_style with
   | Style.Svp -> Some Sessions.Volume
   | Style.Tpo -> Some Sessions.Tpo
-  | Style.Candles | Style.Hollow | Style.Bars | Style.Heikin_ashi | Style.Line | Style.Area
-  | Style.Baseline -> None
+  | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
+  | Style.High_low | Style.Columns | Style.Line | Style.Markers | Style.Step | Style.Area
+  | Style.Hlc_area | Style.Baseline -> None
+
+let[@inline] put_marker a k x0 y0 x1 y1 kind =
+  let p = k * Candles.stride in
+  Float.Array.unsafe_set a p x0;
+  Float.Array.unsafe_set a (p + 1) y0;
+  Float.Array.unsafe_set a (p + 2) x1;
+  Float.Array.unsafe_set a (p + 3) y1;
+  Float.Array.unsafe_set a (p + 4) kind
+
+(* Dots on the close line, one per bar when bars are wide enough, in the
+   line's colour (kind 16): two overlapping rects in a plus, which reads as
+   round at this size. *)
+let markers t ~group =
+  t.n_markers <- 0;
+  let m = t.model in
+  let v = Model.view m and pr = Model.plot m in
+  let px_per_bar = pr.width /. (v.x1 -. v.x0) in
+  match t.chart_style with
+  | Style.Markers when group = 1 && px_per_bar >= 3.5 *. t.dpr ->
+      let lod = t.main_lod in
+      let n = Lod.length lod and pts = Lod.points lod in
+      let need = 2 * n * Candles.stride in
+      if need > Float.Array.length t.markers then t.markers <- Float.Array.create (need + (need / 2));
+      let a = t.markers in
+      (* Odd sizes centre on the line; about twice its width. *)
+      let h = Float.floor (Float.max 1. (Float.min (2. *. t.dpr) (px_per_bar *. 0.3))) in
+      for i = 0 to n - 1 do
+        let x = Float.Array.get pts (2 * i) and y = Float.Array.get pts ((2 * i) + 1) in
+        if x < Lod.break then begin
+          let x = Float.round x and y = Float.round y in
+          let k = t.n_markers and r = Float.max 1. (Float.floor (h /. 2.)) in
+          put_marker a k (x -. h) (y -. h +. r) (x +. h +. 1.) (y +. h +. 1. -. r) 16.;
+          put_marker a (k + 1) (x -. h +. r) (y -. h) (x +. h +. 1. -. r) (y +. h +. 1.) 16.;
+          t.n_markers <- t.n_markers + 2
+        end
+      done
+  | _ -> ()
 
 let session_rects t = match session_mode t with Some _ -> Sessions.length t.sessions | None -> 0
 
 let line_style t =
   is_bars t
-  && match t.chart_style with Style.Line | Style.Area | Style.Baseline -> true | _ -> false
+  &&
+  match t.chart_style with
+  | Style.Line | Style.Markers | Style.Step | Style.Area | Style.Hlc_area | Style.Baseline -> true
+  | _ -> false
 
 (* The %, log and auto toggles in the corner under the price axis. *)
 let corner_labels = [| "%"; "log"; "A" |]
@@ -484,7 +527,7 @@ and update_geometry t =
     (* Line styles scale to the closes, Heikin-Ashi to its own bars. *)
     let data =
       match (Model.data m, t.chart_style) with
-      | Model.Bars b, (Style.Line | Style.Area | Style.Baseline) ->
+      | Model.Bars b, (Style.Line | Style.Markers | Style.Step | Style.Area | Style.Baseline) ->
           Series.minmax (Style.closes t.derived b) i0 i1 pane_scratch;
           widen pane_scratch;
           false
@@ -552,8 +595,13 @@ and update_geometry t =
           ~width:(Float.round (plot.width *. 0.22)) ~line:(Float.max 1. (Float.floor t.dpr)) t.profile;
       if line_style t then begin
         Lod.set_log t.main_lod (is_log t);
-        Lod.compute_grouped (Style.closes t.derived b) v plot ~group ~origin t.main_lod
-      end;
+        Lod.compute_grouped (Style.closes t.derived b) v plot ~group ~origin t.main_lod;
+        (match t.chart_style with
+        | Style.Step when group = 1 -> Lod.stepped t.main_lod
+        | _ -> ());
+        markers t ~group
+      end
+      else t.n_markers <- 0;
       List.iter
         (fun st ->
           let yv, rect = match st.pane with Some p -> (p.yv, p.rect) | None -> (v, plot) in
@@ -575,13 +623,15 @@ and update_geometry t =
 and main_line t ~area =
   let pr = Model.plot t.model in
   match t.chart_style with
-  | Style.Line -> area ~part:`Line ~base:(pr.top +. pr.height) ~clip:pr
+  | Style.Line | Style.Markers | Style.Step | Style.Hlc_area ->
+      area ~part:`Line ~base:(pr.top +. pr.height) ~clip:pr
   | Style.Area -> area ~part:`Area ~base:(pr.top +. pr.height) ~clip:pr
   | Style.Baseline ->
       let base = Float.round (pr.top +. (pr.height /. 2.)) in
       area ~part:`Up ~base ~clip:{ pr with View.height = base -. pr.top };
       area ~part:`Down ~base ~clip:{ pr with View.top = base; height = pr.top +. pr.height -. base }
-  | Style.Candles | Style.Hollow | Style.Bars | Style.Heikin_ashi | Style.Svp | Style.Tpo -> ()
+  | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
+  | Style.High_low | Style.Columns | Style.Svp | Style.Tpo -> ()
 
 (* Lines of every study, in order: [(color, clip, lod)]. *)
 and study_lines t f =
@@ -647,6 +697,9 @@ and draw_series t =
       study_lines t (fun color clip lod ->
           Gpu.line g f ~color:t.theme.palette.(color) ~width:line_w ~clip (Lod.points lod)
             (Lod.length lod));
+      if t.n_markers > 0 then
+        Gpu.rects ~top:true g f ~colors:t.style.kind_rgba
+          [ { Gpu.rs = t.markers; first = 0; count = t.n_markers; clip = plot } ];
       Gpu.end_frame g f
   | Model.Bars _, C2d c ->
       let o = Model.candles m in
@@ -678,7 +731,8 @@ and draw_series t =
           | `Down -> area s.s_down s.s_down_faint s.s_down_strong);
       study_lines t (fun color clip lod ->
           C2d.draw_line c ~color:t.style.palette.(color) ~width:line_w ~clip (Lod.points lod)
-            (Lod.length lod))
+            (Lod.length lod));
+      C2d.draw_rects c ~colors:t.style.kinds ~clip:plot t.markers ~first:0 ~count:t.n_markers
 
 (* Bottom of the plotting area: the last pane's bottom. *)
 and plot_bottom_px t =
@@ -1429,7 +1483,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
-      chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); derived = Style.derived (); main_lod = Lod.out ();
+      chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); markers = Float.Array.create 1024; n_markers = 0; derived = Style.derived (); main_lod = Lod.out ();
     }
   in
   layout t;

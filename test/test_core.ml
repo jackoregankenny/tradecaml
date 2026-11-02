@@ -1106,8 +1106,8 @@ let closes_follow =
       !ok)
 
 let layouts_well_formed =
-  QCheck.Test.make ~count:200 ~name:"hollow / OHLC / hidden layouts: rects well formed, in their slot"
-    QCheck.(quad (int_range 1 3000) (int_range 0 500) (int_range 40 1200) (make (Gen.oneof_list Candles.[ Body; Hollow; Ohlc; Hidden ])))
+  QCheck.Test.make ~count:200 ~name:"every candle layout: rects well formed, in their slot"
+    QCheck.(quad (int_range 1 3000) (int_range 0 500) (int_range 40 1200) (make (Gen.oneof_list Candles.[ Body; Hollow; Ohlc; Hidden; High_low; Band; Columns; Volume_width ])))
     (fun (n, seed, width, layout) ->
       let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
       let m = candle_model b ~width:(float_of_int width) in
@@ -1480,6 +1480,33 @@ let session_rects_well_formed =
       done;
       !ok && ((not (Sessions.active o)) || Sessions.length o > 0))
 
+let step_line_shape =
+  QCheck.Test.make ~count:300 ~name:"step line: keeps every vertex, moves only across or down"
+    QCheck.(pair (int_range 0 500) (int_range 2 400))
+    (fun (seed, n) ->
+      let s = Series.indexed () and r = Gen.rng (Int32.of_int (seed + 1)) in
+      for i = 0 to n - 1 do
+        Series.append s (float_of_int i) (if Gen.next r < 0.05 then nan else Gen.next r *. 100.)
+      done;
+      let v = View.create () and rr = View.rect () in
+      v.x0 <- -0.5; v.x1 <- float_of_int n -. 0.5; v.y0 <- 0.; v.y1 <- 100.;
+      rr.width <- 4000.; rr.height <- 400.;
+      let o = Lod.out () in
+      Lod.compute_grouped s v rr ~group:1 ~origin:0 o;
+      let before = Array.init (Lod.length o) (fun i -> (Float.Array.get (Lod.points o) (2 * i), Float.Array.get (Lod.points o) ((2 * i) + 1))) in
+      Lod.stepped o;
+      let after = Array.init (Lod.length o) (fun i -> (Float.Array.get (Lod.points o) (2 * i), Float.Array.get (Lod.points o) ((2 * i) + 1))) in
+      (* The original vertices appear in order... *)
+      let j = ref 0 in
+      Array.iter (fun p -> if !j < Array.length before && p = before.(!j) then incr j) after;
+      (* ...and every segment between two real vertices is axis-aligned. *)
+      let ok = ref (!j = Array.length before) in
+      for i = 1 to Array.length after - 1 do
+        let (x0, y0) = after.(i - 1) and (x1, y1) = after.(i) in
+        if x0 < Lod.break && x1 < Lod.break && x0 <> x1 && y0 <> y1 then ok := false
+      done;
+      !ok)
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1494,4 +1521,5 @@ let () =
       session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
       layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
       front_is_cheap; profile_matches_naive; value_area_holds_70;
-      sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed ]
+      sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
+      step_line_shape ]

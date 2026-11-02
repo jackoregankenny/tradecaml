@@ -5,7 +5,7 @@ alternative. It draws candlesticks over a volume pane, with indicators over
 the price or in panes of their own, or a line. It stays at 120 FPS with a
 million or more bars or points, live updates included.
 
-The library ships as **133 KB raw / 52 KB gzip / 45 KB brotli** (uPlot is ~21 KB
+The library ships as **136 KB raw / 52 KB gzip / 46 KB brotli** (uPlot is ~21 KB
 gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 ## Layout
@@ -70,8 +70,9 @@ the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
 - Property tests check that every drawing path gives the same rectangles and
   points in log mode as it does for log-transformed data on a linear scale.
 
-**Bar styles.** Candles, hollow candles, bars (OHLC), Heikin Ashi, line,
-area, baseline, session volume profile and TPO, as in TradingView's style menu (`Chart.set_chart_style`,
+**Bar styles.** Candles, hollow candles, volume candles, Heikin Ashi, bars
+(OHLC), high-low, columns, line, line with markers, step line, area, HLC area,
+baseline, session volume profile and TPO, as in TradingView's style menu (`Chart.set_chart_style`,
 JS `setStyle("heikin-ashi")`).
 - **Hollow candles** are coloured against the previous close and hollow when
   close > open.
@@ -79,6 +80,14 @@ JS `setStyle("heikin-ashi")`).
 - **Heikin-Ashi** draws candles of derived bars. They're kept in step
   incrementally (a tick recomputes one bar) and checked against the definition
   after random appends, ticks, edits and prepends.
+- **Volume candles** are as wide as their volume, from 20% of the slot for the
+  quietest bar in view to all of it for the busiest.
+- **High-low** draws a body over each bar's range. **Columns** run from the
+  close down to the pane's bottom, coloured against the previous close.
+- **HLC area** fills from high to close (up colour) and close to low (down
+  colour), slot-wide so neighbours join, under the close line.
+- **Step line** holds each close until the next bar. **Line with markers** adds a
+  dot per bar once bars are wide enough to tell apart.
 - **Line, area and baseline** draw the closes with the candle-grouped line LOD,
   and autoscale to the closes. Baseline splits at the middle of the price pane,
   each side filled towards the base.

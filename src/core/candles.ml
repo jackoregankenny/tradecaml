@@ -33,8 +33,14 @@ type level = {
 (* Float-only, so these fields are stored unboxed. *)
 type scal = { mutable vtop : float }
 
-(* How each bar is drawn; [Hidden] keeps the volume bars (for line styles). *)
-type layout = Body | Hollow | Ohlc | Hidden
+(* How each bar is drawn; [Hidden] keeps the volume bars (for line styles).
+   [High_low]: a body over the whole range. [Band]: slot-wide fills from high
+   to close and close to low (HLC area). [Columns]: from the close down to
+   the bottom of the pane. [Volume_width]: candles as wide as their volume. *)
+type layout = Body | Hollow | Ohlc | Hidden | High_low | Band | Columns | Volume_width
+
+let kind_band_up = 9.
+let kind_band_down = 10.
 
 type out = {
   mutable rects : Float.Array.t;  (* x0 y0 x1 y1 kind, device px *)
@@ -230,10 +236,18 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
       let thin = bw <= ww in
       (* Hollow bodies need room for two edges and a gap. *)
       let outline = bw > (2. *. ww) +. 1. in
+      let vmax = ref 0. and vmin = ref infinity in
+      for j = j0 to j1 do
+        let x = Column.raw src.v j in
+        vmax := fmax !vmax x;
+        vmin := fmin !vmin x
+      done;
+      let vmax = !vmax and vmin = !vmin in
+      let bottom_px = Float.round (price.top +. price.height) in
       let r = ref 0 in
       (match o.layout with
       | Hidden -> ()
-      | Body | Hollow | Ohlc ->
+      | Body | Hollow | Ohlc | High_low | Band | Columns | Volume_width ->
           for j = j0 to j1 do
             let op = Column.raw src.o j and cl = Column.raw src.c j in
             if op = op && cl = cl then begin
@@ -249,6 +263,40 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
               (* NaN only on a log scale with prices <= 0: nothing to draw. *)
               if wt = wt && wb = wb && bt = bt && bb = bb then
                 match o.layout with
+                | High_low ->
+                    let kind = if cl >= op then kind_up else kind_down in
+                    rect o r bx wt (bx +. Float.max bw ww) wb kind
+                | Band ->
+                    (* Edges at slot boundaries, so neighbours meet. *)
+                    let start = (j lsl k) - org in
+                    let left = Float.floor (geo.left +. ((float_of_int start -. 0.5 -. geo.x0) *. geo.sx))
+                    and right =
+                      Float.floor (geo.left +. ((float_of_int (start + g) -. 0.5 -. geo.x0) *. geo.sx))
+                    in
+                    let yc = py cl in
+                    if yc > wt then rect o r left wt right yc kind_band_up;
+                    if wb > yc then rect o r left yc right wb kind_band_down
+                | Columns ->
+                    let prev = if j > j_first then Column.raw src.c (j - 1) else op in
+                    let kind = if cl >= prev then kind_up else kind_down in
+                    let yc = py cl in
+                    if bottom_px > yc then rect o r bx yc (bx +. Float.max bw ww) bottom_px kind
+                | Volume_width ->
+                    let kind = if cl >= op then kind_up else kind_down in
+                    let vol = Column.raw src.v j in
+                    (* 20% of the slot for the quietest bar in view, all of it
+                       for the busiest. *)
+                    let f =
+                      if vol <> vol then 0.2
+                      else if vmax > vmin then 0.2 +. (0.8 *. (vol -. vmin) /. (vmax -. vmin))
+                      else 1.
+                    in
+                    let vw = Float.max ww (Float.floor (bw *. f)) in
+                    let vw = if Float.rem (vw -. ww) 2. <> 0. then vw -. 1. else vw in
+                    let vw = Float.max ww vw in
+                    let vx = c -. Float.floor ((vw -. 1.) /. 2.) in
+                    rect o r wx wt (wx +. ww) wb kind;
+                    if vw > ww then rect o r vx bt (vx +. vw) bb kind
                 | Body | Hidden ->
                     let kind = if cl >= op then kind_up else kind_down in
                     rect o r wx wt (wx +. ww) wb kind;
@@ -282,11 +330,7 @@ let compute bars (v : View.t) ~(price : View.rect) ~(volume : View.rect) ~min_px
           done);
       o.n_candle <- !r;
       if volume.height > 0. then begin
-        let vmax = ref 0. in
-        for j = j0 to j1 do
-          vmax := fmax !vmax (Column.raw src.v j)
-        done;
-        let vtop = !vmax *. 1.1 in
+        let vtop = vmax *. 1.1 in
         o.f.vtop <- vtop;
         if vtop > 0. then begin
           let bottom = Float.round (volume.top +. volume.height) in

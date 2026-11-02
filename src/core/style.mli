@@ -8,11 +8,14 @@
     and baseline draw the closes. The derived series follow the source
     incrementally: a live tick recomputes one bar. *)
 
-type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline | Svp | Tpo
+type t =
+  | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
+  | Area | Hlc_area | Baseline | Svp | Tpo
 
 val all : t list
 val name : t -> string
-(** ["candles"], ["hollow"], ["bars"], ["heikin-ashi"], ["line"], ["area"], ["baseline"],
+(** ["candles"], ["hollow"], ["volume-candles"], ["heikin-ashi"], ["bars"], ["high-low"],
+    ["columns"], ["line"], ["line-markers"], ["step-line"], ["area"], ["hlc-area"], ["baseline"],
     ["svp"], ["tpo"] *)
 
 val label : t -> string
