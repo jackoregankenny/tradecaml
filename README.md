@@ -242,12 +242,19 @@ JavaScript:
   by screen width, not dataset size.
 - **M4 level of detail.** When more than 2 points share a pixel column, the column
   is reduced to first/min/max/last, which looks the same as drawing every point.
-- **Cached columns.** Column bins are pinned in data space, so their contents
-  depend only on zoom, not on where the view is. They're cached between frames:
-  panning only computes the columns scrolling into view, and appends/edits
-  recompute only the columns they touch (`Series` keeps a ring of recent edit
-  positions). A property test checks the cached result equals a from-scratch one
-  after random pans, zooms, resizes, appends and edits.
+- **Cached bins.** Points are binned in data space at power-of-two widths, the
+  widest no wider than a pixel (one or two bins per pixel column, merged as
+  they're drawn). A bin's contents depend only on its width, not on where the
+  view is, and the last four widths are cached between frames:
+  - panning only computes the bins scrolling into view;
+  - zooming keeps its bins until the pixel width crosses a power of two, then
+    builds the coarser width by merging pairs of finer bins, or finds a width
+    it saw recently (zooming back) still cached;
+  - appends/edits recompute only the bins they touch (`Series` keeps a ring of
+    recent edit positions).
+
+  A property test checks the cached result equals a from-scratch one after
+  random pans, zooms, wheel-sized zoom steps, resizes, appends and edits.
 - **Min/max pyramid.** Range extrema take O(log n), and appends or edits update
   O(log n) summaries. Live data never triggers a rebuild. Bars keep one each over
   high, low and volume for autoscaling.
@@ -373,17 +380,18 @@ median of three runs:
 
 | Case | Native p50 / p99 | JS (Node) p50 / p99 |
 |---|---|---|
-| Panning, all 1M points in view | 0.032 / 0.056 ms | 0.039 / 0.12 ms |
-| Panning, 10% in view | 0.039 / 0.067 ms | 0.046 / 0.11 ms |
-| Append + set_last + update | 0.038 / 0.067 ms | 0.045 / 0.12 ms |
-| Zoom sweep (new column width every frame) | 0.34 / 0.73 ms | 0.39 / 1.05 ms |
+| Panning, all 1M points in view | 0.054 / 0.069 ms | 0.076 / 0.15 ms |
+| Panning, 10% in view | 0.064 / 0.075 ms | 0.089 / 0.15 ms |
+| Append + set_last + update | 0.067 / 0.076 ms | 0.113 / 0.14 ms |
+| Zoom sweep (5% per frame, in and out) | 0.081 / 0.33 ms | 0.145 / 0.54 ms |
 
-These were measured on OCaml 5.3. On OxCaml the native times match, and an
-update allocates 16 words instead of 29. The Node times are within run-to-run
-noise (js_of_ocaml 6.3.2+ox rather than 6.5).
-
-Column caching made panning and live updates ~8–10× faster. Zooming can't reuse
-columns and costs about the same as before.
+Measured on OxCaml with the release profile; an update allocates 13 words.
+Caching bins made panning and live updates ~8–10× faster than recomputing
+every column. Caching them per power-of-two width made the zoom sweep 4×
+faster natively and 2.9× in Node at p50 (from 0.32 / 0.50 ms and
+0.42 / 0.70 ms in the same session, when every zoom frame rebuilt every
+column), with panning within ~0.01 ms of before. The p99 frames are the ones
+that zoom in to a width that's no longer cached.
 
 Candles per frame (autoscale + geometry), 1M one-minute bars with weekends
 skipped, 3000 × 1400 device-px plot with a 20% volume pane, single run:
