@@ -99,13 +99,14 @@ let lod_preserves_extent =
    Pans move the view by multiples of 1/4 s so that, with x ~ 1.6e9, the
    span stays bit-identical and both paths use exactly the same column
    width. *)
-type op = Pan of int | Zoom of bool | Resize of int | Append of int | Set_last | Edit of int
+type op = Pan of int | Zoom of bool | Step of bool | Resize of int | Append of int | Set_last | Edit of int
 
 let gen_op =
   QCheck.Gen.(
     oneof_weighted
       [ (6, map (fun k -> Pan k) (int_range (-4000) 4000));
         (1, map (fun b -> Zoom b) bool);
+        (3, map (fun b -> Step b) bool);
         (1, map (fun w -> Resize w) (int_range 80 900));
         (3, map (fun k -> Append k) (int_range 1 100));
         (2, return Set_last);
@@ -113,6 +114,7 @@ let gen_op =
 
 let show_op = function
   | Pan k -> "pan " ^ string_of_int k | Zoom b -> if b then "zoom in" else "zoom out"
+  | Step b -> if b then "step in" else "step out"
   | Resize w -> "resize " ^ string_of_int w | Append k -> "append " ^ string_of_int k
   | Set_last -> "set_last" | Edit i -> "edit " ^ string_of_int i
 
@@ -159,6 +161,12 @@ let lod_cache_is_invisible =
               View.zoom_x v ~anchor:((v.x0 +. v.x1) /. 2.) ~factor:(if inn then 0.8 else 1.25);
               v.x0 <- snap v.x0;
               v.x1 <- snap v.x1
+          | Step inn ->
+              (* A wheel notch: crosses zoom levels every few steps, so
+                 levels get merged and revisited. *)
+              View.zoom_x v ~anchor:(v.x0 +. ((v.x1 -. v.x0) *. 0.3)) ~factor:(if inn then 0.93 else 1. /. 0.93);
+              v.x0 <- snap v.x0;
+              v.x1 <- snap v.x1
           | Resize w -> plot.width <- float_of_int w
           | Append k ->
               for _ = 1 to k do
@@ -182,7 +190,16 @@ let lod_cache_hits () =
   Model.update m;
   let lod = Model.lod m in
   assert (Lod.reduced lod);
-  assert (Lod.reused lod >= 950)
+  assert (Lod.reused lod >= 950);
+  (* Zooming out twofold merges pairs of cached bins; zooming back in finds
+     the finer level still cached. *)
+  let reused_after f =
+    Model.zoom_x_at m ~px:500. ~factor:f;
+    Model.update m;
+    Lod.reused lod
+  in
+  assert (reused_after 2. >= 400);
+  assert (reused_after 0.5 >= 950)
 
 let civil_roundtrip =
   QCheck.Test.make ~count:2000 ~name:"civil date roundtrip"
