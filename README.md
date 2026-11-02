@@ -5,14 +5,14 @@ alternative. It draws candlesticks over a volume pane, with indicators over
 the price or in panes of their own, or a line. It stays at 120 FPS with a
 million or more bars or points, live updates included.
 
-The library ships as **120 KB raw / 46 KB gzip / 41 KB brotli** (uPlot is ~21 KB
+The library ships as **126 KB raw / 48 KB gzip / 43 KB brotli** (uPlot is ~21 KB
 gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
+| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
 | `src/web` (`tradecaml.web`) | js_of_ocaml: `Chart` (public widget), `Jsx` (FFI on runtime primitives). `Gpu` and `C2d` are private. |
 | `src/js` | JS entry point, built into `dist/tradecaml.js` |
 | `demo/` | Demo page with HUD, scripted benchmark and `window.tradecamlProfile` |
@@ -82,6 +82,23 @@ JS `setStyle("heikin-ashi")`).
 - **Line, area and baseline** draw the closes with the candle-grouped line LOD,
   and autoscale to the closes. Baseline splits at the middle of the price pane,
   each side filled towards the base.
+
+**Volume profile.** The visible-range volume profile shows volume at each price
+over the bars in view, growing left from the price axis (`Chart.set_volume_profile`,
+JS `setVolumeProfile(true)`, demo: Indicators menu or `?ind=vp`).
+- Each bar's volume is spread evenly over its low–high range. Rising and
+  falling bars' volume sit side by side.
+- The 70% value area around the busiest row is drawn stronger, and a hairline
+  marks the busiest price (the point of control) across the plot.
+- Rows are about 5 CSS px. Their height is a 1-2-5 price step, so they stay put
+  while you pan.
+- The histogram follows the view: panning adds and removes only the bars that
+  scroll in or out, and a live tick costs one bar.
+- Natively, 1M bars in view cost 0.24 ms per pan frame (p50) and 0.6 ms per
+  zoom frame. In the browser, p99 is 0.8 ms panning and 1.7 ms zooming.
+- It's checked against a from-scratch histogram after random pans, zooms, ticks,
+  appends and backfills, and the value area is checked to hold the POC and at
+  least 70% of the volume.
 - **Shared by every style:** volume, indicators, drawings, price scales and
   feeds. The candle frame path still allocates nothing.
 
@@ -384,6 +401,11 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
   Zooming no longer pays for it: scanning a chunk at a time, galloping to bin
   edges and reading aligned groups straight from the pyramid took a line-chart
   zoom sweep from 1.76 to 1.01 ms and ten lines from 0.44 to 0.29 ms.
+- The volume profile spreads each bar's volume over its range. TradingView can
+  use lower-timeframe bars instead, which is more accurate on wide bars. The first
+  profile over 1M bars takes ~100 ms natively, and zooming in past its fine
+  grid rebuilds it. Only the visible-range profile exists so far: no session,
+  fixed-range or anchored profiles, and no TPO.
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.

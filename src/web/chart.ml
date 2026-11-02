@@ -172,6 +172,8 @@ type t = {
   mutable drawn_at : float;  (* last drawing click, to tell it from a double-click *)
   (* bar chart style *)
   mutable chart_style : Style.t;
+  mutable vp : bool;  (* visible-range volume profile *)
+  profile : Profile.out;
   derived : Style.derived;  (* Heikin-Ashi bars, close series *)
   main_lod : Lod.out;  (* the close line of line styles *)
   (* data feed *)
@@ -180,8 +182,12 @@ type t = {
 }
 
 (* Up, down, volume up, volume down. *)
+(* Rectangle colours by kind: candles, volume (Candles), then the volume
+   profile's value area, the rest of it, and its POC line (Profile). *)
 let kind_colors (th : Theme.t) =
-  [| th.up; th.down; Theme.with_alpha th.up 0.45; Theme.with_alpha th.down 0.45 |]
+  let a = Theme.with_alpha in
+  [| th.up; th.down; a th.up 0.45; a th.down 0.45; a th.up 0.38; a th.down 0.38; a th.up 0.13;
+     a th.down 0.13; a th.text_strong 0.5 |]
 
 let make_style (th : Theme.t) dpr =
   let c x = Jsx.str (Theme.css x) in
@@ -500,6 +506,9 @@ and update_geometry t =
       Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
         ~wick:(Float.max 1. (Float.floor t.dpr)) candles;
       let group = Candles.group candles and origin = Candles.origin candles in
+      if t.vp then
+        Profile.compute b v plot ~log:(is_log t) ~row_px:(Float.round (5. *. t.dpr))
+          ~width:(Float.round (plot.width *. 0.22)) ~line:(Float.max 1. (Float.floor t.dpr)) t.profile;
       if line_style t then begin
         Lod.set_log t.main_lod (is_log t);
         Lod.compute_grouped (Style.closes t.derived b) v plot ~group ~origin t.main_lod
@@ -574,7 +583,9 @@ and draw_series t =
       let f = Gpu.begin_frame g and o = Model.candles m in
       let nc = Candles.candle_rects o and nv = Candles.volume_rects o in
       Gpu.rects g f ~colors:t.style.kind_rgba
-        ({ Gpu.rs = Candles.rects o; first = 0; count = nc; clip = plot }
+        ({ Gpu.rs = Profile.rects t.profile; first = 0; count = (if t.vp then Profile.length t.profile else 0);
+           clip = plot }
+        :: { Gpu.rs = Candles.rects o; first = 0; count = nc; clip = plot }
         :: { Gpu.rs = Candles.rects o; first = nc; count = nv; clip = vol }
         :: List.map
              (fun (hs, clip) ->
@@ -599,6 +610,9 @@ and draw_series t =
       let o = Model.candles m in
       let nc = Candles.candle_rects o and nv = Candles.volume_rects o in
       C2d.clear c w h;
+      if t.vp then
+        C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Profile.rects t.profile) ~first:0
+          ~count:(Profile.length t.profile);
       C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Candles.rects o) ~first:0 ~count:nc;
       C2d.draw_rects c ~colors:t.style.kinds ~clip:vol (Candles.rects o) ~first:nc ~count:nv;
       List.iter
@@ -1371,7 +1385,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
-      chart_style = Style.Candles; derived = Style.derived (); main_lod = Lod.out ();
+      chart_style = Style.Candles; vp = false; profile = Profile.out (); derived = Style.derived (); main_lod = Lod.out ();
     }
   in
   layout t;
@@ -1540,6 +1554,13 @@ let set_chart_style t s =
   invalidate t
 
 (* ---- Price scale ---- *)
+
+let volume_profile t = t.vp
+
+let set_volume_profile t on =
+  if not (is_bars t) then invalid_arg "Chart.set_volume_profile: candle charts only";
+  t.vp <- on;
+  invalidate t
 
 let scale t = Model.scale t.model
 
