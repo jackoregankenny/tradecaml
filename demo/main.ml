@@ -95,7 +95,13 @@ let setup_indicators chart =
             "<label><input type=\"checkbox\" id=\"ind-" ^ id ^ "\""
             ^ (if List.mem id wanted then " checked" else "")
             ^ "> " ^ label ^ "</label>")
-          indicator_choices));
+          indicator_choices)
+     ^ "<label><input type=\"checkbox\" id=\"ind-vp\""
+     ^ (if List.mem "vp" wanted then " checked" else "")
+     ^ "> Volume profile (visible range)</label>");
+  let vp = by_id "ind-vp" in
+  if List.mem "vp" wanted then Chart.set_volume_profile chart true;
+  Jsx.listen vp "change" (fun _ -> Chart.set_volume_profile chart (Jsx.to_bool (Jsx.get vp "checked")));
   List.iter
     (fun (id, _, spec) ->
       let box = by_id ("ind-" ^ id) in

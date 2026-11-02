@@ -136,6 +136,19 @@ val chart_style : t -> Style.t
 val set_chart_style : t -> Style.t -> unit
 (** @raise Invalid_argument on a line chart. *)
 
+(** {2 Volume profile}
+
+    The visible-range volume profile: volume at each price over the bars in
+    view, growing left from the price axis. Rising and falling bars' volume
+    sit side by side; the 70% value area around the busiest price is drawn
+    stronger, and a line marks the busiest price (the point of control). It
+    follows panning and live data incrementally (see {!Profile}). *)
+
+val volume_profile : t -> bool
+
+val set_volume_profile : t -> bool -> unit
+(** @raise Invalid_argument on a line chart. *)
+
 (** {2 Price scale}
 
     Regular, logarithmic, percent (change since the first visible bar) or

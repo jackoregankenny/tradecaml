@@ -198,6 +198,50 @@ let () =
   run "lines, zoom sweep" (fun () -> Model.fit m) (fun i ->
       Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95))
 
+(* ---- Volume profile ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  Printf.printf "volume profile: %d bars\n%!" n;
+  let b = Gen.bars n in
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m in
+  plot.width <- 3000.;
+  plot.height <- 1120.;
+  let o = Profile.out () and frames = 2000 in
+  let run name setup step =
+    setup ();
+    Model.update m;
+    Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. o;
+    let st = Stats.create frames in
+    words := 0.;
+    for i = 0 to frames - 1 do
+      step i;
+      Model.update m;
+      let w0 = Gc.minor_words () in
+      let a = now () in
+      Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. o;
+      let d = now () -. a in
+      words := !words +. (Gc.minor_words () -. w0);
+      Stats.add st d
+    done;
+    report ~calls:frames (Printf.sprintf "%s (%d rects)" name (Profile.length o)) st
+  in
+  let pan i = Model.pan_px m (if i mod 400 < 200 then 7. else -7.) in
+  run "profile, all bars, panning" (fun () -> Model.fit m) pan;
+  run "profile, last 2000 bars, panning" (fun () -> Model.show_last m 2000) pan;
+  run "profile, zoom sweep" (fun () -> Model.fit m) (fun i ->
+      Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95));
+  let r = Gen.rng 9l in
+  run "profile, live ticks, last 150" (fun () -> Model.show_last m 150) (fun _ ->
+      let p = Bars.last_close b in
+      Bars.tick b ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.001))) ~volume:7.);
+  let a = now () in
+  Model.fit m;
+  Model.update m;
+  Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. (Profile.out ());
+  Printf.printf "  first profile, all bars %.1f ms\n%!" (now () -. a)
+
 (* ---- History backfill ---- *)
 
 let () =

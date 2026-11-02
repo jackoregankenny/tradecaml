@@ -110,7 +110,7 @@ let rect_shader =
 struct R {
   size : vec2f,
   _pad : vec2f,
-  colors : array<vec4f, 4>,
+  colors : array<vec4f, 12>,
 };
 @group(0) @binding(0) var<uniform> u : R;
 @group(0) @binding(1) var<storage, read> rs : array<f32>;
@@ -146,7 +146,7 @@ struct RectOut {
    holding only the last draw's data. *)
 type stream = {
   ubuf : Jsx.t;
-  uni : Jsx.t;  (* Float32Array(20), the uniform block *)
+  uni : Jsx.t;  (* Float32Array(52), the uniform block *)
   mutable sbuf : Jsx.t;
   mutable scap : int;  (* floats *)
   mutable sbind : Jsx.t;
@@ -179,8 +179,8 @@ let i = Jsx.int
 let new_stream device =
   { ubuf =
       Jsx.call device "createBuffer"
-        [| o [| ("size", i 80); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
-    uni = Jsx.float32_array 20; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
+        [| o [| ("size", i 208); ("usage", i (0x40 lor 0x8)) (* UNIFORM|COPY_DST *) |] |];
+    uni = Jsx.float32_array 52; sbuf = Jsx.null; scap = 0; sbind = Jsx.null;
     stage = Jsx.float32_array 0 }
 
 let ensure_stream t (st : stream) floats =
@@ -316,7 +316,7 @@ let rects t f ~(colors : Tradecaml.Theme.rgba array) (batches : batch list) =
     let u = st.uni in
     fset u 0 f.w;
     fset u 1 f.h;
-    for k = 0 to 3 do
+    for k = 0 to Int.min 12 (Array.length colors) - 1 do
       set_color u (4 + (4 * k)) colors.(k)
     done;
     ignore (Jsx.call t.queue "writeBuffer" [| st.ubuf; Jsx.int 0; u |]);

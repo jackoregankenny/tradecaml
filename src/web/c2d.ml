@@ -205,6 +205,6 @@ let fill_kind c rs ~first ~count kind (color : Jsx.t) =
 let draw_rects c ~(colors : Jsx.t array) ~(clip : Tradecaml.View.rect) rs ~first ~count =
   if count > 0 && clip.height > 0. then
     clipped c clip (fun () ->
-        for kind = 0 to 3 do
+        for kind = 0 to Array.length colors - 1 do
           fill_kind c rs ~first ~count (float_of_int kind) colors.(kind)
         done)

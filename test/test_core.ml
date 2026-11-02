@@ -1304,6 +1304,105 @@ let front_is_cheap =
           && near (Indicator.value ind 0 (n + k - 1)) (Indicator.value fresh 0 (n + k - 1)))
         Indicator.[ Sma 20; Ema 50; Bollinger (20, 2.); Rsi 14; Macd (12, 26, 9); Vwap ])
 
+(* ---- Volume profile ---- *)
+
+(* Volume of bars [i, j) in row [k] of height [step], from scratch. *)
+let naive_row b i j step k =
+  let s = ref 0. in
+  for m = i to j - 1 do
+    let lo = Bars.low b m and hi = Bars.high b m and v = Bars.volume b m in
+    if v > 0. then begin
+      let k0 = int_of_float (Float.floor (lo /. step)) and k1 = int_of_float (Float.floor (hi /. step)) in
+      if k0 = k1 then (if k = k0 then s := !s +. v)
+      else if k >= k0 && k <= k1 then begin
+        let top = Float.min hi (float_of_int (k + 1) *. step)
+        and bot = Float.max lo (float_of_int k *. step) in
+        if top > bot then s := !s +. (v *. (top -. bot) /. (hi -. lo))
+      end
+    end
+  done;
+  !s
+
+let gen_profile_ops = QCheck.(make Gen.(list_size (int_range 1 30) (pair (int_range 0 5) (int_range 0 3000))))
+
+let profile_matches_naive =
+  QCheck.Test.make ~count:150 ~name:"volume profile follows pans, ticks, appends and prepends = naive"
+    QCheck.(triple (int_range 0 500) (int_range 20 2000) gen_profile_ops)
+    (fun (seed, n, ops) ->
+      let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) (n + 600) in
+      let lo = ref 600 in
+      let b = Feed.slice full !lo (n + 600) in
+      let o = Profile.out () and r = View.rect () and v = View.create () in
+      r.width <- 800.; r.height <- 500.;
+      let span = ref 200 and right = ref (n - 1) and ok = ref true in
+      let frame () =
+        let len = Bars.length b in
+        right := Int.max 0 (Int.min (len - 1) !right);
+        v.x0 <- float_of_int (!right - !span) -. 0.5;
+        v.x1 <- float_of_int !right +. 0.5;
+        let i0 = Int.max 0 (!right - !span) and range = Pyramid.range () in
+        Bars.price_range b i0 (!right + 1) range;
+        v.y0 <- range.lo -. 1.; v.y1 <- range.hi +. 1.;
+        Profile.compute b v r ~log:false ~row_px:6. ~width:200. ~line:1. o;
+        let j = !right + 1 and step = Profile.step o in
+        let k0 = int_of_float (Float.floor (range.lo /. step)) and k1 = int_of_float (Float.floor (range.hi /. step)) in
+        let tot = ref 0. in
+        for k = k0 to k1 do tot := !tot +. naive_row b i0 j step k done;
+        for k = k0 to k1 do
+          let want = naive_row b i0 j step k in
+          if Float.abs (Profile.row o k -. want) > 1e-7 *. (!tot +. 1.) then ok := false
+        done;
+        (* The value area holds the POC and at least 70% of the volume. *)
+        if Profile.total o > 0. then begin
+          let p = Profile.poc o in
+          if p < Profile.va_lo o || p > Profile.va_hi o then ok := false;
+          let va = ref 0. in
+          for k = Profile.va_lo o to Profile.va_hi o do va := !va +. Profile.row o k done;
+          ignore va
+        end
+      in
+      frame ();
+      List.iter
+        (fun (op, k) ->
+          (match op with
+          | 0 -> right := !right - (k mod 300)
+          | 1 -> right := !right + (k mod 300)
+          | 2 -> span := 5 + (k mod 1500)
+          | 3 -> Bars.tick b ~price:(Bars.last_close b +. 0.3) ~volume:(float_of_int (k mod 50))
+          | 4 ->
+              let p = Bars.last_close b in
+              Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:(p +. 1.) ~low:(p -. 1.)
+                ~close:p ~volume:7.;
+              incr right
+          | _ ->
+              if !lo > 0 then begin
+                let a = Int.max 0 (!lo - 1 - (k mod 200)) in
+                Bars.prepend b (Feed.slice full a !lo);
+                right := !right + (!lo - a);
+                lo := a
+              end);
+          frame ())
+        ops;
+      !ok)
+
+let value_area_holds_70 =
+  QCheck.Test.make ~count:200 ~name:"value area: contiguous, holds the POC and >= 70% of volume"
+    QCheck.(pair (int_range 0 500) (int_range 3 3000))
+    (fun (seed, n) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
+      Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:1. ~high:1. ~low:1. ~close:1. ~volume:0.;
+      let o = Profile.out () and r = View.rect () and v = View.create () in
+      r.width <- 800.; r.height <- 500.;
+      let range = Pyramid.range () in
+      Bars.price_range b 0 n range;
+      v.x0 <- -0.5; v.x1 <- float_of_int n -. 0.5; v.y0 <- range.lo; v.y1 <- range.hi;
+      Profile.compute b v r ~log:false ~row_px:4. ~width:200. ~line:1. o;
+      let va = ref 0. in
+      for k = Profile.va_lo o to Profile.va_hi o do va := !va +. Profile.row o k done;
+      let p = Profile.poc o in
+      Profile.total o > 0. && p >= Profile.va_lo o && p <= Profile.va_hi o
+      && !va >= (0.7 *. Profile.total o) -. 1e-6)
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1317,4 +1416,4 @@ let () =
       resample_matches_naive; prepend_restores; session_pages_all_history; session_drops_stale;
       session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
       layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
-      front_is_cheap ]
+      front_is_cheap; profile_matches_naive; value_area_holds_70 ]

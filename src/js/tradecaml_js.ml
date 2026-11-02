@@ -28,7 +28,8 @@
      //     subscribe(symbol, interval, onTrade(time, price, volume)) -> unsubscribe }
      const live = tradecaml.candleChart(el, { datafeed: feed, symbol: "UREA", interval: "5m" });
      live.setSymbol("DAP"); live.setInterval("1H"); live.onFeedEvent(name => ...);
-     live.setStyle("heikin-ashi");  // candles hollow bars heikin-ashi line area baseline *)
+     live.setStyle("heikin-ashi");  // candles hollow bars heikin-ashi line area baseline
+     live.setVolumeProfile(true);   // visible-range volume profile *)
 
 open Tradecaml
 open Tradecaml_web
@@ -202,6 +203,7 @@ let candle_chart parent opts =
        ("setStyle",
         m1 (fun s ->
             Option.iter (Chart.set_chart_style chart) (Style.of_name (Jsx.to_string s))));
+       ("setVolumeProfile", m1 (fun on -> Chart.set_volume_profile chart (Jsx.to_bool on)));
        ("setSymbol", m1 (fun s -> Chart.set_symbol chart (Jsx.to_string s)));
        ("setInterval", m1 (fun i -> Chart.set_interval chart (interval_of i)));
        ("onFeedEvent",
