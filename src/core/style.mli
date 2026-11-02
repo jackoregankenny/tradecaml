@@ -2,15 +2,18 @@
     them draw.
 
     Candles, hollow candles and OHLC bars draw the bars themselves through a
-    {!Candles.layout}. Heikin-Ashi draws candles of derived bars; line, area
+    {!Candles.layout}. [Svp] (session volume profile) draws candles with a
+    profile per session behind them and [Tpo] a time-price profile per
+    session instead (see {!Sessions}). Heikin-Ashi draws candles of derived bars; line, area
     and baseline draw the closes. The derived series follow the source
     incrementally: a live tick recomputes one bar. *)
 
-type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline
+type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline | Svp | Tpo
 
 val all : t list
 val name : t -> string
-(** ["candles"], ["hollow"], ["bars"], ["heikin-ashi"], ["line"], ["area"], ["baseline"] *)
+(** ["candles"], ["hollow"], ["bars"], ["heikin-ashi"], ["line"], ["area"], ["baseline"],
+    ["svp"], ["tpo"] *)
 
 val label : t -> string
 val of_name : string -> t option

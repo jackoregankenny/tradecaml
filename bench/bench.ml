@@ -242,6 +242,42 @@ let () =
   Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. (Profile.out ());
   Printf.printf "  first profile, all bars %.1f ms\n%!" (now () -. a)
 
+(* ---- Session profiles ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  Printf.printf "session profiles: %d one-minute bars\n%!" n;
+  let b = Gen.bars n in
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m in
+  plot.width <- 3000.;
+  plot.height <- 1120.;
+  let frames = 2000 in
+  List.iter
+    (fun (label, mode) ->
+      let o = Sessions.out () in
+      let run name setup step =
+        setup ();
+        let st = Stats.create frames in
+        words := 0.;
+        for i = 0 to frames - 1 do
+          step i;
+          Model.update m;
+          let w0 = Gc.minor_words () in
+          let a = now () in
+          Sessions.compute b (Model.view m) plot ~mode ~log:false ~row_px:12. ~min_px:80. ~line:2. o;
+          let d = now () -. a in
+          words := !words +. (Gc.minor_words () -. w0);
+          Stats.add st d
+        done;
+        report ~calls:frames (Printf.sprintf "%s %s (%d sessions)" label name (Sessions.drawn o)) st
+      in
+      let pan i = Model.pan_px m (if i mod 400 < 200 then 7. else -7.) in
+      run "3 days, panning" (fun () -> Model.show_last m 4320) pan;
+      run "zoom sweep" (fun () -> Model.show_last m 4320) (fun i ->
+          Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.98 else 1. /. 0.98)))
+    [ ("SVP", Sessions.Volume); ("TPO", Sessions.Tpo) ]
+
 (* ---- History backfill ---- *)
 
 let () =

@@ -1,31 +1,34 @@
 (* Bar chart styles, as on TradingView, and the series some of them draw.
 
    Candles, hollow candles and OHLC bars draw the bars themselves (see
-   Candles' layouts). Heikin-Ashi draws candles of derived bars; line, area
+   Candles' layouts). Session volume profile draws candles with a profile per
+   session behind them, TPO a time-price profile per session instead of
+   candles (see Sessions). Heikin-Ashi draws candles of derived bars; line, area
    and baseline draw the closes. Both derived series are kept in step with
    the source incrementally: like the indicators, they recompute from the
    first bar edited or appended since the last sync, so a live tick costs one
    step and a prepend a full pass. *)
 
-type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline
+type t = Candles | Hollow | Bars | Heikin_ashi | Line | Area | Baseline | Svp | Tpo
 
-let all = [ Candles; Hollow; Bars; Heikin_ashi; Line; Area; Baseline ]
+let all = [ Candles; Hollow; Bars; Heikin_ashi; Line; Area; Baseline; Svp; Tpo ]
 
 let name = function
   | Candles -> "candles" | Hollow -> "hollow" | Bars -> "bars" | Heikin_ashi -> "heikin-ashi"
-  | Line -> "line" | Area -> "area" | Baseline -> "baseline"
+  | Line -> "line" | Area -> "area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
 
 let label = function
   | Candles -> "Candles" | Hollow -> "Hollow candles" | Bars -> "Bars" | Heikin_ashi -> "Heikin Ashi"
-  | Line -> "Line" | Area -> "Area" | Baseline -> "Baseline"
+  | Line -> "Line" | Area -> "Area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
+  | Tpo -> "TPO"
 
 let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
 
 let layout = function
-  | Candles | Heikin_ashi -> Candles.Body
+  | Candles | Heikin_ashi | Svp -> Candles.Body
   | Hollow -> Candles.Hollow
   | Bars -> Candles.Ohlc
-  | Line | Area | Baseline -> Candles.Hidden
+  | Line | Area | Baseline | Tpo -> Candles.Hidden
 
 (* ---- Derived series ---- *)
 

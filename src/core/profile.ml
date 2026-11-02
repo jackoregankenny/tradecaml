@@ -22,6 +22,20 @@ let kind_va_down = 5.
 let kind_up = 6.
 let kind_down = 7.
 let kind_poc = 8.
+let kind_separator = 12.
+
+(* Gradient kinds: family + level, 32 levels along the theme's three-stop
+   ramp. Families set the opacity: strong and faint for marks drawn alone
+   (TPO), soft and whisper for profiles drawn behind candles. *)
+let ramp_levels = 32
+let ramp_strong = 100.
+let ramp_faint = 200.
+let ramp_soft = 300.
+let ramp_whisper = 400.
+
+let[@inline] kind_ramp family t =
+  let t = if t < 0. then 0. else if t > 1. then 1. else t in
+  family +. Float.round (t *. float_of_int (ramp_levels - 1))
 let value_area = 0.7
 
 (* Float scalars in a float-only record, so they're never boxed. *)
@@ -193,33 +207,57 @@ let sum_rows o k0 k1 =
     Float.Array.unsafe_set o.sd j !d
   done
 
-(* POC and value area over rows [k0, k1]: from the POC, take the busier of
-   the next row above and below until 70% of the volume is in. Rows below a
-   relative 1e-9 of the total are noise left by removing bars, so empty. *)
-let analyse o k0 k1 =
+(* POC and value area of rows [0, n) given as up and down volume (or a
+   count and zeros): from the POC, take the busier of the next row above and
+   below until 70% is in. Results in [va] and [va_total]. *)
+type va = { mutable poc : int; mutable lo : int; mutable hi : int }
+type va_total = { mutable sum : float }
+
+let va = { poc = -1; lo = 0; hi = -1 }
+let va_total = { sum = 0. }
+
+let value_area u d n =
   let total = ref 0. and best = ref (-1.) in
-  o.poc <- min_int;
-  for k = k0 to k1 do
-    let r = row o k in
+  va.poc <- -1;
+  for k = 0 to n - 1 do
+    let r = Float.Array.unsafe_get u k +. Float.Array.unsafe_get d k in
     if r > 0. then total := !total +. r;
-    if r > !best then (best := r; o.poc <- k)
+    if r > !best then (best := r; va.poc <- k)
   done;
-  o.f.total <- !total;
+  va_total.sum <- !total;
   if !total <= 0. then begin
+    va.poc <- -1;
+    va.lo <- 0;
+    va.hi <- -1
+  end
+  else begin
+    let lo = ref va.poc and hi = ref va.poc and acc = ref !best in
+    let goal = value_area *. !total in
+    while !acc < goal && (!lo > 0 || !hi < n - 1) do
+      let above =
+        if !hi < n - 1 then Float.Array.unsafe_get u (!hi + 1) +. Float.Array.unsafe_get d (!hi + 1) else -1.
+      in
+      let below =
+        if !lo > 0 then Float.Array.unsafe_get u (!lo - 1) +. Float.Array.unsafe_get d (!lo - 1) else -1.
+      in
+      if above >= below then (incr hi; acc := !acc +. above) else (decr lo; acc := !acc +. below)
+    done;
+    va.lo <- !lo;
+    va.hi <- !hi
+  end
+
+let analyse o k0 k1 =
+  value_area o.su o.sd (k1 - k0 + 1);
+  o.f.total <- va_total.sum;
+  if va.poc < 0 then begin
     o.poc <- min_int;
     o.va_lo <- 0;
     o.va_hi <- -1
   end
   else begin
-    let lo = ref o.poc and hi = ref o.poc and acc = ref !best in
-    let goal = value_area *. !total in
-    while !acc < goal && (!lo > k0 || !hi < k1) do
-      let above = if !hi < k1 then row o (!hi + 1) else -1. in
-      let below = if !lo > k0 then row o (!lo - 1) else -1. in
-      if above >= below then (incr hi; acc := !acc +. above) else (decr lo; acc := !acc +. below)
-    done;
-    o.va_lo <- !lo;
-    o.va_hi <- !hi
+    o.poc <- k0 + va.poc;
+    o.va_lo <- k0 + va.lo;
+    o.va_hi <- k0 + va.hi
   end
 
 (* Per-frame pixel mapping, float-only so it isn't boxed. *)

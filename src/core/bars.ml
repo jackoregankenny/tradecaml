@@ -164,7 +164,7 @@ let lower_bound t (r : Pyramid.range) =
 
 let key = Pyramid.range ()
 
-let index_at_or_after t time =
+let[@inline] index_at_or_after t time =
   key.lo <- time;
   lower_bound t key
 

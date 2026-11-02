@@ -174,6 +174,7 @@ type t = {
   mutable chart_style : Style.t;
   mutable vp : bool;  (* visible-range volume profile *)
   profile : Profile.out;
+  sessions : Sessions.out;  (* SVP / TPO styles *)
   derived : Style.derived;  (* Heikin-Ashi bars, close series *)
   main_lod : Lod.out;  (* the close line of line styles *)
   (* data feed *)
@@ -185,9 +186,23 @@ type t = {
 (* Rectangle colours by kind: candles, volume (Candles), then the volume
    profile's value area, the rest of it, and its POC line (Profile). *)
 let kind_colors (th : Theme.t) =
-  let a = Theme.with_alpha in
+  let a = Theme.with_alpha and none = Theme.rgb ~a:0. 0 in
   [| th.up; th.down; a th.up 0.45; a th.down 0.45; a th.up 0.38; a th.down 0.38; a th.up 0.13;
-     a th.down 0.13; a th.text_strong 0.5 |]
+     a th.down 0.13; a th.text_strong 0.5; none; none; none; th.grid_strong; th.ramp.(0);
+     th.ramp.(1); th.ramp.(2) |]
+
+(* Gradient kinds (see Profile.kind_ramp): 32 levels along the theme's ramp
+   in four families of opacity, kind = 100 * family + level. *)
+let ramp_alpha = [| 0.85; 0.32; 0.42; 0.15 |]
+
+let ramp_color (th : Theme.t) ~family level =
+  let t = float_of_int level /. 31. in
+  let mix (x : Theme.rgba) (y : Theme.rgba) u =
+    { Theme.r = x.r +. ((y.r -. x.r) *. u); g = x.g +. ((y.g -. x.g) *. u); b = x.b +. ((y.b -. x.b) *. u);
+      a = 1. }
+  in
+  let c = if t < 0.5 then mix th.ramp.(0) th.ramp.(1) (2. *. t) else mix th.ramp.(1) th.ramp.(2) ((2. *. t) -. 1.) in
+  Theme.with_alpha c ramp_alpha.(family - 1)
 
 let make_style (th : Theme.t) dpr =
   let c x = Jsx.str (Theme.css x) in
@@ -207,7 +222,11 @@ let make_style (th : Theme.t) dpr =
     series =
       { C2d.line = c th.line; fill_top = c th.fill_top; fill_bottom = c th.fill_bottom;
         filled = th.fill_top.a > 0.; width = th.line_width *. dpr };
-    kinds = Array.map c (kind_colors th);
+    kinds =
+      Array.init 432 (fun k ->
+          if k < 16 then c (kind_colors th).(k)
+          else if k >= 100 && k mod 100 < 32 then c (ramp_color th ~family:(k / 100) (k mod 100))
+          else Jsx.str "transparent");
     kind_rgba = kind_colors th;
     palette = Array.map c th.palette;
     s_draw_fill = c (Theme.with_alpha th.line 0.12);
@@ -296,6 +315,15 @@ let restyle t =
 (* ---- Price scale ---- *)
 
 let is_log t = match Model.scale t.model with Model.Log -> true | _ -> false
+
+let session_mode t =
+  match t.chart_style with
+  | Style.Svp -> Some Sessions.Volume
+  | Style.Tpo -> Some Sessions.Tpo
+  | Style.Candles | Style.Hollow | Style.Bars | Style.Heikin_ashi | Style.Line | Style.Area
+  | Style.Baseline -> None
+
+let session_rects t = match session_mode t with Some _ -> Sessions.length t.sessions | None -> 0
 
 let line_style t =
   is_bars t
@@ -506,6 +534,19 @@ and update_geometry t =
       Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
         ~wick:(Float.max 1. (Float.floor t.dpr)) candles;
       let group = Candles.group candles and origin = Candles.origin candles in
+      (match session_mode t with
+      | Some mode ->
+          let tpo = match mode with Sessions.Tpo -> true | Sessions.Volume -> false in
+          Sessions.compute b v plot ~mode ~log:(is_log t)
+            ~row_px:(Float.round ((if tpo then 7. else 5.) *. t.dpr))
+            ~min_px:((if tpo then 48. else 36.) *. t.dpr) ~line:(Float.max 1. (Float.floor t.dpr)) t.sessions;
+          (* Zoomed out too far for TPO blocks: show the candles instead. *)
+          if tpo && not (Sessions.active t.sessions) then begin
+            Candles.set_layout candles Candles.Body;
+            Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
+              ~wick:(Float.max 1. (Float.floor t.dpr)) candles
+          end
+      | None -> ());
       if t.vp then
         Profile.compute b v plot ~log:(is_log t) ~row_px:(Float.round (5. *. t.dpr))
           ~width:(Float.round (plot.width *. 0.22)) ~line:(Float.max 1. (Float.floor t.dpr)) t.profile;
@@ -540,7 +581,7 @@ and main_line t ~area =
       let base = Float.round (pr.top +. (pr.height /. 2.)) in
       area ~part:`Up ~base ~clip:{ pr with View.height = base -. pr.top };
       area ~part:`Down ~base ~clip:{ pr with View.top = base; height = pr.top +. pr.height -. base }
-  | Style.Candles | Style.Hollow | Style.Bars | Style.Heikin_ashi -> ()
+  | Style.Candles | Style.Hollow | Style.Bars | Style.Heikin_ashi | Style.Svp | Style.Tpo -> ()
 
 (* Lines of every study, in order: [(color, clip, lod)]. *)
 and study_lines t f =
@@ -585,6 +626,7 @@ and draw_series t =
       Gpu.rects g f ~colors:t.style.kind_rgba
         ({ Gpu.rs = Profile.rects t.profile; first = 0; count = (if t.vp then Profile.length t.profile else 0);
            clip = plot }
+        :: { Gpu.rs = Sessions.rects t.sessions; first = 0; count = session_rects t; clip = plot }
         :: { Gpu.rs = Candles.rects o; first = 0; count = nc; clip = plot }
         :: { Gpu.rs = Candles.rects o; first = nc; count = nv; clip = vol }
         :: List.map
@@ -613,6 +655,8 @@ and draw_series t =
       if t.vp then
         C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Profile.rects t.profile) ~first:0
           ~count:(Profile.length t.profile);
+      C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Sessions.rects t.sessions) ~first:0
+        ~count:(session_rects t);
       C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Candles.rects o) ~first:0 ~count:nc;
       C2d.draw_rects c ~colors:t.style.kinds ~clip:vol (Candles.rects o) ~first:nc ~count:nv;
       List.iter
@@ -1385,7 +1429,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
-      chart_style = Style.Candles; vp = false; profile = Profile.out (); derived = Style.derived (); main_lod = Lod.out ();
+      chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); derived = Style.derived (); main_lod = Lod.out ();
     }
   in
   layout t;

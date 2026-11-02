@@ -1403,6 +1403,83 @@ let value_area_holds_70 =
       Profile.total o > 0. && p >= Profile.va_lo o && p <= Profile.va_hi o
       && !va >= (0.7 *. Profile.total o) -. 1e-6)
 
+(* ---- Session profiles ---- *)
+
+let sessions_partition_days =
+  QCheck.Test.make ~count:200 ~name:"sessions: one UTC day each for intraday bars"
+    QCheck.(pair (int_range 0 500) (int_range 2 6000))
+    (fun (seed, n) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:300. n in
+      let i = seed * 7919 mod n in
+      let a, e = Sessions.session_bounds b i in
+      let day k = Float.floor (Bars.time b k /. 86400.) in
+      let same = ref (a <= i && i < e) in
+      for k = a to e - 1 do if day k <> day i then same := false done;
+      !same && (a = 0 || day (a - 1) <> day i) && (e = n || day e <> day i))
+
+let svp_matches_naive =
+  QCheck.Test.make ~count:200 ~name:"session volume profile rows = naive"
+    QCheck.(triple (int_range 0 500) (int_range 2 3000) (int_range 0 3))
+    (fun (seed, n, s) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:300. n in
+      let a, e = Sessions.session_bounds b (seed * 31 mod n) in
+      let step = [| 0.05; 0.1; 0.5; 2. |].(s) in
+      let k0, rows = Sessions.volume_rows b ~step a e in
+      let ok = ref true and tot = Array.fold_left ( +. ) 0. rows in
+      Array.iteri
+        (fun k v -> if Float.abs (v -. naive_row b a e step (k + k0)) > 1e-7 *. (tot +. 1.) then ok := false)
+        rows;
+      !ok)
+
+let tpo_matches_naive =
+  QCheck.Test.make ~count:200 ~name:"TPO counts = periods touching each row"
+    QCheck.(triple (int_range 0 500) (int_range 2 3000) (int_range 0 3))
+    (fun (seed, n, s) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:60. n in
+      let a, e = Sessions.session_bounds b (seed * 31 mod n) in
+      let step = [| 0.05; 0.1; 0.5; 2. |].(s) in
+      let k0, counts = Sessions.tpo_rows b ~step a e in
+      (* Naively: group bars by 30-minute period, take each period's range. *)
+      let row p = int_of_float (Float.floor (p /. step)) in
+      let want = Array.make (Array.length counts) 0 in
+      let k = ref a in
+      while !k < e do
+        let period = Float.floor (Bars.time b !k /. 1800.) in
+        let lo = ref infinity and hi = ref neg_infinity in
+        while !k < e && Float.floor (Bars.time b !k /. 1800.) = period do
+          lo := Float.min !lo (Bars.low b !k);
+          hi := Float.max !hi (Bars.high b !k);
+          incr k
+        done;
+        for r = row !lo to row !hi do want.(r - k0) <- want.(r - k0) + 1 done
+      done;
+      counts = want)
+
+let session_rects_well_formed =
+  QCheck.Test.make ~count:150 ~name:"SVP/TPO: rects well formed, in their sessions"
+    QCheck.(quad (int_range 0 500) (int_range 50 20000) (int_range 20 3000) bool)
+    (fun (seed, n, span, tpo) ->
+      let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) ~step:60. n in
+      let o = Sessions.out () and r = View.rect () and v = View.create () in
+      r.width <- 1200.; r.height <- 600.;
+      let right = n - 1 - (seed mod Int.max 1 (n / 2)) in
+      v.x0 <- float_of_int (right - span) -. 0.5;
+      v.x1 <- float_of_int right +. 0.5;
+      let range = Pyramid.range () in
+      Bars.price_range b (Int.max 0 (right - span)) (right + 1) range;
+      v.y0 <- range.lo -. 0.5; v.y1 <- range.hi +. 0.5;
+      let mode = if tpo then Sessions.Tpo else Sessions.Volume in
+      Sessions.compute b v r ~mode ~log:false ~row_px:6. ~min_px:30. ~line:1. o;
+      let ok = ref true and rs = Sessions.rects o in
+      for i = 0 to Sessions.length o - 1 do
+        let g k = Float.Array.get rs ((i * Candles.stride) + k) in
+        let kind = g 4 in
+        if not (g 2 > g 0 && g 3 > g 1) then ok := false;
+        if not (Float.is_integer kind && (kind < 16. || (kind >= 100. && kind < 500. && Float.rem kind 100. < 32.)))
+        then ok := false
+      done;
+      !ok && ((not (Sessions.active o)) || Sessions.length o > 0))
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1416,4 +1493,5 @@ let () =
       resample_matches_naive; prepend_restores; session_pages_all_history; session_drops_stale;
       session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
       layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
-      front_is_cheap; profile_matches_naive; value_area_holds_70 ]
+      front_is_cheap; profile_matches_naive; value_area_holds_70;
+      sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed ]

@@ -49,3 +49,27 @@ val poc : out -> int
 val va_lo : out -> int
 val va_hi : out -> int
 (** Value area rows [\[va_lo, va_hi\]], around the POC. *)
+
+(** {2 Shared with session profiles} *)
+
+type va = { mutable poc : int; mutable lo : int; mutable hi : int }
+
+val va : va
+(** Result of {!value_area}: POC and value area rows, [poc = -1] when empty. *)
+
+val value_area : Float.Array.t -> Float.Array.t -> int -> unit
+(** [value_area u d n]: POC and 70% value area of rows [\[0, n)] whose
+    sizes are [u.(k) +. d.(k)], into {!va}. *)
+
+val kind_separator : float
+
+val ramp_strong : float
+val ramp_faint : float
+val ramp_soft : float
+val ramp_whisper : float
+(** Gradient families, by opacity: strong and faint for marks drawn alone,
+    soft and whisper for profiles drawn behind candles. *)
+
+val kind_ramp : float -> float -> float
+(** [kind_ramp family t]: kind of a rectangle coloured along the theme's
+    gradient at [t] in [\[0, 1\]]. *)
