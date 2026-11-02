@@ -152,6 +152,116 @@ struct RectOut {
 }
 |}
 
+(* Liquidity heatmap: one quad over the plot. Each pixel finds its bar and
+   price row and reads that depth column from a ring of columns in a
+   texture (row r, slot j mod slots), then maps the size through a
+   six-stop colour ramp. *)
+let heat_shader =
+  {|
+struct H {
+  size : vec2f,
+  x0 : f32,  // bar = x0 + (px - left) / sx
+  sx : f32,
+  plot : vec4f,  // left, top, right, bottom
+  y1 : f32,  // view y = y1 - (py - top) / sy
+  sy : f32,
+  n : f32,  // bars
+  org : f32,  // their origin: group j holds physical positions [j g, (j + 1) g)
+  g : f32,  // bars per group
+  first : f32,  // first bar with depth
+  tick : f32,
+  row0 : f32,
+  rows : f32,
+  lg : f32,  // 1: the view's y is log price
+  slots : f32,
+  _pad : f32,
+  stops : array<vec4f, 6>,
+};
+@group(0) @binding(0) var<uniform> h : H;
+@group(0) @binding(1) var tex : texture_2d<f32>;
+
+@vertex fn vs_heat(@builtin(vertex_index) vi : u32) -> @builtin(position) vec4f {
+  var c = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+                          vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0));
+  let p = mix(h.plot.xy, h.plot.zw, c[vi]);
+  return vec4f(p.x / h.size.x * 2.0 - 1.0, 1.0 - p.y / h.size.y * 2.0, 0.0, 1.0);
+}
+
+fn ramp(v : f32) -> vec4f {
+  let at = array<f32, 6>(0.0, 0.1, 0.32, 0.58, 0.82, 1.0);
+  var c = h.stops[5];
+  for (var k = 1; k < 6; k++) {
+    if (v <= at[k]) {
+      c = mix(h.stops[k - 1], h.stops[k], (v - at[k - 1]) / (at[k] - at[k - 1]));
+      break;
+    }
+  }
+  return c;
+}
+
+@fragment fn fs_heat(@builtin(position) p : vec4f) -> @location(0) vec4f {
+  let i = floor(h.x0 + (p.x - h.plot.x) / h.sx + 0.5);
+  if (i < h.first || i >= h.n) { discard; }
+  let j = floor((i + h.org) / h.g);
+  let slot = j - floor(j / h.slots) * h.slots;
+  var y = h.y1 - (p.y - h.plot.y) / h.sy;
+  if (h.lg > 0.5) { y = exp(y); }
+  let r = floor(y / h.tick) - h.row0;
+  if (r < 0.0 || r >= h.rows) { discard; }
+  let v = textureLoad(tex, vec2i(i32(r), i32(slot)), 0).r;
+  if (v <= 0.0) { discard; }
+  let c = ramp(v);
+  return vec4f(c.rgb * c.a, c.a);
+}
+|}
+
+(* Trade bubbles: discs with a soft edge and a brighter rim, [x y r kind]
+   each, coloured by kind from the rect palette. *)
+let bubble_shader =
+  {|
+struct R {
+  size : vec2f,
+  _pad : vec2f,
+  colors : array<vec4f, 20>,
+};
+@group(0) @binding(0) var<uniform> u : R;
+@group(0) @binding(1) var<storage, read> bs : array<f32>;
+
+struct BOut {
+  @builtin(position) pos : vec4f,
+  @location(0) p : vec2f,
+  @location(1) @interpolate(flat) c : vec2f,
+  @location(2) @interpolate(flat) r : f32,
+  @location(3) @interpolate(flat) col : vec4f,
+};
+
+@vertex fn vs_bubble(@builtin(vertex_index) vi : u32,
+                     @builtin(instance_index) ii : u32) -> BOut {
+  let b = ii * 4u;
+  let c = vec2f(bs[b], bs[b + 1u]);
+  let r = bs[b + 2u];
+  var corner = array<vec2f, 6>(
+    vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
+    vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let p = c + corner[vi] * (r + 1.5);
+  var o : BOut;
+  o.pos = vec4f(p.x / u.size.x * 2.0 - 1.0, 1.0 - p.y / u.size.y * 2.0, 0.0, 1.0);
+  o.p = p;
+  o.c = c;
+  o.r = r;
+  o.col = u.colors[u32(bs[b + 3u])];
+  return o;
+}
+
+@fragment fn fs_bubble(i : BOut) -> @location(0) vec4f {
+  let d = length(i.p - i.c);
+  let inside = clamp(i.r - d + 0.5, 0.0, 1.0);
+  let rim = clamp(1.25 - abs(d - (i.r - 0.75)), 0.0, 1.0);
+  let a = max(inside * 0.42, rim * 0.95) * i.col.a;
+  return vec4f(i.col.rgb * a, a);
+}
+|}
+
 (* A storage buffer with its uniform block and bind group, regrown on
    demand. Every draw in a frame needs its own: buffer writes all land
    before the frame's single submit, so a shared buffer would end up
@@ -177,9 +287,24 @@ type t = {
   mutable lines : stream array;  (* one per line drawn in a frame *)
   rects : stream;
   rects_top : stream;  (* rectangles over the lines (markers) *)
+  bubbles : stream;
+  bubble_pipe : Jsx.t;
+  heat_pipe : Jsx.t;
+  heat_layout : Jsx.t;
+  heat_ubuf : Jsx.t;
+  heat_uni : Jsx.t;  (* Float32Array(44) *)
+  mutable heat_tex : Jsx.t;
+  mutable heat_bind : Jsx.t;
+  mutable heat_rows : int;  (* texture width; 0 before the first use *)
+  heat_slot : int array;  (* group held by each slot, or min_int *)
+  mutable heat_level : int;
+  mutable heat_epoch : int;
+  mutable heat_stage : Jsx.t;  (* Uint8Array staging for uploads *)
 }
 
 type frame = { enc : Jsx.t; pass : Jsx.t; w : float; h : float; mutable next_line : int }
+
+let heat_slots = 2048
 
 let available () =
   let nav = Jsx.get Jsx.global "navigator" in
@@ -233,6 +358,7 @@ let create canvas (k : (t, string) result -> unit) =
                            ("alphaMode", s "premultiplied") |] |]);
               let module_ code = Jsx.call device "createShaderModule" [| o [| ("code", s code) |] |] in
               let lines_module = module_ shader and rect_module = module_ rect_shader in
+              let heat_module = module_ heat_shader and bubble_module = module_ bubble_shader in
               let layout =
                 Jsx.call device "createBindGroupLayout"
                   [| o [| ("entries", Jsx.arr [|
@@ -265,9 +391,36 @@ let create canvas (k : (t, string) result -> unit) =
               let over =
                 blend (comp "one" "one-minus-src-alpha" "add") (comp "one" "one-minus-src-alpha" "add")
               in
+              let heat_layout =
+                Jsx.call device "createBindGroupLayout"
+                  [| o [| ("entries", Jsx.arr [|
+                     o [| ("binding", i 0); ("visibility", i 3);
+                          ("buffer", o [| ("type", s "uniform") |]) |];
+                     o [| ("binding", i 1); ("visibility", i 2);
+                          ("texture", o [| ("sampleType", s "float") |]) |] |]) |] |]
+              in
+              let heat_pipe =
+                Jsx.call device "createRenderPipeline"
+                  [| o [| ("layout", Jsx.call device "createPipelineLayout"
+                                       [| o [| ("bindGroupLayouts", Jsx.arr [| heat_layout |]) |] |]);
+                          ("vertex", o [| ("module", heat_module); ("entryPoint", s "vs_heat") |]);
+                          ("fragment", o [|
+                             ("module", heat_module); ("entryPoint", s "fs_heat");
+                             ("targets", Jsx.arr [| o [| ("format", format); ("blend", over) |] |]) |]);
+                          ("primitive", o [| ("topology", s "triangle-list") |]) |] |]
+              in
               let t =
                 {
                   canvas; device; queue = Jsx.get device "queue"; ctx;
+                  bubbles = new_stream device;
+                  bubble_pipe = pipeline bubble_module "vs_bubble" "fs_bubble" "triangle-list" over;
+                  heat_pipe; heat_layout;
+                  heat_ubuf =
+                    Jsx.call device "createBuffer"
+                      [| o [| ("size", i 176); ("usage", i (0x40 lor 0x8)) |] |];
+                  heat_uni = Jsx.float32_array 44; heat_tex = Jsx.null; heat_bind = Jsx.null;
+                  heat_rows = 0; heat_slot = Array.make heat_slots min_int; heat_level = -1;
+                  heat_epoch = -1; heat_stage = Jsx.uint8_array 0;
                   line_pipe = pipeline lines_module "vs_line" "fs_line" "triangle-list" max_blend;
                   fill_pipe = pipeline lines_module "vs_fill" "fs_fill" "triangle-strip" under;
                   rect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over;
@@ -400,6 +553,137 @@ let line t f ~(color : Tradecaml.Theme.rgba) ~width ?fill ?base ~(clip : Tradeca
         ignore (Jsx.call f.pass "setPipeline" [| t.fill_pipe |]);
         ignore (Jsx.call f.pass "draw" [| Jsx.int (2 * n) |])
       end
+    end
+  end
+
+(* ---- Liquidity heatmap ---- *)
+
+module Book = Tradecaml.Book
+
+(* The texture: [rows] texels wide, one row per slot. *)
+let heat_texture t rows =
+  if rows <> t.heat_rows then begin
+    if t.heat_rows > 0 then ignore (Jsx.call t.heat_tex "destroy" [||]);
+    t.heat_tex <-
+      Jsx.call t.device "createTexture"
+        [| o [| ("size", o [| ("width", i rows); ("height", i heat_slots) |]);
+                ("format", s "r8unorm"); ("usage", i (0x2 lor 0x4)) (* COPY_DST|TEXTURE_BINDING *) |] |];
+    t.heat_bind <-
+      Jsx.call t.device "createBindGroup"
+        [| o [| ("layout", t.heat_layout);
+                ("entries", Jsx.arr [|
+                   o [| ("binding", i 0); ("resource", o [| ("buffer", t.heat_ubuf) |]) |];
+                   o [| ("binding", i 1); ("resource", Jsx.call t.heat_tex "createView" [||]) |] |]) |] |];
+    t.heat_rows <- rows;
+    Array.fill t.heat_slot 0 heat_slots min_int
+  end
+
+let pmod a b = ((a mod b) + b) mod b
+
+(* Make groups [j0, j1] of level [k] resident, uploading the missing or
+   changed ones in runs of consecutive slots. *)
+let heat_upload t book ~k ~j0 ~j1 =
+  let rows = Book.rows book in
+  heat_texture t rows;
+  if k <> t.heat_level || Book.epoch book <> t.heat_epoch then begin
+    Array.fill t.heat_slot 0 heat_slots min_int;
+    t.heat_level <- k;
+    t.heat_epoch <- Book.epoch book
+  end;
+  (* Groups touched by the last sync are stale. *)
+  let fr = Book.front book in
+  if fr < max_int then begin
+    let jf = fr asr k in
+    Array.iteri (fun sl j -> if j = jf then t.heat_slot.(sl) <- min_int) t.heat_slot
+  end;
+  let ch = Book.changed book in
+  if ch < max_int then begin
+    let from = (ch + Book.origin book) asr k in
+    Array.iteri (fun sl j -> if j >= from then t.heat_slot.(sl) <- min_int) t.heat_slot
+  end;
+  Book.prepare book k;
+  let a, b = Book.entries book k in
+  let j0 = Int.max j0 a and j1 = Int.min j1 (b - 1) in
+  let j = ref j0 in
+  while !j <= j1 do
+    if t.heat_slot.(pmod !j heat_slots) = !j then incr j
+    else begin
+      (* A run of missing groups that doesn't wrap around the ring. *)
+      let start = !j in
+      let slot0 = pmod start heat_slots in
+      while !j <= j1 && t.heat_slot.(pmod !j heat_slots) <> !j && pmod !j heat_slots >= slot0
+            && !j - start < heat_slots do
+        incr j
+      done;
+      let count = !j - start in
+      let need = count * rows in
+      if Jsx.fl t.heat_stage "length" < float_of_int need then t.heat_stage <- Jsx.uint8_array (need + (need / 2));
+      let st = t.heat_stage in
+      for c = 0 to count - 1 do
+        let bytes, off = Book.column book ~k ~j:(start + c) in
+        let base = c * rows in
+        for r = 0 to rows - 1 do
+          fset st (base + r) (float_of_int (Char.code (Bytes.unsafe_get bytes (off + r))))
+        done;
+        t.heat_slot.(pmod (start + c) heat_slots) <- start + c
+      done;
+      ignore
+        (Jsx.call t.queue "writeTexture"
+           [| o [| ("texture", t.heat_tex); ("origin", o [| ("x", i 0); ("y", i slot0) |]) |];
+              st; o [| ("offset", i 0); ("bytesPerRow", i rows) |];
+              o [| ("width", i rows); ("height", i count) |] |])
+    end
+  done
+
+(* Draw the heatmap over [plot] for view [v] (bars on x), groups of
+   [2^k] bars; [stops] are the six colours of the ramp. *)
+let heatmap t f book (v : Tradecaml.View.t) (plot : Tradecaml.View.rect) ~k ~log
+    ~(stops : Tradecaml.Theme.rgba array) =
+  let n = Book.length book in
+  if n > Book.first book && Book.rows book > 0 then begin
+    let sx = plot.width /. (v.x1 -. v.x0) in
+    let org = Book.origin book in
+    let i0 = Int.max (Book.first book) (int_of_float (Float.floor v.x0)) in
+    let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
+    if i0 <= i1 then begin
+      heat_upload t book ~k ~j0:((i0 + org) asr k) ~j1:((i1 + org) asr k);
+      let u = t.heat_uni in
+      fset u 0 f.w; fset u 1 f.h; fset u 2 v.x0; fset u 3 sx;
+      fset u 4 plot.left; fset u 5 plot.top; fset u 6 (plot.left +. plot.width); fset u 7 (plot.top +. plot.height);
+      fset u 8 v.y1; fset u 9 (plot.height /. (v.y1 -. v.y0)); fset u 10 (float_of_int n);
+      fset u 11 (float_of_int org); fset u 12 (float_of_int (1 lsl k)); fset u 13 (float_of_int (Book.first book));
+      fset u 14 (Book.tick book); fset u 15 (float_of_int (Book.row0 book)); fset u 16 (float_of_int (Book.rows book));
+      fset u 17 (if log then 1. else 0.); fset u 18 (float_of_int heat_slots); fset u 19 0.;
+      Array.iteri (fun m c -> set_color u (20 + (4 * m)) c) stops;
+      ignore (Jsx.call t.queue "writeBuffer" [| t.heat_ubuf; Jsx.int 0; u |]);
+      if scissor f plot then begin
+        ignore (Jsx.call f.pass "setPipeline" [| t.heat_pipe |]);
+        ignore (Jsx.call f.pass "setBindGroup" [| Jsx.int 0; t.heat_bind |]);
+        ignore (Jsx.call f.pass "draw" [| Jsx.int 6 |])
+      end
+    end
+  end
+
+(* Bubbles [x y r kind] x [count], clipped to [clip]. *)
+let bubbles t f ~(colors : Tradecaml.Theme.rgba array) bs ~count ~(clip : Tradecaml.View.rect) =
+  if count > 0 then begin
+    let st = t.bubbles in
+    let u = st.uni in
+    fset u 0 f.w;
+    fset u 1 f.h;
+    for k = 0 to Int.min 20 (Array.length colors) - 1 do
+      set_color u (4 + (4 * k)) colors.(k)
+    done;
+    ignore (Jsx.call t.queue "writeBuffer" [| st.ubuf; Jsx.int 0; u |]);
+    ensure_stream t st (count * 4);
+    for k = 0 to (count * 4) - 1 do
+      fset st.stage k (Float.Array.unsafe_get bs k)
+    done;
+    ignore (Jsx.call t.queue "writeBuffer" [| st.sbuf; Jsx.int 0; st.stage; Jsx.int 0; Jsx.int (count * 4) |]);
+    if scissor f clip then begin
+      ignore (Jsx.call f.pass "setBindGroup" [| Jsx.int 0; st.sbind |]);
+      ignore (Jsx.call f.pass "setPipeline" [| t.bubble_pipe |]);
+      ignore (Jsx.call f.pass "draw" [| Jsx.int 6; Jsx.int count |])
     end
   end
 

@@ -217,3 +217,23 @@ let draw_rects c ~(colors : Jsx.t array) ~(clip : Tradecaml.View.rect) rs ~first
           if Bytes.unsafe_get seen kind = '\001' then
             fill_kind c rs ~first ~count (float_of_int kind) colors.(kind)
         done)
+
+(* Trade bubbles [x y r kind] x [count]: a translucent disc with a rim. *)
+let draw_bubbles c ~(colors : Jsx.t array) bs ~count ~(clip : Tradecaml.View.rect) =
+  if count > 0 then
+    clipped c clip (fun () ->
+        for b = 0 to count - 1 do
+          let x = Float.Array.get bs (4 * b) and y = Float.Array.get bs ((4 * b) + 1)
+          and r = Float.Array.get bs ((4 * b) + 2) in
+          let col = colors.(int_of_float (Float.Array.get bs ((4 * b) + 3))) in
+          begin_path c;
+          ignore (Jsx.call c "arc" [| Jsx.num x; Jsx.num y; Jsx.num r; Jsx.num 0.; Jsx.num 6.283185307 |]);
+          Jsx.set c "globalAlpha" (Jsx.num 0.42);
+          fill_style c col;
+          fill c;
+          Jsx.set c "globalAlpha" (Jsx.num 0.95);
+          stroke_style c col;
+          line_width c 1.5;
+          stroke c
+        done;
+        Jsx.set c "globalAlpha" (Jsx.num 1.))

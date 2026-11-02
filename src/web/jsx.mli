@@ -51,3 +51,4 @@ val remove : t -> unit
 val style : t -> string -> string -> unit
 val log : t -> unit
 val float32_array : int -> t
+val uint8_array : int -> t

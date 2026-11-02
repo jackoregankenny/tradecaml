@@ -176,6 +176,13 @@ type t = {
   profile : Profile.out;
   sessions : Sessions.out;  (* SVP / TPO styles *)
   mutable markers : Float.Array.t;  (* line-with-markers dots, as rects *)
+  mutable book : Book.t option;  (* depth for the heatmap style, made on first use *)
+  mutable bubbles : Float.Array.t;  (* x y r kind *)
+  mutable n_bubbles : int;
+  mutable ladder : Float.Array.t;  (* the current book at the right edge, as rects *)
+  mutable n_ladder : int;
+  mutable heat_level : int;
+  heat_canvas : Jsx.t;  (* Canvas 2D: the visible depth as a small image *)
   mutable n_markers : int;
   derived : Style.derived;  (* Heikin-Ashi bars, close series *)
   main_lod : Lod.out;  (* the close line of line styles *)
@@ -324,7 +331,7 @@ let session_mode t =
   | Style.Tpo -> Some Sessions.Tpo
   | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
   | Style.High_low | Style.Columns | Style.Line | Style.Markers | Style.Step | Style.Area
-  | Style.Hlc_area | Style.Baseline -> None
+  | Style.Hlc_area | Style.Baseline | Style.Heatmap -> None
 
 let[@inline] put_marker a k x0 y0 x1 y1 kind =
   let p = k * Candles.stride in
@@ -363,13 +370,172 @@ let markers t ~group =
       done
   | _ -> ()
 
+let book t =
+  match t.book with
+  | Some b -> b
+  | None ->
+      let b = Book.create () in
+      t.book <- Some b;
+      b
+
+let heat_on t = is_bars t && match t.chart_style with Style.Heatmap -> true | _ -> false
+
+(* Heatmap extras: trade bubbles (zoomed in far enough to tell bars apart)
+   and the current book as bars against the right edge. *)
+let heat_geometry t bars ~group =
+  t.n_bubbles <- 0;
+  t.n_ladder <- 0;
+  let bk = book t in
+  Book.sync bk bars;
+  let k = ref 0 in
+  while 1 lsl !k < group do incr k done;
+  t.heat_level <- !k;
+  let m = t.model in
+  let v = Model.view m and pr = Model.plot m in
+  let sx = pr.width /. (v.x1 -. v.x0) and sy = pr.height /. (v.y1 -. v.y0) in
+  let lg = is_log t in
+  let py p = pr.top +. ((v.y1 -. (if lg then View.log_y p else p)) *. sy) in
+  let n = Bars.length bars in
+  let i0 = Int.max (Book.first bk) (int_of_float (Float.floor v.x0)) in
+  let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
+  if group <= 2 && i0 <= i1 then begin
+    let biggest = ref 0. in
+    for i = i0 to i1 do
+      for q = 0 to Book.trades_per - 1 do
+        biggest := Float.max !biggest (Book.trade_size bk i q)
+      done
+    done;
+    let rmax = Float.min (14. *. t.dpr) (Float.max (3. *. t.dpr) (sx *. 1.4)) in
+    let need = 4 * (i1 - i0 + 1) * Book.trades_per in
+    if need > Float.Array.length t.bubbles then t.bubbles <- Float.Array.create (need + (need / 2));
+    if !biggest > 0. then
+      for i = i0 to i1 do
+        for q = 0 to Book.trades_per - 1 do
+          let size = Book.trade_size bk i q in
+          let r = rmax *. sqrt (size /. !biggest) in
+          if r >= 2. *. t.dpr then begin
+            let p = 4 * t.n_bubbles in
+            Float.Array.set t.bubbles p (pr.left +. ((float_of_int i -. v.x0) *. sx));
+            Float.Array.set t.bubbles (p + 1) (py (Book.trade_price bk i q));
+            Float.Array.set t.bubbles (p + 2) r;
+            Float.Array.set t.bubbles (p + 3) (if Book.trade_buy bk i q then 0. else 1.);
+            t.n_bubbles <- t.n_bubbles + 1
+          end
+        done
+      done
+  end;
+  (* The book now: bids below the price, asks above, against the axis. *)
+  if n > Book.first bk then begin
+    let last = n - 1 and rows = Book.rows bk and tick = Book.tick bk and r0 = Book.row0 bk in
+    let close = Bars.close bars last in
+    let need = rows * Candles.stride in
+    if need > Float.Array.length t.ladder then t.ladder <- Float.Array.create (need + (need / 2));
+    let right = pr.left +. pr.width and width = Float.round (pr.width *. 0.09) in
+    for r = 0 to rows - 1 do
+      let d = Book.depth bk last r in
+      if d > 0.02 then begin
+        let lo = float_of_int (r0 + r) *. tick in
+        let y0 = Float.round (py (lo +. tick)) and y1 = Float.round (py lo) in
+        let y1 = if y1 -. y0 >= 3. then y1 -. 1. else Float.max y1 (y0 +. 1.) in
+        if y1 > pr.top && y0 < pr.top +. pr.height then begin
+          let w = Float.max 1. (Float.round (width *. d)) in
+          let p = t.n_ladder * Candles.stride in
+          Float.Array.set t.ladder p (right -. w);
+          Float.Array.set t.ladder (p + 1) y0;
+          Float.Array.set t.ladder (p + 2) right;
+          Float.Array.set t.ladder (p + 3) y1;
+          Float.Array.set t.ladder (p + 4) (if lo +. tick <= close then 2. else 3.);
+          t.n_ladder <- t.n_ladder + 1
+        end
+      end
+    done
+  end
+
+(* Canvas 2D heatmap: the visible groups and rows as a small image, one
+   pixel each, scaled over the plot without smoothing. *)
+let heat_lut = ref ([||], ([||] : Theme.rgba array))
+
+let lut (th : Theme.t) =
+  if Array.length (fst !heat_lut) > 0 && snd !heat_lut == th.heat then fst !heat_lut
+  else begin
+    let at = [| 0.; 0.1; 0.32; 0.58; 0.82; 1. |] in
+    let l =
+      Array.init 256 (fun b ->
+          let v = float_of_int b /. 255. in
+          let s = ref 1 in
+          while !s < 5 && v > at.(!s) do incr s done;
+          let a = th.heat.(!s - 1) and c = th.heat.(!s) in
+          let u = if b = 0 then 0. else (v -. at.(!s - 1)) /. (at.(!s) -. at.(!s - 1)) in
+          let mix x y = x +. ((y -. x) *. u) in
+          let ch x = Float.round (Float.min 1. (Float.max 0. x) *. 255.) in
+          let alpha = if b = 0 then 0. else mix a.a c.a in
+          (* Little-endian RGBA in one Uint32. *)
+          ch (mix a.r c.r) +. (ch (mix a.g c.g) *. 256.) +. (ch (mix a.b c.b) *. 65536.)
+          +. (ch alpha *. 16777216.))
+    in
+    heat_lut := (l, th.heat);
+    l
+  end
+
+external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
+
+let draw_heat_c2d t ctx =
+  match t.book with
+  | Some bk when heat_on t && Book.length bk > Book.first bk && Book.rows bk > 0 ->
+      let m = t.model in
+      let v = Model.view m and pr = Model.plot m in
+      let k = t.heat_level and org = Book.origin bk in
+      let n = Book.length bk in
+      let i0 = Int.max (Book.first bk) (int_of_float (Float.floor v.x0)) in
+      let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
+      Book.prepare bk k;
+      let a, b = Book.entries bk k in
+      let j0 = Int.max a ((i0 + org) asr k) and j1 = Int.min (b - 1) ((i1 + org) asr k) in
+      let lg = is_log t in
+      let lo = if lg then exp v.y0 else v.y0 and hi = if lg then exp v.y1 else v.y1 in
+      let rows = Book.rows bk and tick = Book.tick bk and r0 = Book.row0 bk in
+      let ra = Int.max 0 (int_of_float (Float.floor (lo /. tick)) - r0)
+      and rb = Int.min (rows - 1) (int_of_float (Float.floor (hi /. tick)) - r0) in
+      if j0 <= j1 && ra <= rb then begin
+        let w = j1 - j0 + 1 and h = rb - ra + 1 in
+        let cv = t.heat_canvas in
+        if Jsx.to_int (Jsx.get cv "width") <> w then Jsx.set cv "width" (Jsx.int w);
+        if Jsx.to_int (Jsx.get cv "height") <> h then Jsx.set cv "height" (Jsx.int h);
+        let c2 = Jsx.call cv "getContext" [| Jsx.str "2d" |] in
+        let img = Jsx.call c2 "createImageData" [| Jsx.int w; Jsx.int h |] in
+        let px = Jsx.new_ (Jsx.get Jsx.global "Uint32Array") [| Jsx.get (Jsx.get img "data") "buffer" |] in
+        let l = lut t.theme in
+        for x = 0 to w - 1 do
+          let bytes, off = Book.column bk ~k ~j:(j0 + x) in
+          for y = 0 to h - 1 do
+            let byte = Char.code (Bytes.unsafe_get bytes (off + rb - y)) in
+            if byte > 0 then fset px ((y * w) + x) l.(byte)
+          done
+        done;
+        ignore (Jsx.call c2 "putImageData" [| img; Jsx.int 0; Jsx.int 0 |]);
+        let sx = pr.width /. (v.x1 -. v.x0) and sy = pr.height /. (v.y1 -. v.y0) in
+        let g = float_of_int (1 lsl k) in
+        let bar_x i = pr.left +. ((i -. 0.5 -. v.x0) *. sx) in
+        let dx = bar_x ((float_of_int j0 *. g) -. float_of_int org) in
+        let dw = float_of_int w *. g *. sx in
+        let py p = pr.top +. ((v.y1 -. (if lg then View.log_y p else p)) *. sy) in
+        let top = py (float_of_int (r0 + rb + 1) *. tick) and bottom = py (float_of_int (r0 + ra) *. tick) in
+        C2d.clipped ctx pr (fun () ->
+            Jsx.set ctx "imageSmoothingEnabled" (Jsx.bool false);
+            ignore
+              (Jsx.call ctx "drawImage"
+                 [| cv; Jsx.num dx; Jsx.num top; Jsx.num dw; Jsx.num (bottom -. top) |]))
+      end
+  | _ -> ()
+
 let session_rects t = match session_mode t with Some _ -> Sessions.length t.sessions | None -> 0
 
 let line_style t =
   is_bars t
   &&
   match t.chart_style with
-  | Style.Line | Style.Markers | Style.Step | Style.Area | Style.Hlc_area | Style.Baseline -> true
+  | Style.Line | Style.Markers | Style.Step | Style.Area | Style.Hlc_area | Style.Baseline
+  | Style.Heatmap -> true
   | _ -> false
 
 (* The %, log and auto toggles in the corner under the price axis. *)
@@ -602,6 +768,7 @@ and update_geometry t =
         markers t ~group
       end
       else t.n_markers <- 0;
+      if heat_on t then heat_geometry t b ~group else (t.n_bubbles <- 0; t.n_ladder <- 0);
       List.iter
         (fun st ->
           let yv, rect = match st.pane with Some p -> (p.yv, p.rect) | None -> (v, plot) in
@@ -625,6 +792,7 @@ and main_line t ~area =
   match t.chart_style with
   | Style.Line | Style.Markers | Style.Step | Style.Hlc_area ->
       area ~part:`Line ~base:(pr.top +. pr.height) ~clip:pr
+  | Style.Heatmap -> area ~part:`Price ~base:(pr.top +. pr.height) ~clip:pr
   | Style.Area -> area ~part:`Area ~base:(pr.top +. pr.height) ~clip:pr
   | Style.Baseline ->
       let base = Float.round (pr.top +. (pr.height /. 2.)) in
@@ -673,8 +841,13 @@ and draw_series t =
   | Model.Bars _, Gpu g ->
       let f = Gpu.begin_frame g and o = Model.candles m in
       let nc = Candles.candle_rects o and nv = Candles.volume_rects o in
+      (match t.book with
+      | Some bk when heat_on t ->
+          Gpu.heatmap g f bk (Model.view m) plot ~k:t.heat_level ~log:(is_log t) ~stops:t.theme.heat
+      | _ -> ());
       Gpu.rects g f ~colors:t.style.kind_rgba
-        ({ Gpu.rs = Profile.rects t.profile; first = 0; count = (if t.vp then Profile.length t.profile else 0);
+        ({ Gpu.rs = t.ladder; first = 0; count = t.n_ladder; clip = plot }
+        :: { Gpu.rs = Profile.rects t.profile; first = 0; count = (if t.vp then Profile.length t.profile else 0);
            clip = plot }
         :: { Gpu.rs = Sessions.rects t.sessions; first = 0; count = session_rects t; clip = plot }
         :: { Gpu.rs = Candles.rects o; first = 0; count = nc; clip = plot }
@@ -688,6 +861,7 @@ and draw_series t =
           let color, fill =
             match part with
             | `Line -> (th.line, None)
+            | `Price -> (th.text_strong, None)
             | `Area -> (th.line, Some (th.fill_top, th.fill_bottom))
             | `Up -> (th.up, Some (Theme.with_alpha th.up 0.28, Theme.with_alpha th.up 0.03))
             | `Down -> (th.down, Some (Theme.with_alpha th.down 0.03, Theme.with_alpha th.down 0.28))
@@ -700,11 +874,14 @@ and draw_series t =
       if t.n_markers > 0 then
         Gpu.rects ~top:true g f ~colors:t.style.kind_rgba
           [ { Gpu.rs = t.markers; first = 0; count = t.n_markers; clip = plot } ];
+      Gpu.bubbles g f ~colors:t.style.kind_rgba t.bubbles ~count:t.n_bubbles ~clip:plot;
       Gpu.end_frame g f
   | Model.Bars _, C2d c ->
       let o = Model.candles m in
       let nc = Candles.candle_rects o and nv = Candles.volume_rects o in
       C2d.clear c w h;
+      draw_heat_c2d t c;
+      C2d.draw_rects c ~colors:t.style.kinds ~clip:plot t.ladder ~first:0 ~count:t.n_ladder;
       if t.vp then
         C2d.draw_rects c ~colors:t.style.kinds ~clip:plot (Profile.rects t.profile) ~first:0
           ~count:(Profile.length t.profile);
@@ -726,13 +903,15 @@ and draw_series t =
           in
           match part with
           | `Line -> C2d.draw_line c ~color:s.s_line ~width ~clip pts n
+          | `Price -> C2d.draw_line c ~color:s.s_text_strong ~width ~clip pts n
           | `Area -> area s.s_line s.series.fill_top s.series.fill_bottom
           | `Up -> area s.s_up s.s_up_strong s.s_up_faint
           | `Down -> area s.s_down s.s_down_faint s.s_down_strong);
       study_lines t (fun color clip lod ->
           C2d.draw_line c ~color:t.style.palette.(color) ~width:line_w ~clip (Lod.points lod)
             (Lod.length lod));
-      C2d.draw_rects c ~colors:t.style.kinds ~clip:plot t.markers ~first:0 ~count:t.n_markers
+      C2d.draw_rects c ~colors:t.style.kinds ~clip:plot t.markers ~first:0 ~count:t.n_markers;
+      C2d.draw_bubbles c ~colors:t.style.kinds t.bubbles ~count:t.n_bubbles ~clip:plot
 
 (* Bottom of the plotting area: the last pane's bottom. *)
 and plot_bottom_px t =
@@ -1483,7 +1662,9 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
-      chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); markers = Float.Array.create 1024; n_markers = 0; derived = Style.derived (); main_lod = Lod.out ();
+      chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); markers = Float.Array.create 1024; n_markers = 0; book = None;
+      bubbles = Float.Array.create 1024; n_bubbles = 0; ladder = Float.Array.create 1024; n_ladder = 0;
+      heat_level = 0; heat_canvas = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }
   in
   layout t;

@@ -59,3 +59,4 @@ let remove e = ignore (meth e "remove" [||])
 let style e k v = set (get e "style") k (jstr v)
 let log v = ignore (meth (get global "console") "log" [| v |])
 let float32_array n = new_ (get global "Float32Array") [| int n |]
+let uint8_array n = new_ (get global "Uint8Array") [| int n |]

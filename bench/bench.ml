@@ -278,6 +278,49 @@ let () =
           Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.98 else 1. /. 0.98)))
     [ ("SVP", Sessions.Volume); ("TPO", Sessions.Tpo) ]
 
+(* ---- Order book depth ---- *)
+
+let () =
+  let n = Book.cap in
+  let b = Gen.bars n in
+  let bk = Book.create () in
+  let a = now () in
+  Book.sync bk b;
+  let built = now () -. a in
+  let a = now () in
+  for k = 1 to 14 do Book.prepare bk k done;
+  let levels = now () -. a in
+  let frames = 2000 and r = Gen.rng 11l in
+  let st = Stats.create frames in
+  words := 0.;
+  for i = 0 to frames - 1 do
+    let p = Bars.last_close b in
+    if i mod 10 = 0 then
+      Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:5.
+    else Bars.tick b ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.0004))) ~volume:3.;
+    let w0 = Gc.minor_words () in
+    let a = now () in
+    Book.sync bk b;
+    Book.prepare bk 4;
+    let d = now () -. a in
+    words := !words +. (Gc.minor_words () -. w0);
+    Stats.add st d
+  done;
+  Printf.printf "order book: %d bars x %d rows, build %.1f ms, all merged levels %.1f ms\n%!" n
+    (Book.rows bk) built levels;
+  report ~calls:frames "book, live tick (new bar /10)" st;
+  (* Backfill: 2,000 older bars in front of 20,000. *)
+  let full = Gen.bars 22_000 in
+  let b = Feed.slice full 2000 22_000 in
+  let bk = Book.create () in
+  Book.sync bk b;
+  for k = 1 to 12 do Book.prepare bk k done;
+  Bars.prepend b (Feed.slice full 0 2000);
+  let a = now () in
+  Book.sync bk b;
+  for k = 1 to 12 do Book.prepare bk k done;
+  Printf.printf "  book backfill, 2000 bars onto 20000: %.1f ms (epoch %d)\n%!" (now () -. a) (Book.epoch bk)
+
 (* ---- History backfill ---- *)
 
 let () =
