@@ -1,0 +1,7 @@
+; [@zero_alloc] annotations are checked in release builds only: the dev
+; profile compiles each module without its dependencies' optimisation
+; information, so every cross-module call looks like it might allocate.
+; scripts/build.sh builds in release, so it checks them.
+(env
+ (dev
+  (ocamlopt_flags (:standard -zero-alloc-check none))))

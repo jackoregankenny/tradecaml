@@ -1,0 +1,5 @@
+; Viewports, nice ticks (numeric, log, calendar) and allocation-light number formatting.
+(library
+ (name scale)
+ (public_name tradecaml.scale)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70)))

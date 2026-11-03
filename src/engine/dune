@@ -1,0 +1,6 @@
+; The chart engine: candle and profile geometry, model, drawings, styles, feeds.
+(library
+ (name engine)
+ (public_name tradecaml.engine)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore -open Scale -open Downsample -open Market -open Ta))
+ (libraries colstore scale downsample market ta))

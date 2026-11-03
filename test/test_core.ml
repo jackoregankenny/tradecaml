@@ -59,7 +59,8 @@ let bounds_correct =
       let s = Series.create () in
       Array.iter (fun x -> Series.append s (float_of_int x) 0.) xs;
       let n = Array.length xs and v' = float_of_int v in
-      let lb = Series.lower_bound s v' 0 n and ub = Series.upper_bound s v' 0 n in
+      let lb = Series.lower_bound s (Float_u.of_float v') 0 n
+      and ub = Series.upper_bound s (Float_u.of_float v') 0 n in
       let ok_lb = (lb = n || xs.(lb) >= v) && (lb = 0 || xs.(lb - 1) < v) in
       let ok_ub = (ub = n || xs.(ub) > v) && (ub = 0 || xs.(ub - 1) <= v) in
       ok_lb && ok_ub)

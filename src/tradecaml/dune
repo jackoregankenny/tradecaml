@@ -1,0 +1,5 @@
+; Umbrella: every library's modules under one name, as [Tradecaml.Bars] etc.
+(library
+ (name tradecaml)
+ (public_name tradecaml)
+ (libraries colstore scale downsample market ta engine))

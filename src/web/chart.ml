@@ -1239,7 +1239,7 @@ and draw_ui t =
     in
     match Model.data m with
     | Model.Line sr ->
-        let i0 = Int.min (n - 1) (Series.lower_bound sr v.x0 0 n) in
+        let i0 = Int.min (n - 1) (Series.lower_bound sr (Float_u.of_float v.x0) 0 n) in
         let y = Series.y sr i and y0 = Series.y sr i0 in
         let x = legend_text t ~slot:f_value ~gap:(8. *. d) x yy (fmt y) in
         change x (y -. y0) y0
