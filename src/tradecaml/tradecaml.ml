@@ -13,6 +13,7 @@ module Bars = Market.Bars
 module Interval = Market.Interval
 module Gen = Market.Gen
 module Book = Market.Book
+module Footprint = Market.Footprint
 module Indicator = Ta.Indicator
 module Candles = Engine.Candles
 module Histogram = Engine.Histogram

@@ -10,13 +10,14 @@
 
 type t =
   | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
-  | Area | Hlc_area | Baseline | Svp | Tpo | Heatmap
+  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap
 
 val all : t list
 val name : t -> string
 (** ["candles"], ["hollow"], ["volume-candles"], ["heikin-ashi"], ["bars"], ["high-low"],
     ["columns"], ["line"], ["line-markers"], ["step-line"], ["area"], ["hlc-area"], ["baseline"],
-    ["svp"], ["tpo"], ["heatmap"] (order-book depth over time, see {!Book}) *)
+    ["svp"], ["tpo"], ["footprint"] (bid and ask volume per price, see {!Footprint}),
+    ["heatmap"] (order-book depth over time, see {!Book}) *)
 
 val label : t -> string
 val of_name : string -> t option

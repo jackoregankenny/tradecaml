@@ -65,6 +65,7 @@ type style = {
   dash_last : Jsx.t;
   dash_none : Jsx.t;
   left : Jsx.t;
+  right : Jsx.t;
   center : Jsx.t;
   middle : Jsx.t;
   series : C2d.series_style;
@@ -80,6 +81,8 @@ type style = {
   bands : Jsx.t array;  (* the same, faint, for level bands *)
   s_level : Jsx.t;
   dash_level : Jsx.t;
+  fp_up : Jsx.t array;  (* footprint cells by delta, faint to strong *)
+  fp_down : Jsx.t array;
 }
 
 (* A horizontal band of the plot with its own y scale. The price pane uses
@@ -177,6 +180,8 @@ type t = {
   sessions : Sessions.out;  (* SVP / TPO styles *)
   mutable markers : Float.Array.t;  (* line-with-markers dots, as rects *)
   mutable book : Book.t option;  (* depth for the heatmap style, made on first use *)
+  footprint : Footprint.t;
+  mutable fp_on : bool;  (* footprint style, zoomed in far enough to draw it *)
   mutable bubbles : Float.Array.t;  (* x y r kind *)
   mutable n_bubbles : int;
   mutable ladder : Float.Array.t;  (* the current book at the right edge, as rects *)
@@ -227,7 +232,7 @@ let make_style (th : Theme.t) dpr =
     s_white = Jsx.str "#fff"; s_up = c th.up; s_down = c th.down;
     fonts = [| font 400 11.5; font 600 11.5; font 500 11.5; font 600 13.; font 500 13. |];
     dash_cross = dash 4. 4.; dash_last = dash 1. 2.; dash_none = Jsx.arr [||];
-    left = Jsx.str "left"; center = Jsx.str "center"; middle = Jsx.str "middle";
+    left = Jsx.str "left"; right = Jsx.str "right"; center = Jsx.str "center"; middle = Jsx.str "middle";
     series =
       { C2d.line = c th.line; fill_top = c th.fill_top; fill_bottom = c th.fill_bottom;
         filled = th.fill_top.a > 0.; width = th.line_width *. dpr };
@@ -244,6 +249,8 @@ let make_style (th : Theme.t) dpr =
     bands = Array.map (fun p -> c (Theme.with_alpha p 0.07)) th.palette;
     s_level = c (Theme.with_alpha th.text 0.55);
     dash_level = dash 3. 3.;
+    fp_up = Array.init 8 (fun k -> c (Theme.with_alpha th.up (0.08 +. (0.07 *. float_of_int k))));
+    fp_down = Array.init 8 (fun k -> c (Theme.with_alpha th.down (0.08 +. (0.07 *. float_of_int k))));
   }
 
 let px_of_css t v = v *. t.dpr
@@ -331,7 +338,7 @@ let session_mode t =
   | Style.Tpo -> Some Sessions.Tpo
   | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
   | Style.High_low | Style.Columns | Style.Line | Style.Markers | Style.Step | Style.Area
-  | Style.Hlc_area | Style.Baseline | Style.Heatmap -> None
+  | Style.Hlc_area | Style.Baseline | Style.Footprint | Style.Heatmap -> None
 
 let[@inline] put_marker a k x0 y0 x1 y1 kind =
   let p = k * Candles.stride in
@@ -738,7 +745,13 @@ and update_geometry t =
   | Model.Line s -> Lod.compute s v plot (Model.lod m)
   | Model.Bars b ->
       let candles = Model.candles m in
-      Candles.set_layout candles (Style.layout t.chart_style);
+      t.fp_on <- false;
+      (match t.chart_style with
+      | Style.Footprint ->
+          Footprint.sync t.footprint b;
+          t.fp_on <- plot.width /. (v.x1 -. v.x0) >= 52. *. t.dpr
+      | _ -> ());
+      Candles.set_layout candles (if t.fp_on then Candles.Hidden else Style.layout t.chart_style);
       let shown = match t.chart_style with Style.Heikin_ashi -> Style.heikin_ashi t.derived b | _ -> b in
       Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
         ~wick:(Float.max 1. (Float.floor t.dpr)) candles;
@@ -799,7 +812,7 @@ and main_line t ~area =
       area ~part:`Up ~base ~clip:{ pr with View.height = base -. pr.top };
       area ~part:`Down ~base ~clip:{ pr with View.top = base; height = pr.top +. pr.height -. base }
   | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
-  | Style.High_low | Style.Columns | Style.Svp | Style.Tpo -> ()
+  | Style.High_low | Style.Columns | Style.Svp | Style.Tpo | Style.Footprint -> ()
 
 (* Lines of every study, in order: [(color, clip, lod)]. *)
 and study_lines t f =
@@ -1004,12 +1017,109 @@ and draw_bg t =
         if x -. half > 0. && x +. half < pw then C2d.fill_text c k.label (Float.round x) ly)
       ticks
   end;
+  if t.fp_on then draw_footprint t;
   (* Axis borders and pane separators *)
   C2d.stroke_style c s.s_border;
   C2d.begin_path c;
   C2d.vline c pw 0. h;
   List.iter (fun (p : pane) -> C2d.hline c 0. w (p.rect.top +. p.rect.height)) (panes t);
   C2d.stroke c
+
+(* Footprint, in Canvas 2D on the background so it's the same for both
+   backends. Per bar: a thin candle on the left, then a cell per row tinted
+   by its delta (ask - bid), bid volume left of the middle and ask volume
+   right of it, the busiest row (the bar's POC) outlined, diagonal
+   imbalances in bold (ask at least 3x the bid a row below, or bid 3x the
+   ask a row above), and the bar's delta underneath. Rows merge 1, 2, 5,
+   10... ticks to stay at least 15 px tall. *)
+and draw_footprint t =
+  match Model.data t.model with
+  | Model.Line _ -> ()
+  | Model.Bars b ->
+      let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr and fp = t.footprint in
+      let v = Model.view m and pr = Model.plot m in
+      let py p = View.py v pr (Model.to_y m p) in
+      let sx = pr.width /. (v.x1 -. v.x0) and tick = Footprint.tick fp in
+      let tick_px = Float.abs (py (Bars.last_close b) -. py (Bars.last_close b +. tick)) in
+      let merge = ref 1 and e = ref 0 in
+      while float_of_int !merge *. tick_px < 15. *. d && !merge < 100_000_000 do
+        incr e;
+        merge := [| 1; 2; 5 |].(!e mod 3) * int_of_float (10. ** float_of_int (!e / 3))
+      done;
+      let step = float_of_int !merge *. tick in
+      let half = Float.round (sx *. 0.45) and cw = Float.max (2. *. d) (Float.round (sx *. 0.06)) in
+      let text_on = (2. *. half) -. cw >= 64. *. d in
+      let gap = Float.max 1. (Float.floor d) in
+      let i0, i1 = visible_bars t in
+      C2d.clipped c pr (fun () ->
+          C2d.text_baseline c s.middle;
+          C2d.line_width c gap;
+          for i = i0 to i1 - 1 do
+            Footprint.fill fp b i ~merge:!merge;
+            let n = Footprint.rows fp and r0 = Footprint.row0 fp in
+            let x0 = View.px v pr (float_of_int i) -. half and x1 = View.px v pr (float_of_int i) +. half in
+            let o = Bars.open_ b i and cl = Bars.close b i in
+            (* Candle *)
+            C2d.fill_style c (if cl >= o then s.s_up else s.s_down);
+            let yh = py (Bars.high b i) and yl = py (Bars.low b i) in
+            C2d.fill_rect c (Float.round (x0 +. (cw /. 2.) -. (gap /. 2.))) yh gap (yl -. yh);
+            let yo = py (Float.max o cl) in
+            C2d.fill_rect c x0 yo cw (Float.max gap (py (Float.min o cl) -. yo));
+            (* Cells *)
+            let left = x0 +. cw +. Float.round (3. *. d) in
+            let mid = Float.round ((left +. x1) /. 2.) in
+            let dmax = ref 0. and poc = ref 0 and delta = ref 0. in
+            for k = 0 to n - 1 do
+              let bd = Footprint.bid fp k and ak = Footprint.ask fp k in
+              dmax := Float.max !dmax (Float.abs (ak -. bd));
+              delta := !delta +. ak -. bd;
+              if bd +. ak > Footprint.bid fp !poc +. Footprint.ask fp !poc then poc := k
+            done;
+            let y_of k = (Float.round (py (float_of_int (r0 + k + 1) *. step)), Float.round (py (float_of_int (r0 + k) *. step))) in
+            for k = 0 to n - 1 do
+              let bd = Footprint.bid fp k and ak = Footprint.ask fp k in
+              if bd +. ak > 0. then begin
+                let yt, yb = y_of k in
+                let lvl = if !dmax > 0. then Int.min 7 (int_of_float (8. *. Float.abs (ak -. bd) /. !dmax)) else 0 in
+                C2d.fill_style c (if ak >= bd then s.fp_up.(lvl) else s.fp_down.(lvl));
+                C2d.fill_rect c left (yt +. gap) (x1 -. left) (yb -. yt -. gap);
+                if k = !poc then begin
+                  C2d.stroke_style c s.s_text_strong;
+                  C2d.begin_path c;
+                  C2d.rect c (left +. (gap /. 2.)) (yt +. (gap *. 1.5)) (x1 -. left -. gap) (yb -. yt -. (2. *. gap));
+                  C2d.stroke c
+                end
+              end
+            done;
+            if text_on then begin
+              let imb_bid k = k + 1 < n && Footprint.bid fp k >= 3. *. Float.max 1. (Footprint.ask fp (k + 1)) in
+              let imb_ask k = k > 0 && Footprint.ask fp k >= 3. *. Float.max 1. (Footprint.bid fp (k - 1)) in
+              let texts bold =
+                set_font c t (if bold then f_axis_bold else f_axis);
+                for k = 0 to n - 1 do
+                  let yt, yb = y_of k in
+                  let y = (yt +. yb) /. 2. in
+                  if imb_bid k = bold then begin
+                    C2d.fill_style c (if bold then s.s_down else s.s_text_strong);
+                    C2d.text_align c s.right;
+                    C2d.fill_text c (Text.compact (Footprint.bid fp k)) (mid -. (5. *. d)) y
+                  end;
+                  if imb_ask k = bold then begin
+                    C2d.fill_style c (if bold then s.s_up else s.s_text_strong);
+                    C2d.text_align c s.left;
+                    C2d.fill_text c (Text.compact (Footprint.ask fp k)) (mid +. (5. *. d)) y
+                  end
+                done
+              in
+              texts false;
+              texts true;
+              C2d.text_align c s.center;
+              C2d.fill_style c (if !delta >= 0. then s.s_up else s.s_down);
+              C2d.fill_text c
+                ((if !delta > 0. then "+" else "") ^ Text.compact !delta)
+                mid (Float.round (snd (y_of 0)) +. (11. *. d))
+            end
+          done)
 
 (* Rounded tag centred vertically on [y]; [`Left] puts its left edge at x. *)
 and draw_label t ~x ~y ~align text ~bg ~fg =
@@ -1663,6 +1773,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
       chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out (); markers = Float.Array.create 1024; n_markers = 0; book = None;
+      footprint = Footprint.create (); fp_on = false;
       bubbles = Float.Array.create 1024; n_bubbles = 0; ladder = Float.Array.create 1024; n_ladder = 0;
       heat_level = 0; heat_canvas = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }

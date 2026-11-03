@@ -11,30 +11,30 @@
 
 type t =
   | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
-  | Area | Hlc_area | Baseline | Svp | Tpo | Heatmap
+  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap
 
 let all =
   [ Candles; Hollow; Volume_candles; Heikin_ashi; Bars; High_low; Columns; Line; Markers; Step; Area;
-    Hlc_area; Baseline; Svp; Tpo; Heatmap ]
+    Hlc_area; Baseline; Svp; Tpo; Footprint; Heatmap ]
 
 let name = function
   | Candles -> "candles" | Hollow -> "hollow" | Volume_candles -> "volume-candles"
   | Heikin_ashi -> "heikin-ashi" | Bars -> "bars" | High_low -> "high-low" | Columns -> "columns"
   | Line -> "line" | Markers -> "line-markers" | Step -> "step-line" | Area -> "area"
   | Hlc_area -> "hlc-area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
-  | Heatmap -> "heatmap"
+  | Footprint -> "footprint" | Heatmap -> "heatmap"
 
 let label = function
   | Candles -> "Candles" | Hollow -> "Hollow candles" | Volume_candles -> "Volume candles"
   | Heikin_ashi -> "Heikin Ashi" | Bars -> "Bars" | High_low -> "High-low" | Columns -> "Columns"
   | Line -> "Line" | Markers -> "Line with markers" | Step -> "Step line" | Area -> "Area"
   | Hlc_area -> "HLC area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
-  | Tpo -> "TPO" | Heatmap -> "Liquidity heatmap"
+  | Tpo -> "TPO" | Footprint -> "Footprint" | Heatmap -> "Liquidity heatmap"
 
 let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
 
 let layout = function
-  | Candles | Heikin_ashi | Svp -> Candles.Body
+  | Candles | Heikin_ashi | Svp | Footprint -> Candles.Body
   | Hollow -> Candles.Hollow
   | Volume_candles -> Candles.Volume_width
   | Bars -> Candles.Ohlc
