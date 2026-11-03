@@ -1,0 +1,6 @@
+; Market data: OHLCV bars, intervals, synthetic generators, order-book depth.
+(library
+ (name market)
+ (public_name tradecaml.market)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore -open Scale))
+ (libraries colstore scale))

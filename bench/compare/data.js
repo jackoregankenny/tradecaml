@@ -1,4 +1,4 @@
-// JS port of src/core/gen.ml so every library charts identical data.
+// JS port of src/market/gen.ml so every library charts identical data.
 // OCaml evaluates `next r +. next r +. next r +. next r` right to left, so
 // the four draws are summed in reverse order of generation here too.
 function makeRng(seed) {

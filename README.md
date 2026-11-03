@@ -12,7 +12,13 @@ gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 
 | Path | What |
 |---|---|
-| `src/core` (`tradecaml`) | Pure OCaml, no browser: `Series` (columnar line data), `Bars` (columnar OHLCV), `Pyramid` (O(log n) range extrema for both), `Lod` (M4 line reduction, and lines in step with merged candles), `Candles` (candle and volume geometry, merged levels), `Indicator` (SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental), `Histogram`, `Drawing` (time-anchored drawings: geometry, hit-testing, save/load), `Interval` (1m…W, bar alignment, resampling), `Style` (bar styles; Heikin-Ashi and close series, incremental), `Profile` (volume profile, incremental), `Sessions` (session volume profiles and TPO), `Book` (order-book depth over time; synthetic depth), `Feed` (datafeed interface, session, synthetic feed), `View`, `Model` (autoscale, pan/zoom, live follow), `Ticks` (numeric, calendar and bar-index ticks, UTC), `Text` (formatting without Printf), `Theme`, `Gen`, `Stats`. Every module has an `.mli`. |
+| `src/colstore` (`tradecaml.colstore`) | Columnar storage: `Column` (chunked floats), `Series` (x/y line data), `Pyramid` (O(log n) range extrema), `Grow` (buffer growth for `[@zero_alloc]` code), `Float_u` |
+| `src/scale` (`tradecaml.scale`) | `View` (viewport), `Ticks` (numeric, log, calendar and bar-index ticks, UTC), `Text` (formatting without Printf) |
+| `src/downsample` (`tradecaml.downsample`) | `Lod`: M4 line reduction with per-width bin caching, and lines in step with merged candles |
+| `src/market` (`tradecaml.market`) | `Bars` (columnar OHLCV), `Interval` (1m…W, alignment, resampling), `Book` (order-book depth over time), `Gen` (synthetic data) |
+| `src/ta` (`tradecaml.ta`) | `Indicator`: SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental |
+| `src/engine` (`tradecaml.engine`) | The chart engine: `Model` (autoscale, pan/zoom, live follow), `Candles`, `Histogram`, `Profile`, `Sessions` (SVP, TPO), `Style` (bar styles, Heikin-Ashi), `Drawing`, `Feed`, `Theme`, `Stats` |
+| `src/tradecaml` (`tradecaml`) | All of the above under one name (`Tradecaml.Bars`, …). Each library depends only on those above it, and every module has an `.mli`. |
 | `src/web` (`tradecaml.web`) | js_of_ocaml: `Chart` (public widget), `Jsx` (FFI on runtime primitives). `Gpu` and `C2d` are private. |
 | `src/js` | JS entry point, built into `dist/tradecaml.js` |
 | `demo/` | Demo page with HUD, scripted benchmark and `window.tradecamlProfile` |
@@ -144,7 +150,7 @@ hours to a day, and four-week blocks above that.
 - Finished sessions' volume profiles are cached, so only the forming one is
   rebuilt per frame. TPO comes from each period's high and low, which the bars'
   min/max summaries give directly. With 1M one-minute bars, a frame costs
-  0.01 ms (SVP) and 0.2–0.3 ms (TPO) at p50, natively, with ~10 words allocated.
+  0.01 ms (SVP) and 0.2–0.3 ms (TPO) at p50, natively, with ~2 words allocated.
 - Tests check sessions against UTC days, SVP rows against a naive histogram, and
   TPO counts against a naive per-period count.
 - Colours come from a three-stop gradient in the theme (`Theme.ramp`), which the
@@ -278,9 +284,17 @@ JavaScript:
 - **Rectangles, not paths.** Wicks, bodies and volume bars are pixel-snapped
   rectangles from the core. WebGPU draws them as one instanced quad each, with a
   scissor per pane. Canvas 2D fills one path per colour.
-- **Allocation-free frame path.** Floats never cross a non-inlined call in the LOD
-  or candle loops (they would be boxed). Line frames allocate 16 words natively and
-  candle frames 0; both allocate nothing in JS, whatever the dataset size.
+- **Allocation-free frame path, checked by the compiler.** The per-frame and
+  per-tick functions (`Lod.compute`, `Candles.compute`, `Profile.compute`,
+  `Model.update`, indicator and style updates, `Series`/`Bars` appends) carry
+  OxCaml's `[@zero_alloc]`, so a release build fails if they could allocate.
+  Floats cross non-inlined calls unboxed (`float#`), `Model` returns its visible
+  range as an unboxed tuple, and storage types are declared `mutable_data` so
+  arrays of them aren't checked for floats. Buffer growth is the one exception:
+  it goes through `Grow` (and a few slow paths marked the same way), which are
+  assumed allocation-free; `grep "zero_alloc assume"` lists them all. The check
+  runs in release builds only (`scripts/build.sh`): in dev builds every
+  cross-module call looks like it might allocate.
 - **Layered, on-demand redraw.** Background/axes, series, and crosshair are
   separate canvases. Moving the mouse redraws only the overlay. An idle chart does
   nothing.
@@ -385,7 +399,7 @@ median of three runs:
 | Append + set_last + update | 0.067 / 0.076 ms | 0.113 / 0.14 ms |
 | Zoom sweep (5% per frame, in and out) | 0.081 / 0.33 ms | 0.145 / 0.54 ms |
 
-Measured on OxCaml with the release profile; an update allocates 13 words.
+Measured on OxCaml with the release profile; an update allocates nothing.
 Caching bins made panning and live updates ~8–10× faster than recomputing
 every column. Caching them per power-of-two width made the zoom sweep 4×
 faster natively and 2.9× in Node at p50 (from 0.32 / 0.50 ms and

@@ -1,0 +1,6 @@
+; M4 line reduction with per-level bin caching.
+(library
+ (name downsample)
+ (public_name tradecaml.downsample)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore -open Scale))
+ (libraries colstore scale))
