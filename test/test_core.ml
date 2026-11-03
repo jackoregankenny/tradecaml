@@ -1620,6 +1620,73 @@ let book_backfill =
         !ok
       end)
 
+(* ---- Footprint ---- *)
+
+let fp_rows fp = List.init (Footprint.rows fp) (fun k -> (Footprint.bid fp k, Footprint.ask fp k))
+let fp_total fp = List.fold_left (fun a (b, s) -> a +. b +. s) 0. (fp_rows fp)
+
+let footprint_covers_bars =
+  QCheck.Test.make ~count:100 ~name:"footprint: rows span the bar, hold its volume, merge exactly"
+    QCheck.(triple (int_range 1 500) (int_range 1 300) (int_range 0 2))
+    (fun (seed, n, mi) ->
+      let b = Gen.bars ~seed:(Int32.of_int seed) n in
+      let fp = Footprint.create () in
+      Footprint.sync fp b;
+      let tick = Footprint.tick fp and merge = [| 1; 2; 5 |].(mi) in
+      List.for_all
+        (fun i ->
+          Footprint.fill fp b i ~merge:1;
+          let raw = Footprint.rows fp and total = fp_total fp in
+          Footprint.fill fp b i ~merge;
+          let step = float_of_int merge *. tick and r0 = float_of_int (Footprint.row0 fp) in
+          Float.abs (total -. Bars.volume b i) <= float_of_int raw
+          && fp_total fp = total
+          && r0 *. step <= Bars.low b i +. 1e-9
+          && Bars.high b i < (r0 +. float_of_int (Footprint.rows fp)) *. step +. 1e-9)
+        (List.init n Fun.id))
+
+let footprint_records_trades =
+  QCheck.Test.make ~count:60 ~name:"footprint: live trades land at the close by the tick rule"
+    QCheck.(pair (int_range 1 500) (list_size Gen.(int_range 1 40) (int_range 0 4)))
+    (fun (seed, ops) ->
+      let b = Gen.bars ~seed:(Int32.of_int seed) 50 in
+      let fp = Footprint.create () in
+      Footprint.sync fp b;
+      let r = Gen.rng 5l and ok = ref true in
+      List.iter
+        (fun op ->
+          let p = Bars.last_close b in
+          if op = 0 then
+            Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:4.
+          else begin
+            let i = Bars.length b - 1 in
+            Footprint.fill fp b i ~merge:1;
+            let before = fp_rows fp and r0 = Footprint.row0 fp in
+            let q = p +. (float_of_int (op - 2) *. Footprint.tick fp *. (1. +. Gen.next r)) in
+            Bars.tick b ~price:q ~volume:3.;
+            Footprint.sync fp b;
+            Footprint.fill fp b i ~merge:1;
+            let k = int_of_float (Float.floor ((q /. Footprint.tick fp) +. 1e-7)) - Footprint.row0 fp in
+            let was j =
+              let j = j + Footprint.row0 fp - r0 in
+              if j < 0 then (0., 0.) else Option.value (List.nth_opt before j) ~default:(0., 0.)
+            in
+            let bid0, ask0 = was k in
+            ok := !ok && Float.abs (fp_total fp -. List.fold_left (fun a (x, y) -> a +. x +. y) 3. before) < 1e-9;
+            if q > p then ok := !ok && Footprint.ask fp k = ask0 +. 3.
+            else if q < p then ok := !ok && Footprint.bid fp k = bid0 +. 3.
+          end;
+          Footprint.sync fp b)
+        ops;
+      (* History in front leaves recorded bars alone. *)
+      let i = Bars.length b - 1 in
+      Footprint.fill fp b i ~merge:1;
+      let before = fp_rows fp in
+      Bars.prepend b (Gen.bars ~seed:9l ~start:(Bars.first_time b -. 86400. *. 30.) 20);
+      Footprint.sync fp b;
+      Footprint.fill fp b (Bars.length b - 1) ~merge:1;
+      !ok && fp_rows fp = before)
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1636,4 +1703,4 @@ let () =
       front_is_cheap; profile_matches_naive; value_area_holds_70;
       sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
       step_line_shape; book_incremental; book_levels_are_max;
-      book_backfill ]
+      book_backfill; footprint_covers_bars; footprint_records_trades ]

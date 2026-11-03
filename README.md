@@ -15,7 +15,7 @@ gzip and draws lines only; Lightweight Charts is ~45 KB without indicators).
 | `src/colstore` (`tradecaml.colstore`) | Columnar storage: `Column` (chunked floats), `Series` (x/y line data), `Pyramid` (O(log n) range extrema), `Grow` (buffer growth for `[@zero_alloc]` code), `Float_u` |
 | `src/scale` (`tradecaml.scale`) | `View` (viewport), `Ticks` (numeric, log, calendar and bar-index ticks, UTC), `Text` (formatting without Printf) |
 | `src/downsample` (`tradecaml.downsample`) | `Lod`: M4 line reduction with per-width bin caching, and lines in step with merged candles |
-| `src/market` (`tradecaml.market`) | `Bars` (columnar OHLCV), `Interval` (1m…W, alignment, resampling), `Book` (order-book depth over time), `Gen` (synthetic data) |
+| `src/market` (`tradecaml.market`) | `Bars` (columnar OHLCV), `Interval` (1m…W, alignment, resampling), `Book` (order-book depth over time), `Footprint` (bid/ask volume per price per bar), `Gen` (synthetic data) |
 | `src/ta` (`tradecaml.ta`) | `Indicator`: SMA, EMA, Bollinger, RSI, MACD, VWAP, incremental |
 | `src/engine` (`tradecaml.engine`) | The chart engine: `Model` (autoscale, pan/zoom, live follow), `Candles`, `Histogram`, `Profile`, `Sessions` (SVP, TPO), `Style` (bar styles, Heikin-Ashi), `Drawing`, `Feed`, `Theme`, `Stats` |
 | `src/tradecaml` (`tradecaml`) | All of the above under one name (`Tradecaml.Bars`, …). Each library depends only on those above it, and every module has an `.mli`. |
@@ -78,7 +78,7 @@ the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
 
 **Bar styles.** Candles, hollow candles, volume candles, Heikin Ashi, bars
 (OHLC), high-low, columns, line, line with markers, step line, area, HLC area,
-baseline, session volume profile, TPO and a liquidity heatmap, as in TradingView's style menu (`Chart.set_chart_style`,
+baseline, session volume profile, TPO, footprint and a liquidity heatmap, as in TradingView's style menu (`Chart.set_chart_style`,
 JS `setStyle("heikin-ashi")`).
 - **Hollow candles** are coloured against the previous close and hollow when
   close > open.
@@ -97,6 +97,31 @@ JS `setStyle("heikin-ashi")`).
 - **Line, area and baseline** draw the closes with the candle-grouped line LOD,
   and autoscale to the closes. Baseline splits at the middle of the price pane,
   each side filled towards the base.
+
+**Footprint** (`setStyle("footprint")`) is an order-flow chart. Each bar is
+split into price rows, and each row shows the bid volume (sells hitting the bid)
+on the left and the ask volume (buys lifting the ask) on the right. A thin
+candle sits beside the rows.
+- **Cells:** each cell is tinted by its delta (ask − bid), relative to the
+  bar's largest delta. The busiest row (the bar's POC) is outlined, and the
+  bar's delta is printed underneath.
+- **Imbalances:** diagonal imbalances are bold. A buy imbalance is ask volume
+  at least 3× the bid one row below it; a sell imbalance is bid volume at least
+  3× the ask one row above.
+- **Rows:** rows merge 1, 2, 5, 10… ticks so they stay at least 15 px tall.
+  The tick is a nice step of about a fourteenth of the recent bars' range.
+  Below 52 px per bar the chart falls back to candles.
+- **Data:** history is synthesised from each bar's OHLC (`Footprint`). Price
+  walks open, low, high, close (or open, high, low, close for a falling bar)
+  through every row, and up-moves lift the ask while down-moves hit the bid. It
+  is deterministic per bar.
+- **Live trades:** live trades are recorded for real. Each frame, the growth
+  of the last bar's volume goes to its close, classified by the tick rule.
+  Recorded bars are kept by physical position, so loading history in front
+  leaves them alone.
+- **Allocation:** `Footprint.fill` (synthesis and row merging) is checked
+  `[@zero_alloc]`. The cells and text are drawn with Canvas 2D on the
+  background canvas, so they look the same on both backends.
 
 **Liquidity heatmap** (`setStyle("heatmap")`) shows the order book over time,
 Bookmap-style. Each bar gets a column holding the resting size at every price
@@ -497,6 +522,9 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - TPO draws coloured blocks, not TradingView's letters, and has no initial
   balance, single prints or split view yet. Sessions are UTC-based (no exchange
   hours).
+- Footprint history is synthetic: bars carry no trades, and there's no trade
+  feed interface for history yet, so only live trades are real. Rows from
+  more than one live trade per frame are merged into one at the close.
 - The heatmap's depth is synthetic: there's no level-2 feed interface yet, and
   columns are per bar (Bookmap has sub-second columns). Only the last 50,000 bars
   get depth, a backfill that leaves the price grid rebuilds all of it, and on
