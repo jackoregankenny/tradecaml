@@ -3,6 +3,9 @@
 
 (generate_opam_files false)
 
+(license MIT)
+(source (github jackoregankenny/tradecaml))
+
 (package
  (name tradecaml)
  (synopsis "Fast, beautiful time-series charts in OCaml")

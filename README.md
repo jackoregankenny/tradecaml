@@ -19,6 +19,7 @@
   <img alt="45 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-45%20checked-2ea043">
   <img alt="57 property tests" src="https://img.shields.io/badge/tests-57%20properties-2ea043">
   <img alt="64 KB gzip" src="https://img.shields.io/badge/bundle-64%20KB%20gzip-8250df">
+  <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
 </p>
 
 <p align="center">
@@ -169,3 +170,7 @@ In the browser, a full candle frame with four indicators over 1M bars takes
 
 Market data in the demo is synthetic: fictional agrichem symbols from a
 deterministic generator, not real prices.
+
+## Licence
+
+[MIT](LICENSE). The vendored [`ppx_css`](.oxcaml/vendor/ppx_css) keeps its own MIT licence (Jane Street).
