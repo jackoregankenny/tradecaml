@@ -47,7 +47,7 @@ module State = struct
 end
 
 let last_x chart =
-  let m = Chart.model chart in
+  let m = Chart.source chart in
   if Model.length m = 0 then Float.neg_infinity else Model.last_x m
 
 let apply_style chart (input : Input.t) =

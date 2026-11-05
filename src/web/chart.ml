@@ -680,23 +680,17 @@ and sync_display t =
   in
   match (Style.bricks t.chart_style, Model.data t.source) with
   | Some kind, Model.Bars src ->
-      let bk =
-        match t.bricks with
-        | Some bk when Bricks.kind bk = kind -> bk
-        | _ ->
-            let bk = Bricks.create kind in
-            t.bricks <- Some bk;
-            bk
-      in
-      let bm = t.brick_model in
+      let fresh = match t.bricks with Some bk -> Bricks.kind bk <> kind | None -> true in
+      if fresh then t.bricks <- Some (Bricks.create kind);
+      let bk = Option.get t.bricks and bm = t.brick_model in
       let before = Bricks.bars bk and v = Model.view bm in
-      let was = Bars.length before in
+      let was = Model.length bm in
       let follow = t.model == bm && float_of_int (was - 1) >= v.x0 && float_of_int (was - 1) <= v.x1 in
       Bricks.sync bk src;
       let now = Bricks.bars bk and n = Bars.length (Bricks.bars bk) in
       let switched = show bm in
-      if switched || now != before || Model.length bm <> n || src != t.brick_src then begin
-        if switched || src != t.brick_src || not (Model.has_data bm) then begin
+      if switched || fresh || now != before || src != t.brick_src then begin
+        if switched || fresh || src != t.brick_src || not (Model.has_data bm) then begin
           Model.set_data bm (Model.Bars now);
           Model.show_last bm t.default_bars
         end
@@ -1934,7 +1928,8 @@ let destroy t =
   t.drivers <- [];
   Jsx.remove t.root
 
-let model t = t.source
+let model t = t.model
+let source t = t.source
 let kind t = t.kind
 let theme t = t.theme
 let stats t = t.stats
