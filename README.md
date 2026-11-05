@@ -64,6 +64,7 @@ widget.save(layout => localStorage.layout = JSON.stringify(layout));
 ```
 
 - **Datafeed:** `onReady`, `resolveSymbol`, `getBars` (with `countBack`, paging back until `noData`), and `subscribeBars`/`unsubscribeBars`.
+- **Multi-chart layouts:** `setLayout("4")` and the rest of TradingView's grids, `chart(i)`, the active chart, and linked crosshair, time range, symbol and interval.
 - **Widget:** `onChartReady`, `activeChart()`, `setSymbol`, `setResolution`, `setChartType`, `createStudy`, `removeEntity`, `getAllStudies`, change subscriptions, `changeTheme`, `save`/`load` and `remove`.
 - **Everything else:** footprint, heatmap, TPO, drawings and scales are on `widget.tradecaml`.
 

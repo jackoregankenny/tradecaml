@@ -34,7 +34,8 @@
      // A drop-in for TradingView's Charting Library widget, on a datafeed
      // written for it (see docs/api.md):
      const widget = new tradecaml.widget({ container, datafeed, symbol: "ACME", interval: "5" });
-     widget.onChartReady(() => widget.activeChart().createStudy("MACD")); *)
+     widget.onChartReady(() => widget.activeChart().createStudy("MACD"));
+     widget.setLayout("4"); widget.setSync({ time: true });  // four linked charts *)
 
 open Tradecaml
 open Tradecaml_web
@@ -436,145 +437,331 @@ let subscription () =
          ("unsubscribe", Jsx.fn2 (fun _ f -> subs := List.filter (fun g -> g != f) !subs; Jsx.null));
          ("unsubscribeAll", Jsx.fn2 (fun _ _ -> subs := []; Jsx.null)) |] )
 
+(* Multi-chart layouts, by TradingView's names: CSS grid areas, one letter
+   per chart. *)
+let layouts =
+  [ ("s", [ "a" ]); ("2h", [ "a b" ]); ("2v", [ "a"; "b" ]); ("3h", [ "a b c" ]); ("3v", [ "a"; "b"; "c" ]);
+    ("2-1", [ "a b"; "c c" ]); ("1-2", [ "a a"; "b c" ]); ("3s", [ "a b"; "a c" ]);
+    ("1-3", [ "a a a"; "b c d" ]); ("4", [ "a b"; "c d" ]); ("6", [ "a b c"; "d e f" ]);
+    ("8", [ "a b c d"; "e f g h" ]) ]
+
+let same_interval a b = Float.equal (Interval.seconds a) (Interval.seconds b)
+
+let styles el = List.iter (fun (k, v) -> Jsx.style el k v)
+
+type entry = Ind of Indicator.t | Vp | Volume
+
+(* One chart of a layout, with the state TradingView's chart API reads. *)
+type cell = {
+  box : Jsx.t;
+  ring : Jsx.t;  (* outlines the active chart *)
+  chart : Chart.t;
+  mutable symbol : string;
+  mutable interval : Interval.t;
+  mutable after_load : (unit -> unit) list;
+  mutable studies : (int * string * Jsx.t * entry) list;
+  mutable next : int;
+  fire_symbol : Jsx.t array -> unit;  (* onSymbolChanged *)
+  fire_interval : Jsx.t array -> unit;
+  mutable api : Jsx.t;
+}
+
 let widget opts =
   let c = match opt opts "container" with Some c -> c | None -> Jsx.get opts "container_id" in
   let parent = if Jsx.is_nullish (Jsx.get c "appendChild") then Jsx.call Jsx.document "getElementById" [| c |] else c in
   let theme s = theme_of (Option.map String.lowercase_ascii s) in
-  let chart =
-    Chart.create_candles ~theme:(theme (opt_string opts "theme")) ~renderer:(renderer_of opts) ~parent (Bars.create ())
-  in
+  let th = ref (theme (opt_string opts "theme")) in
+  let grid = Jsx.el "div" in
+  styles grid [ ("display", "grid"); ("width", "100%"); ("height", "100%"); ("gap", "1px") ];
+  Jsx.append_child parent grid;
   let df = Jsx.get opts "datafeed" in
-  let symbol = ref (Option.value (opt_string opts "symbol") ~default:"") in
-  let interval = ref (interval_of_resolution (Jsx.get opts "interval")) in
-  let ready = ref false and on_ready = ref [] and after_load = ref [] in
-  let fire_symbol, on_symbol = subscription () and fire_interval, on_interval = subscription () in
-  Chart.set_on_feed_event chart (function
-    | Feed.Loaded ->
-        let fs = List.rev (if !ready then !after_load else !on_ready @ !after_load) in
-        ready := true;
-        on_ready := [];
-        after_load := [];
-        List.iter (fun f -> f ()) fs
-    | _ -> ());
-  ignore
-    (Jsx.call df "onReady"
-       [| Jsx.wrap1 (fun _ -> Chart.connect chart (feed_of_tradingview df) ~symbol:!symbol ~interval:!interval) |]);
-  let studies = ref [] and next = ref 0 in
-  let add name inputs =
+  let feed = feed_of_tradingview df and connected = ref false in
+  let cells = ref [||] and active = ref 0 and layout = ref "s" in
+  (* Linking, as TradingView's layout toolbar: crosshair on by default. *)
+  let sync_opt k d = match opt opts "sync" with Some o -> Option.fold ~none:d ~some:Jsx.to_bool (opt o k) | None -> d in
+  let link_symbol = ref (sync_opt "symbol" false) and link_interval = ref (sync_opt "interval" false) in
+  let link_cross = ref (sync_opt "crosshair" true) and link_time = ref (sync_opt "time" false) in
+  let ready = ref false and on_ready = ref [] and events = ref [] in
+  let emit name args = List.iter (fun (n, f) -> if String.equal n name then ignore (Jsx.fun_call f args)) !events in
+  let others cl f = Array.iter (fun o -> if o != cl then f o) !cells in
+  let index cl = let k = ref 0 in Array.iteri (fun j o -> if o == cl then k := j) !cells; !k in
+  let paint () =
+    let accent = Theme.css !th.line and edge = Theme.css !th.border in
+    Jsx.style grid "background" edge;
+    Array.iteri
+      (fun j cl ->
+        Jsx.style cl.ring "borderColor" (if j = !active && Array.length !cells > 1 then accent else "transparent"))
+      !cells
+  in
+  let set_active k =
+    if k <> !active && k >= 0 && k < Array.length !cells then begin
+      active := k;
+      paint ();
+      emit "activeChartChanged" [| Jsx.int k |]
+    end
+  in
+  let loaded cl =
+    (* A chart joining a time-linked layout takes the others' range. *)
+    (if !link_time then
+       let has o = o != cl && Model.has_data (Chart.model o.chart) in
+       let act = !cells.(!active) in
+       match if has act then Some act else List.find_opt has (Array.to_list !cells) with
+       | Some o -> let from, until = Chart.time_range o.chart in Chart.set_time_range cl.chart ~from ~until
+       | None -> ());
+    let fs = List.rev cl.after_load @ (if !ready then [] else List.rev !on_ready) in
+    ready := true;
+    on_ready := [];
+    cl.after_load <- [];
+    List.iter (fun f -> f ()) fs
+  in
+  let add cl name inputs =
     Option.map
       (fun kind ->
-        incr next;
+        cl.next <- cl.next + 1;
         let entry =
           match kind with
-          | `Ind spec -> `Ind (Chart.add_indicator chart spec)
-          | `Vp -> Chart.set_volume_profile chart true; `Vp
-          | `Volume -> `Volume
+          | `Ind spec -> Ind (Chart.add_indicator cl.chart spec)
+          | `Vp -> Chart.set_volume_profile cl.chart true; Vp
+          | `Volume -> Volume
         in
-        studies := (!next, name, inputs, entry) :: !studies;
-        !next)
+        cl.studies <- (cl.next, name, inputs, entry) :: cl.studies;
+        cl.next)
       (study name inputs)
   in
-  let remove id =
+  let remove cl id =
     List.iter
       (fun (k, _, _, e) ->
         if Int.equal k id then
           match e with
-          | `Ind ind -> Chart.remove_indicator chart ind
-          | `Vp -> Chart.set_volume_profile chart false
-          | `Volume -> ())
-      !studies;
-    studies := List.filter (fun (k, _, _, _) -> not (Int.equal k id)) !studies
+          | Ind ind -> Chart.remove_indicator cl.chart ind
+          | Vp -> Chart.set_volume_profile cl.chart false
+          | Volume -> ())
+      cl.studies;
+    cl.studies <- List.filter (fun (k, _, _, _) -> not (Int.equal k id)) cl.studies
   in
-  let chart_type () =
-    let cur = Style.name (Chart.chart_style chart) in
+  let chart_type cl =
+    let cur = Style.name (Chart.chart_style cl.chart) in
     match List.find_opt (fun (_, st) -> String.equal (Style.name st) cur) chart_types with Some (n, _) -> n | None -> 1
   in
-  let set_type v =
+  let set_type cl v =
     match List.find_opt (fun (n, _) -> Int.equal n (Jsx.to_int v)) chart_types with
-    | Some (_, st) -> Chart.set_chart_style chart st
-    | None -> Option.iter (Chart.set_chart_style chart) (Style.of_name (Jsx.to_string v))
+    | Some (_, st) -> Chart.set_chart_style cl.chart st
+    | None -> Option.iter (Chart.set_chart_style cl.chart) (Style.of_name (Jsx.to_string v))
   in
-  (* Load [sym] at [res], then run [f]. *)
-  let reload sym res f =
-    symbol := sym;
-    interval := res;
-    after_load := f :: !after_load;
-    Chart.set_interval chart res;
-    Chart.set_symbol chart sym
+  (* Load [sym] at [res] in one chart, then run [f]. *)
+  let reload cl sym res f =
+    cl.symbol <- sym;
+    cl.interval <- res;
+    cl.after_load <- f :: cl.after_load;
+    if !connected then begin
+      Chart.set_interval cl.chart res;
+      Chart.set_symbol cl.chart sym
+    end
   in
-  let symbol_info () = Jsx.obj [| ("name", Jsx.str !symbol) |] in
-  let api =
+  (* ... and in every linked chart: [f] runs for each chart that changed. *)
+  let change cl ?sym ?res f =
+    let sym = Option.value sym ~default:cl.symbol and res = Option.value res ~default:cl.interval in
+    let sym_changed = not (String.equal sym cl.symbol) in
+    let res_changed = not (same_interval res cl.interval) in
+    reload cl sym res (fun () -> f cl);
+    others cl (fun o ->
+        let sym = if sym_changed && !link_symbol then sym else o.symbol in
+        let res = if res_changed && !link_interval then res else o.interval in
+        if not (String.equal sym o.symbol && same_interval res o.interval) then
+          reload o sym res (fun () -> f o))
+  in
+  let save_chart cl =
     Jsx.obj
-      [| ("symbol", Jsx.fn2 (fun _ _ -> Jsx.str !symbol));
-         ("resolution", Jsx.fn2 (fun _ _ -> Jsx.str (resolution !interval)));
-         ("setSymbol",
-          Jsx.fn2 (fun s cb ->
-              reload (Jsx.to_string s) !interval (fun () -> call0 cb; fire_symbol [| symbol_info () |]);
-              Jsx.null));
-         ("setResolution",
-          Jsx.fn2 (fun r cb ->
-              reload !symbol (interval_of_resolution r) (fun () ->
-                  call0 cb;
-                  fire_interval [| Jsx.str (resolution !interval) |]);
-              Jsx.null));
-         ("chartType", Jsx.fn2 (fun _ _ -> Jsx.int (chart_type ())));
-         ("setChartType", Jsx.wrap1 set_type);
-         ("createStudy",
-          Jsx.fn6 (fun name _ _ inputs _ _ ->
-              promise (fun ok no ->
-                  match add (Jsx.to_string name) inputs with
-                  | Some id -> ignore (Jsx.fun_call ok [| Jsx.int id |])
-                  | None -> ignore (Jsx.fun_call no [| Jsx.str ("tradecaml: unsupported study " ^ Jsx.to_string name) |]))));
-         ("removeEntity", Jsx.wrap1 (fun id -> remove (Jsx.to_int id)));
-         ("removeAllStudies", Jsx.fn0 (fun () -> List.iter (fun (k, _, _, _) -> remove k) !studies));
-         ("getAllStudies",
-          Jsx.fn2 (fun _ _ ->
-              Jsx.arr
-                (Array.of_list
-                   (List.rev_map (fun (k, n, _, _) -> Jsx.obj [| ("id", Jsx.int k); ("name", Jsx.str n) |]) !studies))));
-         ("onSymbolChanged", Jsx.fn2 (fun _ _ -> on_symbol));
-         ("onIntervalChanged", Jsx.fn2 (fun _ _ -> on_interval));
-         ("resetData", Jsx.fn0 (fun () -> reload !symbol !interval ignore)) |]
-  in
-  let save () =
-    Jsx.obj
-      [| ("symbol", Jsx.str !symbol); ("interval", Jsx.str (resolution !interval)); ("chartType", Jsx.int (chart_type ()));
+      [| ("symbol", Jsx.str cl.symbol); ("interval", Jsx.str (resolution cl.interval));
+         ("chartType", Jsx.int (chart_type cl));
          ("studies",
           Jsx.arr
-            (Array.of_list (List.rev_map (fun (_, n, i, _) -> Jsx.obj [| ("name", Jsx.str n); ("inputs", i) |]) !studies)));
-         ("drawings", Jsx.str (Drawing.to_string (Chart.drawings chart))) |]
+            (Array.of_list (List.rev_map (fun (_, n, i, _) -> Jsx.obj [| ("name", Jsx.str n); ("inputs", i) |]) cl.studies)));
+         ("drawings", Jsx.str (Drawing.to_string (Chart.drawings cl.chart))) |]
   in
-  let load st =
-    List.iter (fun (k, _, _, _) -> remove k) !studies;
+  let load_chart cl st =
+    List.iter (fun (k, _, _, _) -> remove cl k) cl.studies;
     Option.iter
       (fun ss ->
         for i = 0 to length ss - 1 do
           let s = at ss i in
-          ignore (add (Jsx.to_string (Jsx.get s "name")) (Jsx.get s "inputs"))
+          ignore (add cl (Jsx.to_string (Jsx.get s "name")) (Jsx.get s "inputs"))
         done)
       (opt st "studies");
-    Option.iter set_type (opt st "chartType");
-    let res = match opt st "interval" with Some v -> interval_of_resolution v | None -> !interval in
-    reload (Option.value (opt_string st "symbol") ~default:!symbol) res (fun () ->
-        Option.iter (fun d -> Chart.set_drawings chart (Drawing.of_string d)) (opt_string st "drawings"))
+    Option.iter (set_type cl) (opt st "chartType");
+    let res = match opt st "interval" with Some v -> interval_of_resolution v | None -> cl.interval in
+    reload cl (Option.value (opt_string st "symbol") ~default:cl.symbol) res (fun () ->
+        Option.iter (fun d -> Chart.set_drawings cl.chart (Drawing.of_string d)) (opt_string st "drawings"))
   in
+  let chart_api cl on_symbol on_interval =
+    let symbol_info o = Jsx.obj [| ("name", Jsx.str o.symbol) |] in
+    Jsx.obj
+      [| ("symbol", Jsx.fn2 (fun _ _ -> Jsx.str cl.symbol));
+         ("resolution", Jsx.fn2 (fun _ _ -> Jsx.str (resolution cl.interval)));
+         ("setSymbol",
+          Jsx.fn2 (fun s cb ->
+              change cl ~sym:(Jsx.to_string s) (fun o ->
+                  if o == cl then call0 cb;
+                  o.fire_symbol [| symbol_info o |]);
+              Jsx.null));
+         ("setResolution",
+          Jsx.fn2 (fun r cb ->
+              change cl ~res:(interval_of_resolution r) (fun o ->
+                  if o == cl then call0 cb;
+                  o.fire_interval [| Jsx.str (resolution o.interval) |]);
+              Jsx.null));
+         ("getVisibleRange",
+          Jsx.fn2 (fun _ _ ->
+              let from, until = Chart.time_range cl.chart in
+              Jsx.obj [| ("from", Jsx.num from); ("to", Jsx.num until) |]));
+         ("setVisibleRange",
+          Jsx.fn2 (fun r _ ->
+              let from = Jsx.fl r "from" and until = Jsx.fl r "to" in
+              Chart.set_time_range cl.chart ~from ~until;
+              if !link_time then others cl (fun o -> Chart.set_time_range o.chart ~from ~until);
+              resolved Jsx.null));
+         ("chartType", Jsx.fn2 (fun _ _ -> Jsx.int (chart_type cl)));
+         ("setChartType", Jsx.wrap1 (set_type cl));
+         ("createStudy",
+          Jsx.fn6 (fun name _ _ inputs _ _ ->
+              promise (fun ok no ->
+                  match add cl (Jsx.to_string name) inputs with
+                  | Some id -> ignore (Jsx.fun_call ok [| Jsx.int id |])
+                  | None -> ignore (Jsx.fun_call no [| Jsx.str ("tradecaml: unsupported study " ^ Jsx.to_string name) |]))));
+         ("removeEntity", Jsx.wrap1 (fun id -> remove cl (Jsx.to_int id)));
+         ("removeAllStudies", Jsx.fn0 (fun () -> List.iter (fun (k, _, _, _) -> remove cl k) cl.studies));
+         ("getAllStudies",
+          Jsx.fn2 (fun _ _ ->
+              Jsx.arr
+                (Array.of_list
+                   (List.rev_map (fun (k, n, _, _) -> Jsx.obj [| ("id", Jsx.int k); ("name", Jsx.str n) |]) cl.studies))));
+         ("onSymbolChanged", Jsx.fn2 (fun _ _ -> on_symbol));
+         ("onIntervalChanged", Jsx.fn2 (fun _ _ -> on_interval));
+         ("resetData", Jsx.fn0 (fun () -> reload cl cl.symbol cl.interval ignore));
+         ("tradecaml", candle_methods cl.chart) |]
+  in
+  let make_cell sym res =
+    let box = Jsx.el "div" and ring = Jsx.el "div" in
+    styles box [ ("position", "relative"); ("minWidth", "0"); ("minHeight", "0"); ("overflow", "hidden") ];
+    styles ring
+      [ ("position", "absolute"); ("inset", "0"); ("pointerEvents", "none"); ("zIndex", "3");
+        ("border", "1px solid transparent") ];
+    Jsx.append_child grid box;
+    let chart = Chart.create_candles ~theme:!th ~renderer:(renderer_of opts) ~parent:box (Bars.create ()) in
+    Jsx.append_child box ring;
+    let fire_symbol, on_symbol = subscription () and fire_interval, on_interval = subscription () in
+    let cl =
+      { box; ring; chart; symbol = sym; interval = res; after_load = []; studies = []; next = 0; fire_symbol;
+        fire_interval; api = Jsx.null }
+    in
+    cl.api <- chart_api cl on_symbol on_interval;
+    Chart.set_on_feed_event chart (function Feed.Loaded -> loaded cl | _ -> ());
+    Chart.set_on_hover chart (fun _ ->
+        if !link_cross then others cl (fun o -> Chart.set_sync_time o.chart (Chart.hover_time chart)));
+    Chart.set_on_view chart (fun () ->
+        if !link_time && Model.has_data (Chart.model chart) then begin
+          let from, until = Chart.time_range chart in
+          others cl (fun o -> Chart.set_time_range o.chart ~from ~until)
+        end);
+    Jsx.listen box "pointerdown" (fun _ -> set_active (index cl));
+    if !connected then Chart.connect chart feed ~symbol:sym ~interval:res;
+    cl
+  in
+  let set_layout name =
+    match List.find_opt (fun (n, _) -> String.equal n name) layouts with
+    | None -> ()
+    | Some (n, rows) ->
+        let count =
+          List.fold_left
+            (fun m r -> String.fold_left (fun m ch -> if Char.equal ch ' ' then m else Int.max m (Char.code ch - 96)) m r)
+            0 rows
+        in
+        let cur = !cells in
+        let base = cur.(!active) in
+        let keep = Int.min count (Array.length cur) in
+        for j = keep to Array.length cur - 1 do
+          Chart.destroy cur.(j).chart;
+          Jsx.remove cur.(j).box
+        done;
+        (* New charts open on the active chart's symbol and interval. *)
+        cells := Array.init count (fun j -> if j < keep then cur.(j) else make_cell base.symbol base.interval);
+        let repeat k = "repeat(" ^ string_of_int k ^ ", minmax(0, 1fr))" in
+        styles grid
+          [ ("gridTemplateAreas", String.concat " " (List.map (fun r -> "'" ^ r ^ "'") rows));
+            ("gridTemplateColumns", repeat (List.length (String.split_on_char ' ' (List.hd rows))));
+            ("gridTemplateRows", repeat (List.length rows)) ];
+        Array.iteri (fun j cl -> Jsx.style cl.box "gridArea" (String.make 1 (Char.chr (97 + j)))) !cells;
+        if !active >= count then active := 0;
+        let was = !layout in
+        layout := n;
+        paint ();
+        if not (String.equal was n) then emit "layout_changed" [||]
+  in
+  cells := [| make_cell (Option.value (opt_string opts "symbol") ~default:"") (interval_of_resolution (Jsx.get opts "interval")) |];
+  set_layout (Option.value (opt_string opts "layout") ~default:"s");
+  ignore
+    (Jsx.call df "onReady"
+       [| Jsx.wrap1 (fun _ ->
+              connected := true;
+              Array.iter (fun cl -> Chart.connect cl.chart feed ~symbol:cl.symbol ~interval:cl.interval) !cells) |]);
+  let bool_of o k d = Option.fold ~none:d ~some:Jsx.to_bool (opt o k) in
   Jsx.obj
     [| ("onChartReady", Jsx.wrap1 (fun f -> if !ready then call0 f else on_ready := (fun () -> call0 f) :: !on_ready));
        ("headerReady", Jsx.fn2 (fun _ _ -> resolved Jsx.null));
-       ("activeChart", Jsx.fn2 (fun _ _ -> api));
-       ("chart", Jsx.fn2 (fun _ _ -> api));
+       ("activeChart", Jsx.fn2 (fun _ _ -> !cells.(!active).api));
+       ("chart",
+        Jsx.fn2 (fun i _ -> let k = if Jsx.is_nullish i then !active else Jsx.to_int i in !cells.(k).api));
+       ("activeChartIndex", Jsx.fn2 (fun _ _ -> Jsx.int !active));
+       ("setActiveChart", Jsx.wrap1 (fun i -> set_active (Jsx.to_int i)));
+       ("chartsCount", Jsx.fn2 (fun _ _ -> Jsx.int (Array.length !cells)));
+       ("layout", Jsx.fn2 (fun _ _ -> Jsx.str !layout));
+       ("setLayout", Jsx.wrap1 (fun l -> set_layout (Jsx.to_string l)));
+       (* Linking, which TradingView sets from its toolbar. *)
+       ("sync",
+        Jsx.fn2 (fun _ _ ->
+            Jsx.obj
+              [| ("symbol", Jsx.bool !link_symbol); ("interval", Jsx.bool !link_interval);
+                 ("crosshair", Jsx.bool !link_cross); ("time", Jsx.bool !link_time) |]));
+       ("setSync",
+        Jsx.wrap1 (fun o ->
+            link_symbol := bool_of o "symbol" !link_symbol;
+            link_interval := bool_of o "interval" !link_interval;
+            link_cross := bool_of o "crosshair" !link_cross;
+            link_time := bool_of o "time" !link_time;
+            if not !link_cross then Array.iter (fun cl -> Chart.set_sync_time cl.chart nan) !cells));
+       ("subscribe", Jsx.fn2 (fun name f -> events := (Jsx.to_string name, f) :: !events; Jsx.null));
+       ("unsubscribe",
+        Jsx.fn2 (fun name f ->
+            events := List.filter (fun (n, g) -> not (String.equal n (Jsx.to_string name) && g == f)) !events;
+            Jsx.null));
        ("setSymbol",
         Jsx.fn6 (fun s r cb _ _ _ ->
-            reload (Jsx.to_string s) (interval_of_resolution r) (fun () -> call0 cb);
+            let cl = !cells.(!active) in
+            change cl ~sym:(Jsx.to_string s) ~res:(interval_of_resolution r) (fun o -> if o == cl then call0 cb);
             Jsx.null));
        ("changeTheme",
         Jsx.fn2 (fun t _ ->
-            Chart.set_theme chart (theme (Some (Jsx.to_string t)));
+            th := theme (Some (Jsx.to_string t));
+            Array.iter (fun cl -> Chart.set_theme cl.chart !th) !cells;
+            paint ();
             resolved Jsx.null));
-       ("save", Jsx.wrap1 (fun cb -> ignore (Jsx.fun_call cb [| save () |])));
-       ("load", Jsx.wrap1 load);
-       ("remove", Jsx.fn0 (fun () -> Chart.destroy chart));
-       ("tradecaml", candle_methods chart) |]
+       (* The first chart's state at the top level, as a single-chart
+          layout saves it, and every chart's under [charts]. *)
+       ("save",
+        Jsx.wrap1 (fun cb ->
+            let st = save_chart !cells.(0) in
+            Jsx.set st "layout" (Jsx.str !layout);
+            Jsx.set st "charts" (Jsx.arr (Array.map save_chart !cells));
+            ignore (Jsx.fun_call cb [| st |])));
+       ("load",
+        Jsx.wrap1 (fun st ->
+            match opt st "charts" with
+            | Some charts ->
+                set_layout (Option.value (opt_string st "layout") ~default:!layout);
+                Array.iteri (fun j cl -> if j < length charts then load_chart cl (at charts j)) !cells
+            | None -> load_chart !cells.(0) st));
+       ("remove", Jsx.fn0 (fun () -> Array.iter (fun cl -> Chart.destroy cl.chart) !cells; Jsx.remove grid));
+       ("tradecaml", candle_methods !cells.(0).chart) |]
 
 let () =
   Jsx.set Jsx.global "tradecaml"
@@ -582,4 +769,4 @@ let () =
        [| ("lineChart", Jsx.fn2 line_chart); ("candleChart", Jsx.fn2 candle_chart);
           ("syntheticFeed", Jsx.fn2 (fun _ _ -> synthetic_feed ()));
           ("widget", Jsx.fn2 (fun o _ -> widget o));
-          ("version", Jsx.str "0.3.0") |])
+          ("version", Jsx.str "0.4.0") |])

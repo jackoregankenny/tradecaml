@@ -109,12 +109,25 @@ declare namespace tradecaml {
     onSymbolChanged(): Subscription<[{ name: string }]>;
     onIntervalChanged(): Subscription<[ResolutionString]>;
     resetData(): void;
+    /** Seconds since the epoch. */
+    getVisibleRange(): { from: number; to: number };
+    setVisibleRange(range: { from: number; to: number }): Promise<void>;
+    /** tradecaml's own API on this chart. */
+    tradecaml: CandleChart;
   }
 
-  interface SavedLayout {
+  type LayoutType = "s" | "2h" | "2v" | "3h" | "3v" | "2-1" | "1-2" | "3s" | "1-3" | "4" | "6" | "8";
+
+  /** Which charts of a layout follow each other. Crosshair is on by default. */
+  interface SyncOptions { symbol?: boolean; interval?: boolean; crosshair?: boolean; time?: boolean }
+
+  interface SavedChart {
     symbol: string; interval: ResolutionString; chartType: number;
     studies: { name: string; inputs: unknown }[]; drawings: string;
   }
+
+  /** The first chart's state at the top level, and every chart's in `charts`. */
+  interface SavedLayout extends SavedChart { layout: LayoutType; charts: SavedChart[] }
 
   interface WidgetOptions {
     container: HTMLElement | string;
@@ -123,19 +136,32 @@ declare namespace tradecaml {
     interval: ResolutionString;
     theme?: "Dark" | "Light" | Theme;
     renderer?: Renderer;
+    layout?: LayoutType;
+    sync?: SyncOptions;
   }
 
   interface Widget {
     onChartReady(callback: () => void): void;
     headerReady(): Promise<void>;
     activeChart(): ChartApi;
-    chart(): ChartApi;
+    /** Without an index, the active chart. */
+    chart(index?: number): ChartApi;
+    activeChartIndex(): number;
+    setActiveChart(index: number): void;
+    chartsCount(): number;
+    layout(): LayoutType;
+    setLayout(layout: LayoutType): void;
+    subscribe(event: "layout_changed", callback: () => void): void;
+    subscribe(event: "activeChartChanged", callback: (index: number) => void): void;
+    unsubscribe(event: "layout_changed" | "activeChartChanged", callback: (...args: never[]) => void): void;
+    sync(): Required<SyncOptions>;
+    setSync(options: SyncOptions): void;
     setSymbol(symbol: string, interval: ResolutionString, callback?: () => void): void;
     changeTheme(theme: "Dark" | "Light" | Theme): Promise<void>;
     save(callback: (state: SavedLayout) => void): void;
     load(state: Partial<SavedLayout>): void;
     remove(): void;
-    /** tradecaml's own API on the same chart: footprint, heatmap, drawings, scales... */
+    /** tradecaml's own API on the first chart: footprint, heatmap, drawings, scales... */
     tradecaml: CandleChart;
   }
 }

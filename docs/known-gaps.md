@@ -30,6 +30,9 @@ What's missing or approximate, so nothing here oversells itself.
 - No exchange calendars. The bar axis closes whatever gaps the bar times have,
   but there's no session shading or holiday knowledge.
 - UTC only. No time zone support yet.
+- Multi-chart layouts are fixed grids: the splits between charts can't be
+  dragged, and there's no layout or linking toolbar (both are API only). A
+  linked crosshair shows the time only, not the hovered chart's price.
 - Growing to 10M bars still has occasional slow appends (worst seen 17 ms natively,
   81 ms in Node, down from 172 ms natively), from allocating chunks and the GC
   rather than from copying.

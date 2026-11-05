@@ -9,6 +9,7 @@
   header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #1f2633; }
   select, button { background: #151b26; color: inherit; border: 1px solid #263042; border-radius: 6px; padding: 4px 8px; }
   #tv_chart_container { position: absolute; top: 45px; left: 0; right: 0; bottom: 0; }
+  .links { display: flex; gap: 8px; opacity: .85; } .links input { margin: 0 4px 0 0; vertical-align: -2px; }
   body.light { background: #fff; color: #222; }
   body.light select, body.light button { background: #f3f4f6; border-color: #d0d4da; }
 </style>
@@ -22,6 +23,15 @@
     <option value="0">Bars</option><option value="2">Line</option><option value="3">Area</option>
     <option value="4">Renko</option><option value="7">Line break</option><option value="5">Kagi</option><option value="6">Point &amp; figure</option>
   </select>
+  <select id="layout" title="Layout">
+    <option value="s">1 chart</option><option value="2h">2 side by side</option><option value="2v">2 stacked</option>
+    <option value="3s">1 + 2</option><option value="1-3">1 over 3</option><option value="4">4</option>
+    <option value="6">6</option><option value="8">8</option>
+  </select>
+  <span class="links" title="Link charts">
+    <label><input type="checkbox" id="l-symbol">Symbol</label><label><input type="checkbox" id="l-interval">Interval</label>
+    <label><input type="checkbox" id="l-crosshair" checked>Crosshair</label><label><input type="checkbox" id="l-time">Time</label>
+  </span>
   <button id="theme">Theme</button><button id="save">Save</button><button id="load">Load</button>
   <span id="status"></span>
 </header>
@@ -87,17 +97,31 @@ widget.onChartReady(() => {
   const chart = widget.activeChart();
   chart.createStudy('Moving Average Exponential', false, false, [50]);
   chart.createStudy('Relative Strength Index', false, false, { length: 14 });
-  chart.onIntervalChanged().subscribe(null, r => $('status').textContent = 'interval ' + r);
-  chart.onSymbolChanged().subscribe(null, s => $('status').textContent = 'symbol ' + s.name);
-  $('sym').onchange = e => chart.setSymbol(e.target.value);
-  $('res').onchange = e => chart.setResolution(e.target.value);
-  $('type').onchange = e => chart.setChartType(Number(e.target.value));
+  chart.onIntervalChanged().subscribe(null, r => { $('status').textContent = 'interval ' + r; show(); });
+  chart.onSymbolChanged().subscribe(null, s => { $('status').textContent = 'symbol ' + s.name; show(); });
+  // The toolbar acts on the active chart (click a chart to make it active).
+  $('sym').onchange = e => widget.activeChart().setSymbol(e.target.value);
+  $('res').onchange = e => widget.activeChart().setResolution(e.target.value);
+  $('type').onchange = e => widget.activeChart().setChartType(Number(e.target.value));
+  function show() {
+    const c = widget.activeChart();
+    $('sym').value = c.symbol(); $('res').value = c.resolution(); $('type').value = c.chartType();
+  }
+  widget.subscribe('activeChartChanged', show);
+  $('layout').onchange = e => widget.setLayout(e.target.value);
+  for (const k of ['symbol', 'interval', 'crosshair', 'time'])
+    $('l-' + k).onchange = e => widget.setSync({ [k]: e.target.checked });
   $('status').textContent = 'ready';
 });
 let dark = true;
 $('theme').onclick = () => { dark = !dark; document.body.classList.toggle('light', !dark); widget.changeTheme(dark ? 'Dark' : 'Light'); };
 $('save').onclick = () => widget.save(s => { localStorage.tvLayout = JSON.stringify(s); $('status').textContent = 'saved'; });
-$('load').onclick = () => localStorage.tvLayout && widget.load(JSON.parse(localStorage.tvLayout));
+$('load').onclick = () => {
+  if (!localStorage.tvLayout) return;
+  const s = JSON.parse(localStorage.tvLayout);
+  widget.load(s);
+  if (s.layout) $('layout').value = s.layout;
+};
 </script>
 </body>
 </html>

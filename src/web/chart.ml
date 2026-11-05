@@ -132,6 +132,12 @@ type t = {
   mutable name : string;
   mutable on_hover : int -> unit;  (* index under the crosshair, -1 for none *)
   mutable last_hover : int;
+  mutable sync_time : float;  (* another chart's crosshair time, nan for none *)
+  mutable hover_time : float;  (* the time under this chart's crosshair, nan for none *)
+  mutable on_view : unit -> unit;  (* the visible range changed *)
+  mutable seen_x0 : float;
+  mutable seen_x1 : float;
+  mutable quiet_view : bool;  (* the next range change came from [set_time_range] *)
   bg_measure : C2d.measure;
   ui_measure : C2d.measure;
   mutable css_w : float;
@@ -654,6 +660,14 @@ and frame t ts =
   end;
   t.dirty_geom <- false;
   t.dirty_ui <- false;
+  if geom then begin
+    let v = Model.view t.model in
+    if v.x0 <> t.seen_x0 || v.x1 <> t.seen_x1 then begin
+      t.seen_x0 <- v.x0;
+      t.seen_x1 <- v.x1;
+      if t.quiet_view then t.quiet_view <- false else t.on_view ()
+    end
+  end;
   if geom || ui || !keep then begin
     Stats.add st.work (Jsx.now () -. start);
     (* Count every gap during continuous animation; otherwise skip idle gaps. *)
@@ -1406,11 +1420,35 @@ and draw_ui t =
     (* Crosshair: vertical through every pane, horizontal in the pane under
        the pointer, labelled on that pane's scale. *)
     let show = match t.drag with No_drag | Pan _ -> t.hover | _ -> false in
+    let synced = ref (-1) in
     let hovered =
-      if not show then -1
+      if not show then begin
+        t.hover_time <- nan;
+        (* Another chart's crosshair, at the bar holding its time. *)
+        let x = Model.x_of_time m t.sync_time in
+        let i = match Model.data m with Model.Bars _ -> int_of_float (Float.floor x) | Model.Line _ -> Model.nearest m x in
+        if (not (Float.is_nan x)) && i >= 0 && i < n then begin
+          synced := i;
+          let cx = View.px v pr (Model.x_at m i) in
+          if cx >= 0. && cx <= pw then begin
+            C2d.stroke_style c s.s_crosshair;
+            C2d.line_width c d;
+            C2d.set_dash c s.dash_cross;
+            C2d.begin_path c;
+            C2d.vline c cx 0. pb;
+            C2d.stroke c;
+            C2d.set_dash c s.dash_none;
+            draw_label t ~x:cx ~y:tag_y ~align:`Center
+              (Ticks.format_time ~with_time:(Model.interval m < 86400.) (Model.time_at m i))
+              ~bg:s.s_label_bg ~fg:s.s_label_text
+          end
+        end;
+        -1
+      end
       else begin
         let i = Model.nearest m (View.x_of_px v pr (px_of_css t t.mx)) in
         let first, last = group_of i in
+        t.hover_time <- Model.time_at m first;
         let x = (Model.x_at m first +. Model.x_at m last) /. 2. in
         let cx = View.px v pr x and cy = px_of_css t t.my in
         let cx_in = cx >= 0. && cx <= pw in
@@ -1460,7 +1498,7 @@ and draw_ui t =
       t.on_hover hovered
     end;
     (* Legend: name, value(s), change *)
-    let i = if hovered >= 0 then hovered else n - 1 in
+    let i = if hovered >= 0 then hovered else if !synced >= 0 then !synced else n - 1 in
     let yy = 18. *. d in
     C2d.text_baseline c s.middle;
     C2d.text_align c s.left;
@@ -1885,6 +1923,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       ui; ui_ctx = C2d.get ui; model; source = model; brick_model = Model.create_data (Model.Bars (Bars.create ()));
       bricks = None; brick_src = Bars.create (); theme;
       style = make_style theme 1.; name; on_hover = ignore; last_hover = -1;
+      sync_time = nan; hover_time = nan; on_view = ignore; seen_x0 = nan; seen_x1 = nan; quiet_view = false;
       bg_measure = C2d.measure_cache (); ui_measure = C2d.measure_cache ();
       css_w = 0.; css_h = 0.; dpr = 1.; axis_w = 64.; time_h = 28.;
       y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
@@ -1946,6 +1985,30 @@ let set_name t name =
   request t
 
 let set_on_hover t f = t.on_hover <- f
+let set_on_view t f = t.on_view <- f
+let hover_time t = t.hover_time
+
+let time_range t =
+  let m = t.model in
+  let v = Model.view m in
+  (Model.time_of_x m v.x0, Model.time_of_x m v.x1)
+
+let set_time_range t ~from ~until =
+  let m = t.model in
+  if Model.has_data m then begin
+    let v = Model.view m in
+    v.x0 <- Model.x_of_time m from;
+    v.x1 <- Model.x_of_time m until;
+    t.quiet_view <- true;
+    invalidate t
+  end
+
+let set_sync_time t time =
+  if not (Float.equal time t.sync_time) then begin
+    t.sync_time <- time;
+    t.dirty_ui <- true;
+    request t
+  end
 
 let data_changed t ~prev_last_x =
   Model.follow_from t.source ~prev_last_x;

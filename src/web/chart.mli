@@ -208,6 +208,33 @@ val set_on_hover : t -> (int -> unit) -> unit
 (** Called with the index of the point under the crosshair whenever it
     changes, or [-1] when the pointer leaves the plot. *)
 
+(** {2 Linking charts}
+
+    What a multi-chart layout needs to keep charts in step: the visible
+    range as times, a callback when it changes, and another chart's
+    crosshair drawn at a time. Times work across intervals and styles. *)
+
+val time_range : t -> float * float
+(** The visible range as times (seconds), extrapolated past the data. *)
+
+val set_time_range : t -> from:float -> until:float -> unit
+(** Show [from, until]; this change doesn't call {!set_on_view}'s callback,
+    so linked charts don't echo it back. *)
+
+val set_on_view : t -> (unit -> unit) -> unit
+(** Called after a frame in which the visible range changed: pan, zoom,
+    following live data, a new page of history. *)
+
+val hover_time : t -> float
+(** The time of the candle under the crosshair (the first bar of a merged
+    group), [nan] when the pointer is elsewhere. Current in {!set_on_hover}'s
+    callback. *)
+
+val set_sync_time : t -> float -> unit
+(** Draw a vertical crosshair, with its time tag, through the bar holding
+    this time while the pointer is elsewhere, and show that bar in the
+    legend; [nan] removes it. *)
+
 val stats : t -> stats
 val reset_stats : t -> unit
 
