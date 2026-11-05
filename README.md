@@ -17,12 +17,14 @@
   <img alt="js_of_ocaml" src="https://img.shields.io/badge/js__of__ocaml-6.3%2Box-4a7ab0">
   <img alt="WebGPU and Canvas 2D" src="https://img.shields.io/badge/render-WebGPU%20%C2%B7%20Canvas%202D-5b5bd6">
   <img alt="62 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-62%20checked-2ea043">
-  <img alt="58 property tests" src="https://img.shields.io/badge/tests-58%20properties-2ea043">
-  <img alt="64 KB gzip" src="https://img.shields.io/badge/bundle-64%20KB%20gzip-8250df">
+  <img alt="59 property tests" src="https://img.shields.io/badge/tests-59%20properties-2ea043">
+  <img alt="66 KB gzip" src="https://img.shields.io/badge/bundle-66%20KB%20gzip-8250df">
+  <img alt="TradingView-compatible API" src="https://img.shields.io/badge/API-TradingView%20compatible-131722">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
 </p>
 
 <p align="center">
+  <a href="#drop-in-for-tradingview">Drop-in for TradingView</a> ·
   <a href="#gallery">Gallery</a> ·
   <a href="#oxcaml-tour">OxCaml tour</a> ·
   <a href="#libraries">Libraries</a> ·
@@ -41,6 +43,33 @@ is small, documented and tested. Each one teaches one or two of the language
 features alongside a topic that comes up in trading-firm interviews: columnar
 storage, streaming algorithms, order books, trade classification and
 incremental computation.
+
+## Drop-in for TradingView
+
+If you embed TradingView's Charting Library, your datafeed already works.
+`tradecaml.widget` takes the same options and answers the calls
+integrations use most, so switching is a change of constructor:
+
+```js
+const widget = new tradecaml.widget({        // was: new TradingView.widget({
+  container: "tv_chart_container", datafeed: Datafeed, symbol: "ACME", interval: "5", theme: "Dark",
+});
+widget.onChartReady(() => {
+  const chart = widget.activeChart();
+  chart.createStudy("Moving Average Exponential", false, false, [50]);
+  chart.setChartType(4);                       // TradingView's numbers: 4 is Renko
+  chart.onIntervalChanged().subscribe(null, r => console.log("now", r));
+});
+widget.save(layout => localStorage.layout = JSON.stringify(layout));
+```
+
+- **Datafeed:** `onReady`, `resolveSymbol`, `getBars` (with `countBack`, paging back until `noData`), and `subscribeBars`/`unsubscribeBars`.
+- **Widget:** `onChartReady`, `activeChart()`, `setSymbol`, `setResolution`, `setChartType`, `createStudy`, `removeEntity`, `getAllStudies`, change subscriptions, `changeTheme`, `save`/`load` and `remove`.
+- **Everything else:** footprint, heatmap, TPO, drawings and scales are on `widget.tradecaml`.
+
+The package ships TypeScript types ([`dist/tradecaml.d.ts`](dist/tradecaml.d.ts)), and a
+working example with a TradingView-shaped mock feed is in [`dist/tradingview.html`](dist/tradingview.html). The full
+mapping is in [docs/api.md](docs/api.md#tradingview-compatibility).
 
 ## Gallery
 
@@ -81,7 +110,7 @@ Where each feature is used, and what it buys.
 | **Unboxed floats, `float#`** | [`Series.lower_bound`](src/colstore/series.mli), [`Indicator.window_sum`](src/ta/indicator.ml), `Lod`'s zoom level | Floats cross non-inlined calls without a heap box. That's what makes the checks above pass. |
 | **Unboxed tuples, `#(a, b)`** | [`Model.visible_range`](src/engine/model.ml) | The engine's hottest query returns two ints with no allocation. |
 | **Kinds, `type t : mutable_data`** | 14 interfaces: `Column`, `Bars`, `Series`, `Model`… | Tells the checker an abstract type is never a float, so arrays of it need no float-array checks. |
-| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 64 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
+| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 66 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
 | **Bonsai** | [`bonsai/`](bonsai) | An optional Bonsai v0.18 component and example app. |
 
 The release-only check is set up in the root [`dune`](dune) file. Dev builds

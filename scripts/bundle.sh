@@ -10,6 +10,8 @@ taskpolicy -b dune build --root . -j "${JOBS:-2}" --profile release src/js/trade
 mkdir -p dist
 cp -f _build/default/src/js/tradecaml_js.bc.js dist/tradecaml.js
 chmod u+w dist/tradecaml.js
+# Bundlers and CommonJS get the same object as the global.
+printf '\nif(typeof module!=="undefined")module.exports=globalThis.tradecaml;\n' >> dist/tradecaml.js
 f=dist/tradecaml.js
 printf '%s  raw %d  gzip %d  brotli %d\n' "$f" "$(wc -c <"$f")" \
   "$(gzip -9c "$f" | wc -c)" "$(brotli -c -q 11 "$f" | wc -c)"

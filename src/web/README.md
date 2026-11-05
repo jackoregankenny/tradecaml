@@ -17,4 +17,4 @@ The browser layer: canvases, WebGPU and input. js_of_ocaml only.
 
 ## Interview topics it exercises
 
-GPU instancing and shaders; layered redraw (background, series and overlay canvases); FFI design that keeps a bundle at 64 KB gzip.
+GPU instancing and shaders; layered redraw (background, series and overlay canvases); FFI design that keeps a bundle at 66 KB gzip.

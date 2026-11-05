@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tradecaml · TradingView-compatible widget</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0c0f15; color: #c9d1d9; font: 13px system-ui, sans-serif; }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #1f2633; }
+  select, button { background: #151b26; color: inherit; border: 1px solid #263042; border-radius: 6px; padding: 4px 8px; }
+  #tv_chart_container { position: absolute; top: 45px; left: 0; right: 0; bottom: 0; }
+  body.light { background: #fff; color: #222; }
+  body.light select, body.light button { background: #f3f4f6; border-color: #d0d4da; }
+</style>
+</head>
+<body>
+<header>
+  <select id="sym"><option>ACME</option><option>GLOBEX</option><option>INITECH</option></select>
+  <select id="res"><option>1</option><option selected>5</option><option>15</option><option>60</option><option>240</option><option>1D</option></select>
+  <select id="type">
+    <option value="1">Candles</option><option value="9">Hollow candles</option><option value="8">Heikin Ashi</option>
+    <option value="0">Bars</option><option value="2">Line</option><option value="3">Area</option>
+    <option value="4">Renko</option><option value="7">Line break</option><option value="5">Kagi</option><option value="6">Point &amp; figure</option>
+  </select>
+  <button id="theme">Theme</button><button id="save">Save</button><button id="load">Load</button>
+  <span id="status"></span>
+</header>
+<div id="tv_chart_container"></div>
+<script src="tradecaml.js"></script>
+<script>
+// A datafeed in TradingView's Charting Library shape, as an integration
+// would already have. Prices are a deterministic random walk; nothing here
+// knows about tradecaml.
+const Datafeed = (() => {
+  const seconds = r => r === '1D' || r === 'D' ? 86400 : r === '1W' || r === 'W' ? 604800 : Number(r) * 60;
+  const hash = s => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const rand = seed => () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
+  const cache = {};
+  // Every bar of a symbol and resolution up to now, built once.
+  function series(symbol, res) {
+    const key = symbol + '/' + res;
+    if (cache[key]) return cache[key];
+    const step = seconds(res), r = rand(hash(key)), bars = [];
+    // 20,000 bars of history per symbol and resolution.
+    const now = Math.floor(Date.now() / 1000);
+    let p = 50 + (hash(symbol) % 200), t = Math.floor((now - 20000 * step) / step) * step;
+    for (; t <= now; t += step) {
+      const o = p, vol = 0.004 * Math.sqrt(step / 60);
+      let hi = o, lo = o;
+      for (let k = 0; k < 4; k++) { p *= Math.exp((r() - 0.5) * vol); hi = Math.max(hi, p); lo = Math.min(lo, p); }
+      bars.push({ time: t * 1000, open: o, high: hi, low: lo, close: p, volume: Math.round(200 + r() * 2000) });
+    }
+    return (cache[key] = bars);
+  }
+  const subs = {};
+  return {
+    onReady: cb => setTimeout(() => cb({ supported_resolutions: ['1', '5', '15', '60', '240', '1D'] }), 0),
+    searchSymbols: (input, exchange, type, onResult) => onResult([]),
+    resolveSymbol: (name, onResolve) => setTimeout(() => onResolve({
+      name, ticker: name, description: name + ' Corp (demo)', type: 'stock', session: '24x7', timezone: 'Etc/UTC',
+      exchange: 'DEMO', minmov: 1, pricescale: 100, has_intraday: true, supported_resolutions: ['1', '5', '15', '60', '240', '1D'] }), 0),
+    getBars(info, res, { from, to, countBack }, onResult) {
+      const all = series(info.name, res);
+      const before = all.filter(b => b.time < to * 1000);
+      const page = before.slice(Math.max(0, before.length - countBack));
+      setTimeout(() => onResult(page, { noData: page.length === 0 }), 30);
+    },
+    subscribeBars(info, res, onTick, guid) {
+      const all = series(info.name, res), step = seconds(res) * 1000, r = rand(hash(guid));
+      subs[guid] = setInterval(() => {
+        const last = all[all.length - 1], p = last.close * Math.exp((r() - 0.5) * 0.002);
+        if (Date.now() >= last.time + step) all.push({ time: last.time + step, open: p, high: p, low: p, close: p, volume: 10 });
+        else Object.assign(last, { high: Math.max(last.high, p), low: Math.min(last.low, p), close: p, volume: last.volume + 10 });
+        onTick({ ...all[all.length - 1] });
+      }, 400);
+    },
+    unsubscribeBars: guid => clearInterval(subs[guid]),
+  };
+})();
+
+// The widget, created as with TradingView's: only the constructor's name changes.
+const widget = new tradecaml.widget({
+  container: 'tv_chart_container', datafeed: Datafeed, symbol: 'ACME', interval: '5', theme: 'Dark',
+});
+const $ = id => document.getElementById(id);
+widget.onChartReady(() => {
+  const chart = widget.activeChart();
+  chart.createStudy('Moving Average Exponential', false, false, [50]);
+  chart.createStudy('Relative Strength Index', false, false, { length: 14 });
+  chart.onIntervalChanged().subscribe(null, r => $('status').textContent = 'interval ' + r);
+  chart.onSymbolChanged().subscribe(null, s => $('status').textContent = 'symbol ' + s.name);
+  $('sym').onchange = e => chart.setSymbol(e.target.value);
+  $('res').onchange = e => chart.setResolution(e.target.value);
+  $('type').onchange = e => chart.setChartType(Number(e.target.value));
+  $('status').textContent = 'ready';
+});
+let dark = true;
+$('theme').onclick = () => { dark = !dark; document.body.classList.toggle('light', !dark); widget.changeTheme(dark ? 'Dark' : 'Light'); };
+$('save').onclick = () => widget.save(s => { localStorage.tvLayout = JSON.stringify(s); $('status').textContent = 'saved'; });
+$('load').onclick = () => localStorage.tvLayout && widget.load(JSON.parse(localStorage.tvLayout));
+</script>
+</body>
+</html>

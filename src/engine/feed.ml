@@ -13,19 +13,19 @@
 
 type symbol = { name : string; description : string }
 
+type live = {
+  trade : time:float -> price:float -> volume:float -> unit;
+  bar : time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit;
+}
+
 type t = {
   symbols : symbol list;
   history :
     symbol:string -> interval:Interval.t -> before:float -> count:int -> (Bars.t -> unit) -> unit;
       (* the last [count] bars strictly before [before], oldest first;
          fewer than [count] means there are no more *)
-  subscribe :
-    symbol:string ->
-    interval:Interval.t ->
-    (time:float -> price:float -> volume:float -> unit) ->
-    unit ->
-    unit;
-      (* live trades; returns the unsubscribe function *)
+  subscribe : symbol:string -> interval:Interval.t -> live -> unit -> unit;
+      (* live trades or bar updates; returns the unsubscribe function *)
 }
 
 (* Copy of bars [i, j). *)
@@ -82,7 +82,7 @@ let synthetic ?(minutes = 200_000) ?(trade_every = 0.25) ?(trade_step = 5.) ~now
     let page = slice b (Int.max 0 (j - count)) j in
     defer (fun () -> k page)
   in
-  let subscribe ~symbol ~interval:_ f =
+  let subscribe ~symbol ~interval:_ (live : live) =
     let b = minute_bars symbol in
     let r = Gen.rng (Int32.add (seed_of symbol) 99l) in
     (* Simulated time: each trade is [trade_step] seconds after the last.
@@ -101,7 +101,7 @@ let synthetic ?(minutes = 200_000) ?(trade_every = 0.25) ?(trade_step = 5.) ~now
           derived := List.filter (fun (k, _) -> not (String.starts_with ~prefix:(symbol ^ "/") k)) !derived
         end
         else Bars.tick b ~price ~volume;
-        f ~time ~price ~volume
+        live.trade ~time ~price ~volume
         end)
   in
   { symbols = List.map fst symbols; history; subscribe }
@@ -145,6 +145,22 @@ let loading s = s.loading
 let exhausted s = s.exhausted
 let set_on_event s f = s.on_event <- f
 
+(* A bar as the feed has it now: the forming bar's new values, or the next
+   bar. Older bars are ignored. *)
+let bar s ~time ~open_ ~high ~low ~close ~volume =
+  match Model.data s.model with
+  | Model.Bars b ->
+      let n = Bars.length b in
+      if n = 0 || time > Bars.last_time b then begin
+        Model.append_bar s.model ~time ~open_ ~high ~low ~close ~volume;
+        s.on_event Live
+      end
+      else if time = Bars.last_time b then begin
+        Bars.set b (n - 1) ~open_ ~high ~low ~close ~volume;
+        s.on_event Live
+      end
+  | Model.Line _ -> ()
+
 (* A trade: into the forming bar, or opening the next one. *)
 let trade s ~time ~price ~volume =
   match Model.data s.model with
@@ -178,8 +194,11 @@ let load s ~symbol ~interval =
         Model.set_data s.model (Model.Bars b);
         s.on_event Loaded;
         s.unsubscribe <-
-          s.feed.subscribe ~symbol ~interval (fun ~time ~price ~volume ->
-              if g = s.gen then trade s ~time ~price ~volume)
+          s.feed.subscribe ~symbol ~interval
+            { trade = (fun ~time ~price ~volume -> if g = s.gen then trade s ~time ~price ~volume);
+              bar =
+                (fun ~time ~open_ ~high ~low ~close ~volume ->
+                  if g = s.gen then bar s ~time ~open_ ~high ~low ~close ~volume) }
       end)
 
 (* Fetch an older page once the view's left edge is within a screen of the

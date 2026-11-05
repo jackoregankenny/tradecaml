@@ -10,6 +10,15 @@
 
 type symbol = { name : string; description : string }
 
+type live = {
+  trade : time:float -> price:float -> volume:float -> unit;
+      (** A trade: folded into the forming bar, or opening the next. *)
+  bar : time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit;
+      (** A whole bar as it stands: replaces the forming bar if it has the
+          same time, appends if later, is ignored if older. *)
+}
+(** What a subscription is told; a feed calls whichever it has. *)
+
 type t = {
   symbols : symbol list;
   history :
@@ -17,13 +26,9 @@ type t = {
       (** The last [count] bars strictly before time [before] ([infinity]
           for the latest), oldest first. Fewer than [count] means there is
           no older history. *)
-  subscribe :
-    symbol:string ->
-    interval:Interval.t ->
-    (time:float -> price:float -> volume:float -> unit) ->
-    unit ->
-    unit;
-      (** Live trades from now on; returns the function that unsubscribes. *)
+  subscribe : symbol:string -> interval:Interval.t -> live -> unit -> unit;
+      (** Live trades or bar updates from now on; returns the function that
+          unsubscribes. *)
 }
 
 val slice : Bars.t -> int -> int -> Bars.t
