@@ -98,7 +98,9 @@ integrations use most. It runs on the same engine as `candleChart`.
 **Options:** `container` (an element or its id; `container_id` also works),
 `datafeed`, `symbol`, `interval` (a resolution: `"1"`, `"5"`, `"60"`,
 `"240"`, `"1D"`, `"1W"`…), `theme` (`"Dark"` / `"Light"`), and `renderer`
-(`"webgpu"` / `"canvas"`). Options it doesn't know are ignored.
+(`"webgpu"` / `"canvas"`). Two options are tradecaml's own: `layout`, the
+first multi-chart layout, and `sync`, which charts to link (see below).
+Options it doesn't know are ignored.
 
 **Datafeed: the Charting Library's JS API, unchanged.**
 
@@ -116,21 +118,52 @@ integrations use most. It runs on the same engine as `candleChart`.
 | Call | Notes |
 |---|---|
 | `onChartReady(cb)`, `headerReady()` | `cb` runs after the first bars load. `headerReady` resolves at once (there's no header). |
-| `activeChart()` / `chart()` | The chart API below. |
+| `activeChart()`, `chart(index)` | The chart API below. `chart()` without an index is the active chart. |
+| `setLayout(name)`, `layout()`, `chartsCount()` | Layouts by TradingView's names (see below). New charts open on the active chart's symbol and interval; charts past the new count are removed. |
+| `activeChartIndex()`, `setActiveChart(i)` | Clicking a chart also makes it active; it's outlined when there's more than one. |
+| `subscribe(event, cb)`, `unsubscribe(event, cb)` | `"layout_changed"` and `"activeChartChanged"` (with the new index). |
+| `sync()`, `setSync({symbol, interval, crosshair, time})` | tradecaml's own, for what TradingView's layout toolbar links. Give only the keys to change. |
 | `symbol()`, `resolution()`, `setSymbol(s, cb)`, `setResolution(r, cb)` | `cb` runs once the new bars are in. `widget.setSymbol(s, r, cb)` also works. |
 | `chartType()`, `setChartType(n)` | TradingView's numbers: 0 bars, 1 candles, 2 line, 3 area, 4 Renko, 5 Kagi, 6 point & figure, 7 line break, 8 Heikin Ashi, 9 hollow, 10 baseline, 12 high-low, 13 columns, 14 line with markers, 15 step, 16 HLC area, 19 volume candles. A tradecaml style name also works. |
 | `createStudy(name, overlay, lock, inputs)` | Returns a promise of an id. Supports "Moving Average", "Moving Average Exponential", "Bollinger Bands", "Relative Strength Index", "MACD", "VWAP", "Volume" and "Volume Profile Visible Range". Inputs can be an array or an object, read as numbers in order. Other names reject the promise. |
 | `removeEntity(id)`, `removeAllStudies()`, `getAllStudies()` | |
 | `onSymbolChanged()`, `onIntervalChanged()` | `subscribe(context, cb)`, `unsubscribe`, `unsubscribeAll`. |
 | `resetData()` | Reloads the current symbol. |
+| `getVisibleRange()`, `setVisibleRange({from, to})` | In seconds, extrapolated past the data. `setVisibleRange` returns a promise. |
 | `changeTheme("Dark" \| "Light")` | Returns a promise. |
-| `save(cb)`, `load(state)` | The layout is `{symbol, interval, chartType, studies: [{name, inputs}], drawings}`. It's plain JSON. |
-| `remove()` | Destroys the chart. |
-| `widget.tradecaml` | Everything else, on the same chart: `setStyle("footprint")`, `setScale("log")`, `setTool("fib")`… |
+| `save(cb)`, `load(state)` | Plain JSON: `{layout, charts: [chart…]}`, with the first chart's `{symbol, interval, chartType, studies: [{name, inputs}], drawings}` also at the top level, so a single-chart save loads as before. |
+| `remove()` | Destroys every chart. |
+| `chart(i).tradecaml`, `widget.tradecaml` | Everything else, on that chart (`widget.tradecaml` is the first): `setStyle("footprint")`, `setScale("log")`, `setTool("fib")`… |
+
+**Layouts.** One chart (`"s"`); two side by side (`"2h"`) or stacked
+(`"2v"`); three side by side (`"3h"`), stacked (`"3v"`), two over one
+(`"2-1"`), one over two (`"1-2"`), or one tall on the left with two on the
+right (`"3s"`); one over three (`"1-3"`); and grids of four (`"4"`), six
+(`"6"`) and eight (`"8"`).
+
+**Linking.** As on TradingView, the crosshair is linked by default and
+the rest is off:
+
+- `crosshair`: the time under the pointer in one chart is drawn in the
+  others, at the bar that holds it, and their legends show that bar.
+- `time`: pan or zoom one chart and the others show the same time range,
+  across intervals. Each loads older history as needed. A chart that loads
+  takes the active chart's range.
+- `symbol` and `interval`: changing one chart's symbol (or interval)
+  changes it in every chart. `onSymbolChanged` fires on each.
+
+```js
+const widget = new tradecaml.widget({ container, datafeed, symbol: "ACME", interval: "5",
+  layout: "4", sync: { time: true } });
+widget.onChartReady(() => {
+  widget.chart(1).setResolution("60");
+  widget.chart(2).setSymbol("GLOBEX");
+});
+```
 
 **Not there yet:** study overrides and settings dialogs, `createShape` and
-drawing styles, multi-chart layouts, symbol search, timezones, the
-toolbar/header, alerts and translations.
+drawing styles, symbol search, timezones, the toolbar/header (layouts and
+linking are API-only), alerts and translations.
 
 **Using the package.** In the page, `<script src="tradecaml.js">` defines
 the global `tradecaml`. With a bundler, `import tradecaml from "tradecaml"`

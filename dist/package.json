@@ -1,6 +1,6 @@
 {
   "name": "tradecaml",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A TradingView-class charting engine in OxCaml, with a TradingView-compatible datafeed and widget API",
   "main": "tradecaml.js",
   "types": "tradecaml.d.ts",
