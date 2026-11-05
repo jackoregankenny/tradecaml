@@ -48,7 +48,7 @@ let set_data c = function
 
 (* One live update: a trade in the forming bar, or a new point. *)
 let live_step c r ~new_point =
-  match Model.data (Chart.model c) with
+  match Model.data (Chart.source c) with
   | Model.Bars b ->
       let p = Bars.last_close b in
       if new_point then

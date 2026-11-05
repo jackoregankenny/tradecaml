@@ -166,6 +166,11 @@ val data_changed : t -> prev_last_x:float -> unit
     or candle groups are recomputed. *)
 
 val model : t -> Model.t
+(** The model being drawn: the data, or its bricks in a price-only style
+    ({!Style.bricks}). Pan and zoom through this one. *)
+
+val source : t -> Model.t
+(** The data the API and the feed change, whatever is drawn. *)
 
 (** {2 View and appearance} *)
 
