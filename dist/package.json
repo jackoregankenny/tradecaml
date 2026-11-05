@@ -1,0 +1,12 @@
+{
+  "name": "tradecaml",
+  "version": "0.3.0",
+  "description": "A TradingView-class charting engine in OxCaml, with a TradingView-compatible datafeed and widget API",
+  "main": "tradecaml.js",
+  "types": "tradecaml.d.ts",
+  "files": ["tradecaml.js", "tradecaml.d.ts"],
+  "keywords": ["chart", "candlestick", "tradingview", "trading", "webgpu", "orderflow", "footprint", "renko"],
+  "license": "MIT",
+  "repository": { "type": "git", "url": "git+https://github.com/jackoregankenny/tradecaml.git" },
+  "sideEffects": true
+}

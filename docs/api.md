@@ -88,3 +88,51 @@ Chart.set_on_drawings_change chart (fun () -> save (Drawing.to_string (Chart.dra
   chart.append(x, y); chart.setLast(y); chart.setData(x, y); chart.fit(); chart.setTheme("light");
 </script>
 ```
+
+## TradingView compatibility
+
+`tradecaml.widget(options)` (or `new tradecaml.widget(...)`) is a drop-in for
+`new TradingView.widget(...)` from the Charting Library, for the parts
+integrations use most. It runs on the same engine as `candleChart`.
+
+**Options:** `container` (an element or its id; `container_id` also works),
+`datafeed`, `symbol`, `interval` (a resolution: `"1"`, `"5"`, `"60"`,
+`"240"`, `"1D"`, `"1W"`…), `theme` (`"Dark"` / `"Light"`), and `renderer`
+(`"webgpu"` / `"canvas"`). Options it doesn't know are ignored.
+
+**Datafeed: the Charting Library's JS API, unchanged.**
+
+| Call | What tradecaml does |
+|---|---|
+| `onReady(cb)` | Called first. The chart connects once it answers. |
+| `resolveSymbol(name, ok, err)` | Once per symbol, cached. On error, the chart shows no bars. |
+| `getBars(info, res, {from, to, countBack, firstDataRequest}, ok, err)` | Pages of 2,000 bars back from the first one shown. If a page comes back short without `noData`, it asks again further back (up to 8 times) and stops at `noData`. Times are in ms; any `volume` field is optional. |
+| `subscribeBars(info, res, onTick, guid, reset)` | `onTick(bar)` with the forming bar's time replaces it, a later time appends a bar, and an older time is ignored. |
+| `unsubscribeBars(guid)` | Called on a symbol or interval change, and on `remove`. |
+| `searchSymbols` | Not called yet: there's no symbol search UI. |
+
+**Widget and chart API.**
+
+| Call | Notes |
+|---|---|
+| `onChartReady(cb)`, `headerReady()` | `cb` runs after the first bars load. `headerReady` resolves at once (there's no header). |
+| `activeChart()` / `chart()` | The chart API below. |
+| `symbol()`, `resolution()`, `setSymbol(s, cb)`, `setResolution(r, cb)` | `cb` runs once the new bars are in. `widget.setSymbol(s, r, cb)` also works. |
+| `chartType()`, `setChartType(n)` | TradingView's numbers: 0 bars, 1 candles, 2 line, 3 area, 4 Renko, 5 Kagi, 6 point & figure, 7 line break, 8 Heikin Ashi, 9 hollow, 10 baseline, 12 high-low, 13 columns, 14 line with markers, 15 step, 16 HLC area, 19 volume candles. A tradecaml style name also works. |
+| `createStudy(name, overlay, lock, inputs)` | Returns a promise of an id. Supports "Moving Average", "Moving Average Exponential", "Bollinger Bands", "Relative Strength Index", "MACD", "VWAP", "Volume" and "Volume Profile Visible Range". Inputs can be an array or an object, read as numbers in order. Other names reject the promise. |
+| `removeEntity(id)`, `removeAllStudies()`, `getAllStudies()` | |
+| `onSymbolChanged()`, `onIntervalChanged()` | `subscribe(context, cb)`, `unsubscribe`, `unsubscribeAll`. |
+| `resetData()` | Reloads the current symbol. |
+| `changeTheme("Dark" \| "Light")` | Returns a promise. |
+| `save(cb)`, `load(state)` | The layout is `{symbol, interval, chartType, studies: [{name, inputs}], drawings}`. It's plain JSON. |
+| `remove()` | Destroys the chart. |
+| `widget.tradecaml` | Everything else, on the same chart: `setStyle("footprint")`, `setScale("log")`, `setTool("fib")`… |
+
+**Not there yet:** study overrides and settings dialogs, `createShape` and
+drawing styles, multi-chart layouts, symbol search, timezones, the
+toolbar/header, alerts and translations.
+
+**Using the package.** In the page, `<script src="tradecaml.js">` defines
+the global `tradecaml`. With a bundler, `import tradecaml from "tradecaml"`
+gives the same object. Types are in `tradecaml.d.ts`. The demo is
+`dist/tradingview.html`: serve `dist/` and open it.

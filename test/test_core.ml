@@ -1036,6 +1036,35 @@ let session_live_trades =
       || QCheck.Test.fail_reportf "new %d expected %d; t0 %.0f last %.0f want %.0f" (Bars.length b - n0)
            expected_new t0 (Bars.last_time b) (Interval.bar_start interval last_trade))
 
+let session_live_bars =
+  QCheck.Test.make ~count:50 ~name:"session: bar updates replace the forming bar, append later ones, ignore older"
+    QCheck.(list_size Gen.(int_range 1 60) (pair (int_range (-2) 2) (float_range 50. 150.)))
+    (fun updates ->
+      let src = Gen.bars ~step:60. 100 in
+      let live = ref None in
+      let feed =
+        { Feed.symbols = [];
+          history = (fun ~symbol:_ ~interval:_ ~before:_ ~count:_ k -> k (Feed.slice src 0 (Bars.length src)));
+          subscribe = (fun ~symbol:_ ~interval:_ l -> live := Some l; ignore) }
+      in
+      let m = candle_model (Gen.bars 1) ~width:600. in
+      let s = Feed.session feed m in
+      Feed.load s ~symbol:"X" ~interval:(Minutes 1);
+      let l = Option.get !live in
+      (* A naive copy: (time, close) per bar. *)
+      let naive = ref (List.init (Bars.length src) (fun i -> (Bars.time src i, Bars.close src i))) in
+      List.iter
+        (fun (dt, p) ->
+          let last = fst (List.nth !naive (List.length !naive - 1)) in
+          let time = last +. (60. *. float_of_int dt) in
+          l.bar ~time ~open_:p ~high:p ~low:p ~close:p ~volume:1.;
+          if time > last then naive := !naive @ [ (time, p) ]
+          else if time = last then naive := List.mapi (fun i x -> if i = List.length !naive - 1 then (time, p) else x) !naive)
+        updates;
+      let b = Model.bars m in
+      List.length !naive = Bars.length b
+      && List.for_all2 (fun (t, c) i -> t = Bars.time b i && c = Bars.close b i) !naive (List.init (Bars.length b) Fun.id))
+
 let indicators_after_prepend =
   QCheck.Test.make ~count:100 ~name:"indicators after prepend = from-scratch definitions"
     QCheck.(pair arb_spec (pair (int_range 2 1500) (int_range 0 500)))
@@ -1781,7 +1810,7 @@ let () =
       log_ticks; log_autoscale; time_x_roundtrip; drawings_roundtrip; drawing_hits;
       ray_reaches_edge; translate_inverts; magnet_snaps_to_ohlc; bar_start_aligned;
       resample_matches_naive; prepend_restores; session_pages_all_history; session_drops_stale;
-      session_live_trades; indicators_after_prepend; heikin_ashi_matches; closes_follow;
+      session_live_trades; session_live_bars; indicators_after_prepend; heikin_ashi_matches; closes_follow;
       layouts_well_formed; both_ends_ranges; both_ends_candles; grouped_follows_origin;
       front_is_cheap; profile_matches_naive; value_area_holds_70;
       sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
