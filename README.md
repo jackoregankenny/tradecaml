@@ -78,7 +78,8 @@ the price axis, or call `Chart.set_scale` / `chart.setScale("log")`.
 
 **Bar styles.** Candles, hollow candles, volume candles, Heikin Ashi, bars
 (OHLC), high-low, columns, line, line with markers, step line, area, HLC area,
-baseline, session volume profile, TPO, footprint and a liquidity heatmap, as in TradingView's style menu (`Chart.set_chart_style`,
+baseline, session volume profile, TPO, footprint, a liquidity heatmap, Renko, line break, Kagi
+and point & figure, as in TradingView's style menu (`Chart.set_chart_style`,
 JS `setStyle("heikin-ashi")`).
 - **Hollow candles** are coloured against the previous close and hollow when
   close > open.
@@ -122,6 +123,34 @@ candle sits beside the rows.
 - **Allocation:** `Footprint.fill` (synthesis and row merging) is checked
   `[@zero_alloc]`. The cells and text are drawn with Canvas 2D on the
   background canvas, so they look the same on both backends.
+
+**Price-only charts**: Renko, line break, Kagi and point & figure
+(`setStyle("renko")`, `"line-break"`, `"kagi"`, `"point-figure"`). Each turns
+the closes into its own bars, called bricks (`Bricks`), formed by price moves
+rather than time. The bricks replace the bars on the x axis, so indicators,
+volume, autoscale and drawings all work on bricks, as on TradingView.
+- **Renko:** a brick per box of movement, with two boxes to reverse.
+- **Line break:** three lines. A new line starts when the close passes the
+  last line's end; a reversal needs the close to pass the extreme of the last
+  three lines.
+- **Kagi:** the line extends with the price and turns when the price comes
+  back by the reversal amount. It's drawn thick in the up colour (yang) from
+  where it rises above the previous shoulder, and thin in the down colour
+  (yin) from where it falls below the previous waist.
+- **Point & figure:** columns of X and O boxes, with three boxes to reverse.
+  Each column becomes a solid bar when the boxes are too small to draw.
+- **Box size:** a nice step of the average true range over 50 bars. It's the
+  ATR for Renko, half of it for P&F, and twice it for the Kagi reversal.
+  `Bricks.create ~box` fixes it instead.
+- **Live updates:** the chart keeps two models: the source, which the feed
+  and API change, and the bricks it draws. Renko, Kagi and P&F take the
+  forming bar's price on every frame, as a tick stream would, so bricks form
+  live and are never taken back. Line break waits for bars to close.
+- **History:** scrolling near the first brick fetches older history.
+  History in front rebuilds the bricks and keeps the view the same distance
+  from the end.
+- **Tests:** property tests check each chart's rules. They also check that
+  building bar by bar gives the same bricks as one pass.
 
 **Liquidity heatmap** (`setStyle("heatmap")`) shows the order book over time,
 Bookmap-style. Each bar gets a column holding the resting size at every price
@@ -522,6 +551,9 @@ p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 - TPO draws coloured blocks, not TradingView's letters, and has no initial
   balance, single prints or split view yet. Sessions are UTC-based (no exchange
   hours).
+- Price-only charts build from closes only: Renko has no wicks, and P&F uses no
+  high/low method. Box sizes can't be set from the UI yet. History in front
+  rebuilds all bricks (O(n)).
 - Footprint history is synthetic: bars carry no trades, and there's no trade
   feed interface for history yet, so only live trades are real. Rows from
   more than one live trade per frame are merged into one at the close.

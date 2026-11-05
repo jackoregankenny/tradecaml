@@ -11,18 +11,20 @@
 
 type t =
   | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
-  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap
+  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap | Renko | Line_break | Kagi
+  | Point_figure
 
 let all =
   [ Candles; Hollow; Volume_candles; Heikin_ashi; Bars; High_low; Columns; Line; Markers; Step; Area;
-    Hlc_area; Baseline; Svp; Tpo; Footprint; Heatmap ]
+    Hlc_area; Baseline; Svp; Tpo; Footprint; Heatmap; Renko; Line_break; Kagi; Point_figure ]
 
 let name = function
   | Candles -> "candles" | Hollow -> "hollow" | Volume_candles -> "volume-candles"
   | Heikin_ashi -> "heikin-ashi" | Bars -> "bars" | High_low -> "high-low" | Columns -> "columns"
   | Line -> "line" | Markers -> "line-markers" | Step -> "step-line" | Area -> "area"
   | Hlc_area -> "hlc-area" | Baseline -> "baseline" | Svp -> "svp" | Tpo -> "tpo"
-  | Footprint -> "footprint" | Heatmap -> "heatmap"
+  | Footprint -> "footprint" | Heatmap -> "heatmap" | Renko -> "renko" | Line_break -> "line-break"
+  | Kagi -> "kagi" | Point_figure -> "point-figure"
 
 let label = function
   | Candles -> "Candles" | Hollow -> "Hollow candles" | Volume_candles -> "Volume candles"
@@ -30,18 +32,26 @@ let label = function
   | Line -> "Line" | Markers -> "Line with markers" | Step -> "Step line" | Area -> "Area"
   | Hlc_area -> "HLC area" | Baseline -> "Baseline" | Svp -> "Session volume profile"
   | Tpo -> "TPO" | Footprint -> "Footprint" | Heatmap -> "Liquidity heatmap"
+  | Renko -> "Renko" | Line_break -> "Line break" | Kagi -> "Kagi" | Point_figure -> "Point & figure"
 
 let of_name s = List.find_opt (fun t -> String.equal (name t) s) all
 
 let layout = function
-  | Candles | Heikin_ashi | Svp | Footprint -> Candles.Body
+  | Candles | Heikin_ashi | Svp | Footprint | Renko | Line_break -> Candles.Body
   | Hollow -> Candles.Hollow
   | Volume_candles -> Candles.Volume_width
   | Bars -> Candles.Ohlc
   | High_low -> Candles.High_low
   | Columns -> Candles.Columns
   | Hlc_area -> Candles.Band
-  | Line | Markers | Step | Area | Baseline | Tpo | Heatmap -> Candles.Hidden
+  | Line | Markers | Step | Area | Baseline | Tpo | Heatmap | Kagi | Point_figure -> Candles.Hidden
+
+let bricks = function
+  | Renko -> Some Bricks.Renko
+  | Line_break -> Some Bricks.Line_break
+  | Kagi -> Some Bricks.Kagi
+  | Point_figure -> Some Bricks.Point_figure
+  | _ -> None
 
 (* ---- Derived series ---- *)
 
