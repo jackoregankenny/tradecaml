@@ -96,9 +96,10 @@ Two rules, enforced by `scripts/bundle.sh` (it fails the build if either is brok
 ## Tests and benchmarks
 
 ```
-scripts/build.sh ./test/test_core.exe && ./_build/default/test/test_core.exe
-scripts/build.sh bench/bench.exe bench/js/bench.bc.js
+scripts/build.sh @runtest      # test/test_core.ml (chart) and test/test_lob.ml (order book)
+scripts/build.sh bench/bench.exe bench/js/bench.bc.js bench/lob_bench.exe
 ./_build/default/bench/bench.exe 1000000          # native
+./_build/default/bench/lob_bench.exe 4000000        # matching engine, see src/lob/README.md
 node _build/default/bench/js/bench.bc.js 1000000  # same code via js_of_ocaml on V8
 ```
 

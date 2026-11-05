@@ -16,8 +16,8 @@
   <img alt="OxCaml 5.2" src="https://img.shields.io/badge/OxCaml-5.2-ec6813">
   <img alt="js_of_ocaml" src="https://img.shields.io/badge/js__of__ocaml-6.3%2Box-4a7ab0">
   <img alt="WebGPU and Canvas 2D" src="https://img.shields.io/badge/render-WebGPU%20%C2%B7%20Canvas%202D-5b5bd6">
-  <img alt="45 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-45%20checked-2ea043">
-  <img alt="57 property tests" src="https://img.shields.io/badge/tests-57%20properties-2ea043">
+  <img alt="62 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-62%20checked-2ea043">
+  <img alt="58 property tests" src="https://img.shields.io/badge/tests-58%20properties-2ea043">
   <img alt="64 KB gzip" src="https://img.shields.io/badge/bundle-64%20KB%20gzip-8250df">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
 </p>
@@ -76,8 +76,8 @@ Where each feature is used, and what it buys.
 
 | Feature | Where to look | What it buys |
 |---|---|---|
-| **`[@zero_alloc]`, checked** | 45 functions across [`colstore`](src/colstore), [`downsample`](src/downsample), [`market`](src/market), [`ta`](src/ta) and [`engine`](src/engine): `Lod.compute`, `Candles.compute`, `Bars.tick`, `Indicator.advance`… | A release build **fails** if a per-frame or per-tick function could allocate. GC pauses can't creep into the render loop unnoticed. |
-| **`[@zero_alloc assume]`, sparingly** | [`Grow`](src/colstore/grow.mli), `Column.extend`, `Pyramid.add_level`, `Candles.add_levels` | Growth is the one honest exception, kept in a few `[@inline never]` slow paths. `grep "zero_alloc assume"` lists them all. |
+| **`[@zero_alloc]`, checked** | 62 functions across [`colstore`](src/colstore), [`downsample`](src/downsample), [`market`](src/market), [`ta`](src/ta), [`engine`](src/engine) and [`lob`](src/lob): `Lod.compute`, `Candles.compute`, `Bars.tick`, `Indicator.advance`, every order-book operation… | A release build **fails** if a per-frame or per-tick function could allocate. GC pauses can't creep into the render loop unnoticed. |
+| **`[@zero_alloc assume]`, sparingly** | [`Grow`](src/colstore/grow.mli), `Column.extend`, `Pyramid.add_level`, `Candles.add_levels`, `Lob`'s four growth paths | Growth is the one honest exception, kept in a few `[@inline never]` slow paths. `grep "zero_alloc assume"` lists them all. |
 | **Unboxed floats, `float#`** | [`Series.lower_bound`](src/colstore/series.mli), [`Indicator.window_sum`](src/ta/indicator.ml), `Lod`'s zoom level | Floats cross non-inlined calls without a heap box. That's what makes the checks above pass. |
 | **Unboxed tuples, `#(a, b)`** | [`Model.visible_range`](src/engine/model.ml) | The engine's hottest query returns two ints with no allocation. |
 | **Kinds, `type t : mutable_data`** | 14 interfaces: `Column`, `Bars`, `Series`, `Model`… | Tells the checker an abstract type is never a float, so arrays of it need no float-array checks. |
@@ -97,12 +97,14 @@ graph LR
   colstore --> downsample
   scale --> downsample
   colstore --> market
+  colstore --> lob
   scale --> market
   market --> ta
   downsample --> engine
   market --> engine
   ta --> engine
   engine --> tradecaml["tradecaml (umbrella)"] --> web --> js["js (bundle)"]
+  lob --> tradecaml
   web --> bonsai
 ```
 
@@ -112,6 +114,7 @@ graph LR
 | [**scale**](src/scale/README.md) | Viewports, axis ticks, Printf-free formatting | Tick algorithms, exact float formatting |
 | [**downsample**](src/downsample/README.md) | M4 level of detail with zoom-level caches | Lossless downsampling, cache invalidation |
 | [**market**](src/market/README.md) | OHLCV bars, intervals, GARCH prices, order books, footprints | Order books, tick-rule classification, resampling |
+| [**lob**](src/lob/README.md) | Limit order book and matching engine: limit, market, IOC, FOK, cancel, amend | Price-time priority, object pools, open addressing, tail latency |
 | [**ta**](src/ta/README.md) | Incremental SMA, EMA, Bollinger, RSI, MACD, VWAP | Streaming and online algorithms |
 | [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds | State machines, incremental view maintenance |
 | [**web**](src/web/README.md) | The `Chart` widget, WebGPU and Canvas 2D backends | GPU instancing, layered rendering, FFI |
@@ -152,6 +155,7 @@ Engine time per frame, 1M points or bars, M4 Pro, release build:
 | Candles, panning with all 1M bars in view (merged ×4096) | 0.004 ms | 0.018 ms |
 | Six indicators on a live tick | 0.001 ms | 0.004 ms |
 | Backfilling 2,000 bars onto 1M (chunked storage) | 3.2 ms | 18 ms |
+| Matching engine, steady state (169k resting orders) | 76 ns/order, 0 words allocated | — |
 
 In the browser, a full candle frame with four indicators over 1M bars takes
 0.6 ms p50 (Canvas 2D). How it stays that fast, and every benchmark:
