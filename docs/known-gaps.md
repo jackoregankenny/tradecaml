@@ -25,8 +25,8 @@ What's missing or approximate, so nothing here oversells itself.
 - Indicator panes always autoscale on a regular scale (no log or percent there),
   and indexed-to-100 has no corner button (API only).
 - Merged candle levels add ~45 MB per million bars, on top of the bars' own ~58 MB.
-- The uPlot / Lightweight Charts comparison covers lines only. A candle comparison
-  against Lightweight Charts is still to write.
+- The comparison with Lightweight Charts runs in one browser (Chromium) on one
+  machine. There's no Safari or Firefox run, and none on a 60 Hz display.
 - No exchange calendars. The bar axis closes whatever gaps the bar times have,
   but there's no session shading or holiday knowledge.
 - UTC only. No time zone support yet.

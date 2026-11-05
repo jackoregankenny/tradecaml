@@ -93,6 +93,61 @@ Two rules, enforced by `scripts/bundle.sh` (it fails the build if either is brok
    (+14 KB raw for a single stray `max`). Use `Int.max`, `Float.min`,
    `String.equal`, or `match`.
 
+## Against Lightweight Charts: candles
+
+[`bench/compare/candles.html`](../bench/compare/candles.html) runs tradecaml and TradingView's
+Lightweight Charts 5.2.1 in the same page, on the same bars, through the
+same scripted phases, four seconds each. Both draw candles over a coloured
+volume histogram, and both render on their own animation frame, so the
+measure is frames per second. Views are logical bar ranges on both. LWC
+gets `minBarSpacing: 0.0001` so it can show every bar, as tradecaml does
+by merging candles; with LWC's defaults, its live-tick cost is the same.
+
+| Phase | tradecaml 0.3.0, 1M candles | LWC 5.2.1, 1M | LWC, 100k | LWC, 10k |
+|---|---|---|---|---|
+| Pan, last 150 bars | 120 fps | 119–120 | 120 | 120 |
+| Pan, 2,000 bars | 120 | 119 | 120 | 120 |
+| Zoom 20,000 ↔ 280 bars | 120, no slow frames | 116–117, 11–16 slow frames (p99 16.7 ms) | 119 | 120 |
+| Crosshair sweep, 2,000 bars | 120 | 120 | 120 | 120 |
+| Live tick (new bar every 10 frames) | 120 | **2–3** (about 380 ms a frame) | **29** | 120 |
+| Live tick, crosshair shown | 120 | **2** | **27** | 120 |
+| Pan, all bars in view | 120 | **2** (about 500 ms a frame) | **28** | 120 |
+| Load (data in to chart built) | 121–145 ms | 917–1,027 ms | 168 ms | 12 ms |
+| JS heap after the run | 148–166 MB | 0.9–2.3 GB | 435 MB | 20 MB |
+
+tradecaml holds 120 fps in every phase at 1M and at 100k candles (where it
+loads in 27 ms with a 26 MB heap). 120 is the display's rate, so that's a
+ceiling, not its cost: the engine tables above give that.
+
+**Where the gap is.** At a few thousand to 10k candles both libraries hit
+120 fps throughout. The gap opens with deep history. Lightweight Charts'
+cost per live update grows with the series: measured on its own, at 1M
+candles an `update()` costs 5 ms (12 ms with a volume series) and the frame
+after it 230 ms (370 ms with volume), with its default options too. A crosshair left on the chart
+(a trader's mouse over it, or `setCrosshairPosition`) makes the `update()`
+call itself about 360 ms. tradecaml's live tick recomputes one merged
+group per level and one value per indicator, so it doesn't grow with
+history.
+
+**Setup:** Apple M4 Pro, the Claude desktop app's browser pane (Chromium),
+1042 × 1046 CSS px at 2×, 120 Hz, the pane in view. tradecaml is the
+release build on WebGPU. There were two alternating rounds at 1M candles
+and one at 100k and 10k. Heap is `performance.memory.usedJSHeapSize` at the
+end, and includes the page's own copy of the bars (about 50 MB at 1M for
+both).
+
+```bash
+scripts/build.sh @demo
+```
+
+```bash
+python3 -m http.server 8765 --directory _build/default
+```
+
+Open `/bench/compare/candles.html?lib=tradecaml&bench=1`, then `?lib=lwc&bench=1`
+(add `&n=100000` for fewer candles). Results are left in
+`window.compareBench`.
+
 ## Tests and benchmarks
 
 ```
@@ -162,6 +217,7 @@ and it runs itself:
   `...&type=line` for the line chart
 - `bench/compare/index.html?lib=uplot&bench=1`
 - `bench/compare/index.html?lib=lwc&bench=1`
+- `bench/compare/candles.html?lib=tradecaml&bench=1` and `?lib=lwc&bench=1` (candles, see above)
 
 Each runs five 4 s phases (pan with everything in view, pan with 10% in view,
 zoom, crosshair sweep, live append every frame). Each phase reports FPS,

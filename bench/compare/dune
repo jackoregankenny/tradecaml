@@ -1,4 +1,4 @@
 (rule
  (alias demo)
- (deps index.html data.js harness.js)
+ (deps index.html candles.html data.js run.js harness.js candles.js ../../src/js/tradecaml_js.bc.js)
  (action (progn)))
