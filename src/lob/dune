@@ -1,0 +1,6 @@
+; Limit order book and matching engine.
+(library
+ (name lob)
+ (public_name tradecaml.lob)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
+ (libraries colstore))
