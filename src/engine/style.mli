@@ -10,14 +10,16 @@
 
 type t =
   | Candles | Hollow | Volume_candles | Heikin_ashi | Bars | High_low | Columns | Line | Markers | Step
-  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap
+  | Area | Hlc_area | Baseline | Svp | Tpo | Footprint | Heatmap | Renko | Line_break | Kagi
+  | Point_figure
 
 val all : t list
 val name : t -> string
 (** ["candles"], ["hollow"], ["volume-candles"], ["heikin-ashi"], ["bars"], ["high-low"],
     ["columns"], ["line"], ["line-markers"], ["step-line"], ["area"], ["hlc-area"], ["baseline"],
     ["svp"], ["tpo"], ["footprint"] (bid and ask volume per price, see {!Footprint}),
-    ["heatmap"] (order-book depth over time, see {!Book}) *)
+    ["heatmap"] (order-book depth over time, see {!Book}), ["renko"], ["line-break"], ["kagi"],
+    ["point-figure"] (price-only charts, see {!Bricks}) *)
 
 val label : t -> string
 val of_name : string -> t option
@@ -41,3 +43,7 @@ val heikin_ashi : derived -> Bars.t -> Bars.t
     open = midpoint of the previous HA open and close (the first bar's
     (O + C) / 2), high and low widened to include them. Same times and
     volumes as the source. *)
+
+val bricks : t -> Bricks.kind option
+(** The price-only chart a style draws, whose bricks replace the bars on the
+    chart's x axis. *)

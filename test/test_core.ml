@@ -1687,6 +1687,89 @@ let footprint_records_trades =
       Footprint.fill fp b (Bars.length b - 1) ~merge:1;
       !ok && fp_rows fp = before)
 
+(* ---- Price-only charts ---- *)
+
+let brick_list b = List.init (Bars.length b) (fun i -> (Bars.open_ b i, Bars.close b i, Bars.volume b i))
+let kinds = [| Bricks.Renko; Bricks.Line_break; Bricks.Kagi; Bricks.Point_figure |]
+
+let bricks_incremental =
+  QCheck.Test.make ~count:60 ~name:"bricks: syncing bar by bar gives the same bricks as one sync"
+    QCheck.(triple (int_range 1 500) (int_range 2 400) (int_range 0 3))
+    (fun (seed, n, k) ->
+      let src = Gen.bars ~seed:(Int32.of_int seed) n in
+      let whole = Bricks.create kinds.(k) in
+      Bricks.sync whole src;
+      let step = Bricks.create ~box:(Bricks.box whole) kinds.(k) in
+      let grow = Feed.slice src 0 1 in
+      Bricks.sync step grow;
+      for i = 1 to n - 1 do
+        Bars.append grow ~time:(Bars.time src i) ~open_:(Bars.open_ src i) ~high:(Bars.high src i)
+          ~low:(Bars.low src i) ~close:(Bars.close src i) ~volume:(Bars.volume src i);
+        Bricks.sync step grow
+      done;
+      let near (a, b, v) (c, d, w) = a = c && b = d && Float.abs (v -. w) < 1e-6 in
+      List.equal near (brick_list (Bricks.bars whole)) (brick_list (Bricks.bars step)))
+
+let bricks_follow_rules =
+  QCheck.Test.make ~count:80 ~name:"bricks: renko, line break, kagi and P&F follow their rules"
+    QCheck.(pair (int_range 1 500) (int_range 2 600))
+    (fun (seed, n) ->
+      let src = Gen.bars ~seed:(Int32.of_int seed) n in
+      let build k = let bk = Bricks.create k in Bricks.sync bk src; bk in
+      let near a b = Float.abs (a -. b) <= 1e-6 *. Float.max 1. (Float.abs a) in
+      let on_grid box x = near (Float.round (x /. box) *. box) x in
+      let pairs b f = let ok = ref true in for i = 1 to Bars.length b - 1 do ok := !ok && f (i - 1) i done; !ok in
+      let all b f = let ok = ref true in for i = 0 to Bars.length b - 1 do ok := !ok && f i done; !ok in
+      let total b = List.fold_left (fun a (_, _, v) -> a +. v) 0. (brick_list b) in
+      let src_total = let s = ref 0. in for i = 0 to n - 1 do s := !s +. Bars.volume src i done; !s in
+      (* Renko: one box each, on the grid, continuing or reversing a box down. *)
+      let r = build Bricks.Renko in
+      let rb = Bricks.bars r and box = Bricks.box r in
+      let renko =
+        all rb (fun i -> near (Float.abs (Bars.close rb i -. Bars.open_ rb i)) box && on_grid box (Bars.open_ rb i))
+        && pairs rb (fun a b -> near (Bars.open_ rb b) (Bars.close rb a) || near (Bars.open_ rb b) (Bars.open_ rb a))
+      in
+      (* Line break: each line starts at the last one's end, or at its start
+         when it reverses past the extreme of the last three. *)
+      let l = Bricks.bars (build Bricks.Line_break) in
+      let line_break =
+        pairs l (fun a b ->
+            let up x = Bars.close l x > Bars.open_ l x in
+            if up a = up b then Bars.open_ l b = Bars.close l a
+            else
+              Bars.open_ l b = Bars.open_ l a
+              &&
+              let lo = ref infinity and hi = ref neg_infinity in
+              for j = Int.max 0 (a - 2) to a do
+                lo := Float.min !lo (Bars.low l j);
+                hi := Float.max !hi (Bars.high l j)
+              done;
+              if up b then Bars.close l b > !hi else Bars.close l b < !lo)
+      in
+      (* Kagi: alternating, each turn at least the reversal, switches inside. *)
+      let kg = build Bricks.Kagi in
+      let k = Bricks.bars kg in
+      let kagi =
+        pairs k (fun a b ->
+            (Bars.close k a > Bars.open_ k a) <> (Bars.close k b > Bars.open_ k b)
+            && Bars.open_ k b = Bars.close k a
+            && Float.abs (Bars.close k b -. Bars.open_ k b) >= Bricks.box kg -. 1e-9)
+        && all k (fun i ->
+               let sw = Bricks.switch kg i in
+               Float.is_nan sw || (sw >= Bars.low k i && sw <= Bars.high k i))
+      in
+      (* P&F: alternating columns on the grid, at least three boxes after the first. *)
+      let pf = build Bricks.Point_figure in
+      let p = Bricks.bars pf and pbox = Bricks.box pf in
+      let pnf =
+        all p (fun i -> on_grid pbox (Bars.open_ p i) && on_grid pbox (Bars.close p i))
+        && pairs p (fun a b ->
+               (Bars.close p a > Bars.open_ p a) <> (Bars.close p b > Bars.open_ p b)
+               && Float.abs (Bars.close p b -. Bars.open_ p b) >= (float_of_int (Bricks.reversal - 1) *. pbox) -. 1e-9)
+      in
+      renko && line_break && kagi && pnf
+      && List.for_all (fun b -> total (Bricks.bars b) <= src_total +. 1e-6) [ r; kg; pf ])
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1703,4 +1786,5 @@ let () =
       front_is_cheap; profile_matches_naive; value_area_holds_70;
       sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
       step_line_shape; book_incremental; book_levels_are_max;
-      book_backfill; footprint_covers_bars; footprint_records_trades ]
+      book_backfill; footprint_covers_bars; footprint_records_trades;
+      bricks_incremental; bricks_follow_rules ]

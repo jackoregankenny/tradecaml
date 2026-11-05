@@ -25,3 +25,4 @@ module Style = Engine.Style
 module Theme = Engine.Theme
 module Feed = Engine.Feed
 module Stats = Engine.Stats
+module Bricks = Engine.Bricks

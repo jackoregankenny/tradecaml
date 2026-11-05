@@ -122,7 +122,11 @@ type t = {
   mutable kind : renderer_kind;
   ui : Jsx.t;
   ui_ctx : C2d.t;
-  model : Model.t;
+  mutable model : Model.t;  (* what's drawn: [source], or its bricks *)
+  source : Model.t;  (* the data, which the API and the feed change *)
+  brick_model : Model.t;
+  mutable bricks : Bricks.t option;
+  mutable brick_src : Bars.t;  (* the source bars the shown bricks come from *)
   mutable theme : Theme.t;
   mutable style : style;
   mutable name : string;
@@ -160,8 +164,8 @@ type t = {
   mutable drivers : (t -> float -> bool) list;  (* true to keep running *)
   mutable observer : Jsx.t;
   default_bars : int;  (* bars shown by [reset] *)
-  price_pane : pane;
-  volume_pane : pane;
+  mutable price_pane : pane;  (* on [model]'s plot and view *)
+  mutable volume_pane : pane;
   mutable studies : study list;  (* in the order added *)
   mutable next_color : int;
   (* drawings *)
@@ -338,7 +342,8 @@ let session_mode t =
   | Style.Tpo -> Some Sessions.Tpo
   | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
   | Style.High_low | Style.Columns | Style.Line | Style.Markers | Style.Step | Style.Area
-  | Style.Hlc_area | Style.Baseline | Style.Footprint | Style.Heatmap -> None
+  | Style.Hlc_area | Style.Baseline | Style.Footprint | Style.Heatmap | Style.Renko | Style.Line_break
+  | Style.Kagi | Style.Point_figure -> None
 
 let[@inline] put_marker a k x0 y0 x1 y1 kind =
   let p = k * Candles.stride in
@@ -659,7 +664,63 @@ and frame t ts =
   t.animating <- !keep;
   if !keep then request t
 
+(* Point [model] at what the style draws: the source, or bricks made from
+   it, kept in step with it. The panes follow [model]'s plot and view. *)
+and sync_display t =
+  let show m =
+    if t.model != m then begin
+      Model.set_scale m (Model.scale t.model);
+      Model.set_autoscale m (Model.autoscale t.model);
+      t.model <- m;
+      t.price_pane <- new_pane ~rect:(Model.plot m) ~yv:(Model.view m) t.price_pane.weight;
+      t.volume_pane <- new_pane ~rect:(Model.volume_plot m) t.volume_pane.weight;
+      true
+    end
+    else false
+  in
+  match (Style.bricks t.chart_style, Model.data t.source) with
+  | Some kind, Model.Bars src ->
+      let bk =
+        match t.bricks with
+        | Some bk when Bricks.kind bk = kind -> bk
+        | _ ->
+            let bk = Bricks.create kind in
+            t.bricks <- Some bk;
+            bk
+      in
+      let bm = t.brick_model in
+      let before = Bricks.bars bk and v = Model.view bm in
+      let was = Bars.length before in
+      let follow = t.model == bm && float_of_int (was - 1) >= v.x0 && float_of_int (was - 1) <= v.x1 in
+      Bricks.sync bk src;
+      let now = Bricks.bars bk and n = Bars.length (Bricks.bars bk) in
+      let switched = show bm in
+      if switched || now != before || Model.length bm <> n || src != t.brick_src then begin
+        if switched || src != t.brick_src || not (Model.has_data bm) then begin
+          Model.set_data bm (Model.Bars now);
+          Model.show_last bm t.default_bars
+        end
+        else begin
+          (* Rebuilt for history in front: the same distance from the end. *)
+          let x0 = v.x0 -. float_of_int was and x1 = v.x1 -. float_of_int was in
+          Model.set_data bm (Model.Bars now);
+          v.x0 <- x0 +. float_of_int n;
+          v.x1 <- x1 +. float_of_int n
+        end;
+        t.brick_src <- src
+      end
+      else if follow && n > was then View.pan_x v (float_of_int (n - was));
+      (* Near the first brick: have the feed fetch older history. *)
+      if v.x0 < View.span_x v then begin
+        let sv = Model.view t.source in
+        sv.x0 <- 0.;
+        sv.x1 <- 1.
+      end
+  | _ ->
+      if show t.source && Model.has_data t.source then Model.show_last t.source t.default_bars
+
 and update_geometry t =
+  sync_display t;
   (* Older history when the view nears the left edge (one request at a time). *)
   Option.iter Feed.backfill t.session;
   let m = t.model in
@@ -812,7 +873,8 @@ and main_line t ~area =
       area ~part:`Up ~base ~clip:{ pr with View.height = base -. pr.top };
       area ~part:`Down ~base ~clip:{ pr with View.top = base; height = pr.top +. pr.height -. base }
   | Style.Candles | Style.Hollow | Style.Volume_candles | Style.Heikin_ashi | Style.Bars
-  | Style.High_low | Style.Columns | Style.Svp | Style.Tpo | Style.Footprint -> ()
+  | Style.High_low | Style.Columns | Style.Svp | Style.Tpo | Style.Footprint | Style.Renko
+  | Style.Line_break | Style.Kagi | Style.Point_figure -> ()
 
 (* Lines of every study, in order: [(color, clip, lod)]. *)
 and study_lines t f =
@@ -1018,6 +1080,7 @@ and draw_bg t =
       ticks
   end;
   if t.fp_on then draw_footprint t;
+  draw_bricks t;
   (* Axis borders and pane separators *)
   C2d.stroke_style c s.s_border;
   C2d.begin_path c;
@@ -1120,6 +1183,78 @@ and draw_footprint t =
                 mid (Float.round (snd (y_of 0)) +. (11. *. d))
             end
           done)
+
+(* Kagi and point & figure, on the background like the footprint. Kagi:
+   each segment a vertical line from its turn to its end, thick in the up
+   colour where yang and thin in the down colour where yin, joined by
+   horizontals. P&F: an X per box of a rising column, an O per box of a
+   falling one; a solid bar per column when boxes are too small to draw. *)
+and draw_bricks t =
+  match (t.bricks, t.chart_style, Model.data t.model) with
+  | Some bk, (Style.Kagi | Style.Point_figure), Model.Bars b when b == Bricks.bars bk ->
+      let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr in
+      let v = Model.view m and pr = Model.plot m in
+      let py p = View.py v pr (Model.to_y m p) and px i = Float.round (View.px v pr (float_of_int i)) in
+      let i0, i1 = visible_bars t in
+      let i0 = Int.max 0 (i0 - 1) and i1 = Int.min (Bars.length b) (i1 + 1) in
+      C2d.clipped c pr (fun () ->
+          match t.chart_style with
+          | Style.Kagi ->
+              let thick = Float.max 2. (Float.round (2.5 *. d)) and thin = Float.max 1. (Float.floor d) in
+              let piece x y0 y1 yang =
+                let w = if yang then thick else thin in
+                C2d.fill_style c (if yang then s.s_up else s.s_down);
+                C2d.fill_rect c (x -. Float.floor (w /. 2.)) (Float.min y0 y1) w (Float.abs (y1 -. y0) +. w)
+              in
+              for i = i0 to i1 - 1 do
+                let x = px i and yo = py (Bars.open_ b i) and yc = py (Bars.close b i) in
+                let yang0 = Bricks.thick bk i and sw = Bricks.switch bk i in
+                let yang1 = if Float.is_nan sw then yang0 else not yang0 in
+                if Float.is_nan sw then piece x yo yc yang0
+                else begin
+                  piece x yo (py sw) yang0;
+                  piece x (py sw) yc yang1
+                end;
+                if i + 1 < Bars.length b then begin
+                  let w = if yang1 then thick else thin in
+                  C2d.fill_style c (if yang1 then s.s_up else s.s_down);
+                  C2d.fill_rect c x (yc -. Float.floor (w /. 2.)) (px (i + 1) -. x) w
+                end
+              done
+          | _ ->
+              let box = Bricks.box bk in
+              let box_px = Float.abs (py 0. -. py box) and sx = pr.width /. (v.x1 -. v.x0) in
+              let r = Float.floor (Float.min (sx *. 0.4) (box_px *. 0.42)) in
+              C2d.line_width c (Float.max 1. (Float.round (1.5 *. d)));
+              for i = i0 to i1 - 1 do
+                let x = px i and o = Bars.open_ b i and cl = Bars.close b i in
+                let up = cl > o in
+                if r < 2.5 *. d then begin
+                  C2d.fill_style c (if up then s.s_up else s.s_down);
+                  let y0 = py (Float.max o cl +. (box /. 2.)) and y1 = py (Float.min o cl -. (box /. 2.)) in
+                  C2d.fill_rect c (x -. r) y0 (Float.max 1. (2. *. r)) (y1 -. y0)
+                end
+                else begin
+                  C2d.stroke_style c (if up then s.s_up else s.s_down);
+                  C2d.begin_path c;
+                  let k = int_of_float (Float.round (Float.abs (cl -. o) /. box)) in
+                  for j = 0 to k do
+                    let y = Float.round (py (Float.min o cl +. (float_of_int j *. box))) in
+                    if up then begin
+                      C2d.move_to c (x -. r) (y -. r);
+                      C2d.line_to c (x +. r) (y +. r);
+                      C2d.move_to c (x +. r) (y -. r);
+                      C2d.line_to c (x -. r) (y +. r)
+                    end
+                    else begin
+                      C2d.move_to c (x +. r) y;
+                      ignore (Jsx.meth c "arc" [| Jsx.num x; Jsx.num y; Jsx.num r; Jsx.num 0.; Jsx.num 6.2832 |])
+                    end
+                  done;
+                  C2d.stroke c
+                end
+              done)
+  | _ -> ()
 
 (* Rounded tag centred vertically on [y]; [`Left] puts its left edge at x. *)
 and draw_label t ~x ~y ~align text ~bg ~fg =
@@ -1567,7 +1702,7 @@ let remove_drawing t d =
 let reset_view t = Model.show_last t.model t.default_bars
 
 let install_input t =
-  let ui = t.ui and m = t.model in
+  let ui = t.ui in
   let pos e =
     let r = Jsx.call ui "getBoundingClientRect" [||] in
     (Jsx.fl e "clientX" -. Jsx.fl r "left", Jsx.fl e "clientY" -. Jsx.fl r "top")
@@ -1606,7 +1741,7 @@ let install_input t =
       let x, y = pos e in
       t.mx <- x;
       t.my <- y;
-      let plot = Model.plot m in
+      let plot = Model.plot t.model in
       (match t.drag with
       | No_drag ->
           let r = region t x y in
@@ -1623,8 +1758,8 @@ let install_input t =
           if mv.handle >= 0 then
             Drawing.set (if mv.handle = 0 then mv.d.a else mv.d.b) (point_at t x y)
           else begin
-            let v = Model.view m and x1 = px_of_css t x and y1 = px_of_css t y in
-            Drawing.translate m mv.d ~a0:mv.a0 ~b0:mv.b0
+            let v = Model.view t.model and x1 = px_of_css t x and y1 = px_of_css t y in
+            Drawing.translate t.model mv.d ~a0:mv.a0 ~b0:mv.b0
               ~dx:(View.x_of_px v plot x1 -. View.x_of_px v plot mv.sx)
               ~dy:(View.y_of_px v plot y1 -. View.y_of_px v plot mv.sy)
           end
@@ -1634,17 +1769,17 @@ let install_input t =
           t.dirty_geom <- true
       | Pan p ->
           record_sample t (Jsx.now ()) x;
-          Model.pan_px m ((x -. p.lx) *. t.dpr);
-          if not (Model.autoscale m) then Model.pan_y_px m ((y -. p.ly) *. t.dpr);
+          Model.pan_px t.model ((x -. p.lx) *. t.dpr);
+          if not (Model.autoscale t.model) then Model.pan_y_px t.model ((y -. p.ly) *. t.dpr);
           p.lx <- x;
           p.ly <- y;
           t.dirty_geom <- true
       | Scale_y s ->
-          Model.zoom_y_at m ~py:(plot.height /. 2.) ~factor:(exp ((y -. s.ly) *. 0.006));
+          Model.zoom_y_at t.model ~py:(plot.height /. 2.) ~factor:(exp ((y -. s.ly) *. 0.006));
           s.ly <- y;
           t.dirty_geom <- true
       | Scale_x s ->
-          Model.zoom_x_at m ~px:plot.width ~factor:(exp (-.(x -. s.lx) *. 0.005));
+          Model.zoom_x_at t.model ~px:plot.width ~factor:(exp (-.(x -. s.lx) *. 0.005));
           s.lx <- x;
           t.dirty_geom <- true);
       t.dirty_ui <- true;
@@ -1681,9 +1816,9 @@ let install_input t =
       let dx = Jsx.fl e "deltaX" *. scale and dy = Jsx.fl e "deltaY" *. scale in
       t.vel <- 0.;
       if Jsx.to_bool (Jsx.get e "ctrlKey") then
-        Model.zoom_x_at m ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.012))
-      else if Float.abs dx > Float.abs dy then Model.pan_px m (-.dx *. t.dpr)
-      else Model.zoom_x_at m ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.0022));
+        Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.012))
+      else if Float.abs dx > Float.abs dy then Model.pan_px t.model (-.dx *. t.dpr)
+      else Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.0022));
       t.dirty_ui <- true;
       invalidate t);
   Jsx.listen ui "dblclick" (fun e ->
@@ -1692,18 +1827,18 @@ let install_input t =
          grabbing a drawing would otherwise reset the view. *)
       let drawing = Jsx.now () -. t.drawn_at < 600. || Option.is_some t.tool in
       (match region t x y with
-      | `Price_axis -> Model.set_autoscale m true
+      | `Price_axis -> Model.set_autoscale t.model true
       | `Corner _ -> ()
       | _ -> if not drawing then reset_view t);
       invalidate t);
   Jsx.listen ~passive:false t.root "keydown" (fun e ->
-      let w = (Model.plot m).width in
+      let w = (Model.plot t.model).width in
       let handled =
         match Jsx.to_string (Jsx.get e "key") with
-        | "ArrowLeft" -> Model.pan_px m (w *. 0.1); true
-        | "ArrowRight" -> Model.pan_px m (-.w *. 0.1); true
-        | "ArrowUp" | "+" | "=" -> Model.zoom_x_at m ~px:w ~factor:0.8; true
-        | "ArrowDown" | "-" -> Model.zoom_x_at m ~px:w ~factor:1.25; true
+        | "ArrowLeft" -> Model.pan_px t.model (w *. 0.1); true
+        | "ArrowRight" -> Model.pan_px t.model (-.w *. 0.1); true
+        | "ArrowUp" | "+" | "=" -> Model.zoom_x_at t.model ~px:w ~factor:0.8; true
+        | "ArrowDown" | "-" -> Model.zoom_x_at t.model ~px:w ~factor:1.25; true
         | "Home" | "0" -> reset_view t; true
         | "Delete" | "Backspace" -> (
             match t.selected with Some d -> remove_drawing t d; t.dirty_ui <- true; true | None -> false)
@@ -1753,7 +1888,8 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
   let t =
     {
       root; bg; bg_ctx = C2d.get bg; series_canvas = sc; backend = Pending; kind = renderer;
-      ui; ui_ctx = C2d.get ui; model; theme;
+      ui; ui_ctx = C2d.get ui; model; source = model; brick_model = Model.create_data (Model.Bars (Bars.create ()));
+      bricks = None; brick_src = Bars.create (); theme;
       style = make_style theme 1.; name; on_hover = ignore; last_hover = -1;
       bg_measure = C2d.measure_cache (); ui_measure = C2d.measure_cache ();
       css_w = 0.; css_h = 0.; dpr = 1.; axis_w = 64.; time_h = 28.;
@@ -1798,7 +1934,7 @@ let destroy t =
   t.drivers <- [];
   Jsx.remove t.root
 
-let model t = t.model
+let model t = t.source
 let kind t = t.kind
 let theme t = t.theme
 let stats t = t.stats
@@ -1817,12 +1953,12 @@ let set_name t name =
 let set_on_hover t f = t.on_hover <- f
 
 let data_changed t ~prev_last_x =
-  Model.follow_from t.model ~prev_last_x;
+  Model.follow_from t.source ~prev_last_x;
   t.dirty_ui <- true;
   invalidate t
 
 let set_series t s =
-  Model.set_series t.model s;
+  Model.set_series t.source s;
   t.dirty_ui <- true;
   invalidate t
 
@@ -1832,19 +1968,19 @@ let disconnect t =
 
 let set_bars t b =
   disconnect t;
-  Model.set_data t.model (Model.Bars b);
+  Model.set_data t.source (Model.Bars b);
   reset_view t;
   warm_later t;
   t.dirty_ui <- true;
   invalidate t
 
 let append_bar t ~time ~open_ ~high ~low ~close ~volume =
-  Model.append_bar t.model ~time ~open_ ~high ~low ~close ~volume;
+  Model.append_bar t.source ~time ~open_ ~high ~low ~close ~volume;
   t.dirty_ui <- true;
   invalidate t
 
 let tick t ~price ~volume =
-  Model.tick t.model ~price ~volume;
+  Model.tick t.source ~price ~volume;
   t.dirty_ui <- true;
   invalidate t
 
@@ -1857,7 +1993,7 @@ let reset t =
 let connect t feed ~symbol ~interval =
   if not (is_bars t) then invalid_arg "Chart.connect: feeds need a candle chart";
   disconnect t;
-  let s = Feed.session feed t.model in
+  let s = Feed.session feed t.source in
   Feed.set_on_event s (fun ev ->
       (match ev with
       | Feed.Loading -> ()
@@ -1960,12 +2096,12 @@ let set_scale t s =
   invalidate t
 
 let append t x y =
-  Model.append t.model x y;
+  Model.append t.source x y;
   t.dirty_ui <- true;
   invalidate t
 
 let set_last t y =
-  Model.set_last t.model y;
+  Model.set_last t.source y;
   t.dirty_ui <- true;
   invalidate t
 
