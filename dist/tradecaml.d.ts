@@ -20,6 +20,12 @@ declare namespace tradecaml {
     getDrawings(): string;
     setDrawings(saved: string): void;
     onDrawingsChange(f: () => void): void;
+    /** Bar indices on candle charts (bar i is at i), x values on line charts. */
+    visibleRange(): [number, number];
+    setVisibleRange(from: number, to: number): void;
+    /** The crosshair at CSS px in the plot, as if the pointer were there. */
+    setCrosshair(x: number, y: number): void;
+    clearCrosshair(): void;
     setTheme(theme: Theme): void;
     fit(): void;
     destroy(): void;

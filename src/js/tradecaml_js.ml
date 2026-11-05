@@ -88,7 +88,21 @@ let common chart =
      ("getDrawings", Jsx.fn2 (fun _ _ -> Jsx.str (Drawing.to_string (Chart.drawings chart))));
      ("setDrawings", m1 (fun s -> Chart.set_drawings chart (Drawing.of_string (Jsx.to_string s))));
      ("onDrawingsChange",
-      m1 (fun f -> Chart.set_on_drawings_change chart (fun () -> ignore (Jsx.call f "call" [| Jsx.null |])))) |]
+      m1 (fun f -> Chart.set_on_drawings_change chart (fun () -> ignore (Jsx.call f "call" [| Jsx.null |]))));
+     (* Bar indices on candle charts (bar i at i), x values on line charts. *)
+     ("visibleRange",
+      Jsx.fn2 (fun _ _ -> let v = Model.view (Chart.model chart) in Jsx.arr [| Jsx.num v.x0; Jsx.num v.x1 |]));
+     ("setVisibleRange",
+      Jsx.fn2 (fun a b ->
+          let v = Model.view (Chart.model chart) in
+          v.x0 <- Jsx.to_float a;
+          v.x1 <- Jsx.to_float b;
+          Chart.invalidate chart;
+          Jsx.null));
+     (* The crosshair at CSS px in the plot, as if the pointer were there. *)
+     ("setCrosshair",
+      Jsx.fn2 (fun x y -> Chart.set_pointer chart ~x:(Jsx.to_float x) ~y:(Jsx.to_float y) ~hover:true; Jsx.null));
+     ("clearCrosshair", Jsx.fn0 (fun () -> Chart.set_pointer chart ~x:0. ~y:0. ~hover:false)) |]
 
 let renderer_of opts =
   match opt_string opts "renderer" with Some "canvas" -> Chart.Canvas2d | _ -> Chart.Webgpu

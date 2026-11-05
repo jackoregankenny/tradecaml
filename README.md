@@ -187,8 +187,23 @@ Engine time per frame, 1M points or bars, M4 Pro, release build:
 | Matching engine, steady state (169k resting orders) | 76 ns/order, 0 words allocated | — |
 
 In the browser, a full candle frame with four indicators over 1M bars takes
-0.6 ms p50 (Canvas 2D). How it stays that fast, and every benchmark:
-[docs/performance.md](docs/performance.md).
+0.6 ms p50 (Canvas 2D).
+
+**Against TradingView's Lightweight Charts 5.2.1**, in the same page with the
+same bars ([method and full table](docs/performance.md#against-lightweight-charts-candles)):
+
+| 1M candles | tradecaml | Lightweight Charts |
+|---|---|---|
+| Live ticks (new bar every 10 frames) | 120 fps | 2–3 fps |
+| All bars in view, panning | 120 fps | 2 fps |
+| Zoom 20,000 ↔ 280 bars | 120 fps, no slow frames | 116 fps, 11–16 slow frames |
+| Load | 121–145 ms | 917–1,027 ms |
+| JS heap | 148–166 MB | 0.9–2.3 GB |
+
+At 100k candles Lightweight Charts runs live ticks at 29 fps (tradecaml:
+120, with a 26 MB heap). At 10k and below, both hold 120 fps throughout.
+
+How it stays that fast, and every benchmark: [docs/performance.md](docs/performance.md).
 
 ## Documentation
 

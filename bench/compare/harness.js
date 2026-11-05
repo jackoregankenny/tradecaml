@@ -1,13 +1,11 @@
-// Runs the same five scripted phases as demo/main.ml against uPlot or
-// TradingView Lightweight Charts and reports per-frame work and frame
-// intervals (p50/p95/p99). "work" is the time our step call takes: uPlot
-// renders synchronously inside it, Lightweight Charts defers drawing to its
-// own animation frame, so for LWC the frame interval is the honest metric.
+// Lines: the same five scripted phases as demo/main.ml against uPlot or
+// TradingView Lightweight Charts (runner and report in run.js). uPlot
+// renders synchronously inside the step, Lightweight Charts on its own
+// animation frame, so for LWC the frame interval is the honest metric.
 
 const params = new URLSearchParams(location.search);
 const lib = params.get('lib') || 'uplot';
 const N = +(params.get('n') || 1000000);
-const PHASE_MS = 4000;
 document.getElementById('title').textContent =
   (lib === 'lwc' ? 'Lightweight Charts 4.2.3' : 'uPlot 1.6.31') + ' · ' + N.toLocaleString() + ' pts';
 
@@ -18,13 +16,6 @@ const cap = N + 100000;
 const X = new Float64Array(cap), Y = new Float64Array(cap);
 X.set(xs); Y.set(ys);
 let len = N;
-
-function pct(a, p) {
-  if (!a.length) return NaN;
-  const s = [...a].sort((x, y) => x - y);
-  return s[Math.max(0, Math.min(s.length - 1, Math.ceil(p * s.length) - 1))];
-}
-const summ = a => ({ n: a.length, p50: pct(a, .5), p95: pct(a, .95), p99: pct(a, .99), max: pct(a, 1) });
 
 // ---- Adapters: expose view(x0, x1), fit(), cursor(x, y), append(x, y) ----
 let A;
@@ -97,41 +88,6 @@ const phases = [
     }; })() },
 ];
 
-function runPhase(p) {
-  return new Promise(done => {
-    p.setup();
-    const work = [], iv = [];
-    let start = -1, prev = -1, i = 0;
-    const tick = ts => {
-      if (start < 0) { start = prev = ts; requestAnimationFrame(tick); return; }
-      if (ts - start >= PHASE_MS) {
-        const I = summ(iv);
-        done({ name: p.name, fps: iv.length * 1000 / (ts - start), work: summ(work), interval: I,
-               dropped: iv.filter(v => v > I.p50 * 1.5).length });
-        return;
-      }
-      iv.push(ts - prev); prev = ts;
-      const a = performance.now();
-      p.step(i++);
-      work.push(performance.now() - a);
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-}
-
-async function run() {
-  const out = document.getElementById('out');
-  out.textContent = 'Running…';
-  const results = [];
-  for (const p of phases) { results.push(await runPhase(p)); await new Promise(r => setTimeout(r, 250)); }
-  const f = s => [s.p50, s.p95, s.p99].map(v => v.toFixed(2).padStart(6)).join(' ');
-  out.textContent = `${document.getElementById('title').textContent}   load ${loadMs.toFixed(0)} ms` +
-    (performance.memory ? `   heap ${(performance.memory.usedJSHeapSize / 1048576).toFixed(0)} MB` : '') +
-    '\nphase                        fps   work p50/95/99         interval p50/95/99    slow\n' +
-    results.map(r => `${r.name.padEnd(27)} ${r.fps.toFixed(0).padStart(4)}  ${f(r.work)}   ${f(r.interval)}  ${String(r.dropped).padStart(4)}`).join('\n');
-  window.compareBench = { library: lib, points: N, loadMs, phases: results };
-  console.log(JSON.stringify(window.compareBench));
-}
+const run = () => runAll(phases, { library: lib, points: N, loadMs });
 document.getElementById('run').onclick = run;
 if (params.get('bench') === '1') setTimeout(run, 800);
