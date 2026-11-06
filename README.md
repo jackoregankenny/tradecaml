@@ -108,12 +108,8 @@ fixes only, and may move out of the core later.
     <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/svp.png" alt="Session volume profile"></a><br><b>Session volume profile.</b> Value area and POC per day.</td>
   </tr>
   <tr>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi.</b> Yang and yin thickness from shoulders and waists.</td>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/point-figure.png" alt="Point and figure"></a><br><b>Point &amp; figure.</b> X and O columns with three-box reversals.</td>
-  </tr>
-  <tr>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko.</b> Bricks that form live from the tick stream.</td>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/line-break.png" alt="Line break"></a><br><b>Line break.</b> Three-line break reversals.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi</b> (compatibility). Yang and yin thickness from shoulders and waists.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko</b> (compatibility). Bricks that form live from the tick stream.</td>
   </tr>
 </table>
 
@@ -122,7 +118,7 @@ step, markers, area, HLC area, baseline and a visible-range volume profile,
 on regular, log, percent and indexed price scales, with VWAP. Drawing tools
 cover trend lines, rays, levels and rectangles.
 
-The brick charts above (Kagi, P&F, Renko and line break), Heikin-Ashi,
+Kagi and Renko above, point & figure, line break, Heikin-Ashi,
 Fibonacci retracements, and the SMA, EMA, Bollinger, RSI and MACD indicators
 are there for TradingView compatibility ([scope](docs/scope.md)).
 [All chart types →](docs/chart-types.md)
