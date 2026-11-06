@@ -3,7 +3,8 @@
    URL parameters: type (candles|line), n (bars or points), renderer
    (webgpu|canvas), theme (dark|light), ind (comma-separated indicator ids,
    e.g. sma20,rsi14; empty for none), bench (1 to run the scripted
-   benchmark on load). *)
+   benchmark on load), mm (1 for a toy market maker's fills, inventory and
+   P&L as tracks). *)
 
 open Tradecaml
 open Tradecaml_web
@@ -328,6 +329,75 @@ let profile chart frames scenario =
 
 (* ---- Page ---- *)
 
+(* ---- A toy market maker, to show tracks ----
+
+   Not a strategy: it quotes one lot either side of the last close, a
+   third of the recent bar range wide, skewed against its inventory, and
+   is filled whenever a completed bar trades through a quote. Fills go on
+   the price as dots; inventory and marked P&L go in panes. Bars are
+   processed once complete, so live fills lag by one bar. *)
+let market_maker chart =
+  let owner = ref (Bars.create ()) and next = ref 0 and org = ref 0 in
+  let buys = ref (Track.create ~name:"Buys" ~overlay:true Track.Buys) in
+  let sells = ref (Track.create ~name:"Sells" ~overlay:true Track.Sells) in
+  let inv_t = ref (Track.create ~name:"Inventory" ~overlay:false Track.Step) in
+  let pnl_t = ref (Track.create ~name:"P&L" ~overlay:false Track.Line) in
+  let inv = ref 0. and cash = ref 0. and range = ref nan and rng = Gen.rng 99l in
+  let reset b =
+    List.iter (Chart.remove_track chart) [ !buys; !sells; !inv_t; !pnl_t ];
+    buys := Track.create ~name:"Buys" ~overlay:true Track.Buys;
+    sells := Track.create ~name:"Sells" ~overlay:true Track.Sells;
+    inv_t := Track.create ~name:"Inventory" ~overlay:false Track.Step;
+    pnl_t := Track.create ~name:"P&L" ~overlay:false Track.Line;
+    List.iter (Chart.add_track chart) [ !buys; !sells; !inv_t; !pnl_t ];
+    owner := b;
+    org := Bars.origin b;
+    (* Start near the right edge: a day of 1-minute bars is plenty. *)
+    next := Int.max 1 (Bars.length b - 1440);
+    inv := 0.;
+    cash := 0.;
+    range := nan
+  in
+  let step () =
+    match Model.data (Chart.source chart) with
+    | Model.Bars b when Bars.length b > 1 ->
+        if b != !owner then reset b;
+        (* History in front shifts indices: keep following the same bars. *)
+        next := !next + (!org - Bars.origin b);
+        org := Bars.origin b;
+        let n = Bars.length b in
+        let changed = !next < n - 1 in
+        while !next < n - 1 do
+          let i = !next in
+          let t0 = Bars.time b i and dur = Bars.time b (i + 1) -. Bars.time b i in
+          let mid = Bars.close b (i - 1) and lo = Bars.low b i and hi = Bars.high b i in
+          let r = hi -. lo in
+          range := if Float.is_nan !range then r else (0.95 *. !range) +. (0.05 *. r);
+          let half = Float.max 1e-6 (!range /. 3.) in
+          let skew = -.(!inv) *. half *. 0.15 in
+          let bid = mid -. half +. skew and ask = mid +. half +. skew in
+          let fill track ~price ~qty =
+            let time = t0 +. (dur *. (0.05 +. (0.9 *. Gen.next rng))) in
+            (time, fun () ->
+                Track.add track ~time price;
+                inv := !inv +. qty;
+                cash := !cash -. (qty *. price);
+                Track.add !inv_t ~time !inv)
+          in
+          let fills =
+            (if lo <= bid && !inv < 10. then [ fill !buys ~price:bid ~qty:1. ] else [])
+            @ if hi >= ask && !inv > -10. then [ fill !sells ~price:ask ~qty:(-1.) ] else []
+          in
+          List.iter (fun (_, f) -> f ()) (List.sort (fun (a, _) (b, _) -> Float.compare a b) fills);
+          Track.add !pnl_t ~time:(t0 +. (dur *. 0.99)) (!cash +. (!inv *. Bars.close b i));
+          incr next
+        done;
+        if changed then Chart.invalidate chart
+    | _ -> ()
+  in
+  step ();
+  ignore (Jsx.call Jsx.window "setInterval" [| Jsx.fn0 step; Jsx.int 250 |])
+
 let () =
   candles_mode := param "type" <> Some "line";
   let n = match Option.bind (param "n") int_of_string_opt with Some n -> max 2 n | None -> 1_000_000 in
@@ -452,6 +522,7 @@ let () =
     Interval.all;
   if !candles_mode then setup_indicators chart
   else Jsx.style (by_id "ind-menu") "display" "none";
+  if !candles_mode && param "mm" = Some "1" then market_maker chart;
   (* Toolbar *)
   Jsx.listen (by_id "theme") "click" (fun _ ->
       let th = if (Chart.theme chart).name = "dark" then Theme.light else Theme.dark in

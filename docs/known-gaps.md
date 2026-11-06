@@ -51,9 +51,11 @@ What's missing or approximate, so nothing here oversells itself.
 - Renko, line break, Kagi and P&F are kept for compatibility and get fixes
   only ([scope](scope.md)). They build from closes, and history in front
   rebuilds all bricks (O(n)).
-- Custom studies (`Kernel` plus `Indicator.Custom`) are OCaml only: there's
-  no JavaScript API for them yet, and custom series and drawing primitives
-  are still to come. `Kernel.highest` and `lowest` fall to O(p) a bar on a
+- Custom studies (`Kernel` plus `Indicator.Custom`) and tracks are OCaml
+  only: there's no JavaScript or Bonsai API for them yet. Tracks have one
+  pane each, fixed dot sizes, no filled band between two lines, and are
+  hidden while a brick style is shown. A point after the last bar's
+  interval waits for its bar, and a live point boxes two floats (4 words). `Kernel.highest` and `lowest` fall to O(p) a bar on a
   strictly falling (or rising) input.
 - Footprint history is synthetic: bars carry no trades, and there's no trade
   feed interface for history yet, so only live trades are real. Rows from
