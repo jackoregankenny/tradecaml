@@ -1,4 +1,4 @@
-[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md)
+[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md) · [Scope](scope.md)
 
 # Known gaps
 
@@ -20,8 +20,8 @@ What's missing or approximate, so nothing here oversells itself.
 - The baseline level sits at 50% of the pane and can't be dragged yet. Line
   styles have no crosshair dot on the close.
 - Drawings have one style: no colours, widths, text or alerts yet. There is no
-  undo. Channels, pitchforks, text and measuring tools are still to come. Drawings
-  live on the price pane only.
+  undo. Text and measuring tools are still to come. Drawings live on the price
+  pane only.
 - Indicator panes always autoscale on a regular scale (no log or percent there),
   and indexed-to-100 has no corner button (API only).
 - Merged candle levels add ~45 MB per million bars, on top of the bars' own ~58 MB.
@@ -48,9 +48,11 @@ What's missing or approximate, so nothing here oversells itself.
 - TPO draws coloured blocks, not TradingView's letters, and has no initial
   balance, single prints or split view yet. Sessions are UTC-based (no exchange
   hours).
-- Price-only charts build from closes only: Renko has no wicks, and P&F uses no
-  high/low method. Box sizes can't be set from the UI yet. History in front
+- Renko, line break, Kagi and P&F are kept for compatibility and get fixes
+  only ([scope](scope.md)). They build from closes, and history in front
   rebuilds all bricks (O(n)).
+- The `ta` cores aren't exposed for composing your own studies yet: there are
+  six fixed indicators. That's the main gap in the framework.
 - Footprint history is synthetic: bars carry no trades, and there's no trade
   feed interface for history yet, so only live trades are real. Rows from
   more than one live trade per frame are merged into one at the close.
