@@ -14,6 +14,20 @@ let rsi = Chart.add_indicator chart (Rsi 14) in                   (* a pane of i
 ignore (Chart.add_indicator chart (Ema 50));                      (* over the price *)
 Chart.remove_indicator chart rsi
 
+(* Your own study from the ta kernels: Stochastic %K 14, in its own pane. *)
+let stoch = Indicator.Custom {
+  name = "%K 14"; outputs = [| ("%K", Indicator.Line) |]; hidden = 2; overlay = false;
+  range = Some (0., 100.); levels = [| 20.; 80. |]; warmup = 14;
+  compute = (fun b ~outs ~hidden ~from ~n ->
+    let hh = hidden.(0) and ll = hidden.(1) and c = Bars.unsafe_close b in
+    Kernel.highest ~src:(Bars.unsafe_high b) ~dst:hh ~first:0 ~p:14 ~from ~n;
+    Kernel.lowest ~src:(Bars.unsafe_low b) ~dst:ll ~first:0 ~p:14 ~from ~n;
+    for i = from to n - 1 do
+      let h = Column.get hh i and l = Column.get ll i in
+      Column.set outs.(0) i (if h > l then 100. *. (Column.get c i -. l) /. (h -. l) else 50.)
+    done) } in
+ignore (Chart.add_indicator chart stoch);
+
 let chart = Chart.create ~parent ~theme:Theme.dark (Series.of_arrays xs ys) in
 Chart.append chart x y   (* the view follows the latest point *)
 ```

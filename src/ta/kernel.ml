@@ -1,0 +1,141 @@
+(* Rolling-window and smoothing kernels over float columns.
+
+   Each fills dst for [from, n). Window kernels warm-start at the first
+   defined bar they're asked for with one O(p) pass, then slide in O(1).
+   Recursive kernels (ema, rma, cumsum) read dst.(from - 1). Helpers that
+   return a float and might not be inlined return float#, so nothing is
+   boxed. *)
+
+let[@inline] get a i = Column.get a i
+let[@inline] set a i v = Column.set a i v
+
+let[@zero_alloc] window_sum src j p : float# =
+  let s = ref 0. in
+  for m = j - p + 1 to j do
+    s := !s +. get src m
+  done;
+  Float_u.of_float !s
+
+(* nan up to the first defined bar; returns where real values start. *)
+let[@zero_alloc] blank dst ~start ~from ~n =
+  for i = from to Int.min n start - 1 do set dst i nan done;
+  Int.max from start
+
+let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
+  let fp = float_of_int p in
+  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  if i0 < n then begin
+    let sum = ref (Float_u.to_float (window_sum src i0 p)) in
+    set dst i0 (!sum /. fp);
+    for i = i0 + 1 to n - 1 do
+      sum := !sum +. get src i -. get src (i - p);
+      set dst i (!sum /. fp)
+    done
+  end
+
+let[@inline always] smooth ~alpha ~src ~dst ~first ~p ~from ~n =
+  let seed = first + p - 1 in
+  let i0 = blank dst ~start:seed ~from ~n in
+  for i = i0 to n - 1 do
+    if i = seed then set dst i (Float_u.to_float (window_sum src i p) /. float_of_int p)
+    else set dst i ((alpha *. get src i) +. ((1. -. alpha) *. get dst (i - 1)))
+  done
+
+let[@zero_alloc] ema ~src ~dst ~first ~p ~from ~n =
+  smooth ~alpha:(2. /. float_of_int (p + 1)) ~src ~dst ~first ~p ~from ~n
+
+let[@zero_alloc] rma ~src ~dst ~first ~p ~from ~n =
+  smooth ~alpha:(1. /. float_of_int p) ~src ~dst ~first ~p ~from ~n
+
+(* Weighted sum W and plain sum S of the window; sliding drops every
+   weight by one (W - S) and adds the new value at weight p. *)
+let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
+  let fp = float_of_int p in
+  let denom = fp *. (fp +. 1.) /. 2. in
+  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  if i0 < n then begin
+    let s = ref 0. and w = ref 0. in
+    for m = i0 - p + 1 to i0 do
+      let x = get src m in
+      s := !s +. x;
+      w := !w +. (float_of_int (m - i0 + p) *. x)
+    done;
+    set dst i0 (!w /. denom);
+    for i = i0 + 1 to n - 1 do
+      let x = get src i in
+      w := !w -. !s +. (fp *. x);
+      s := !s +. x -. get src (i - p);
+      set dst i (!w /. denom)
+    done
+  end
+
+(* Sliding Welford: mean and sum of squared deviations M2, updated when
+   x_in replaces x_out. Steadier than sum-of-squares on large prices. *)
+let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
+  let fp = float_of_int p in
+  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  if i0 < n then begin
+    let mean = ref (Float_u.to_float (window_sum src i0 p) /. fp) and m2 = ref 0. in
+    for m = i0 - p + 1 to i0 do
+      let d = get src m -. !mean in
+      m2 := !m2 +. (d *. d)
+    done;
+    set dst i0 (sqrt (!m2 /. fp));
+    for i = i0 + 1 to n - 1 do
+      let x_in = get src i and x_out = get src (i - p) in
+      let old = !mean in
+      mean := old +. ((x_in -. x_out) /. fp);
+      m2 := Float.max 0. (!m2 +. ((x_in -. x_out) *. (x_in -. !mean +. x_out -. old)));
+      set dst i (sqrt (!m2 /. fp))
+    done
+  end
+
+(* Track the extreme's index; rescan the window only when it falls out. *)
+let[@inline] better ~max a b = if max then a >= b else a <= b
+
+(* Index of the window's extreme ending at [i], latest on ties. *)
+let[@zero_alloc] scan ~max src i p =
+  let at = ref (i - p + 1) in
+  for m = i - p + 2 to i do
+    if better ~max (get src m) (get src !at) then at := m
+  done;
+  !at
+
+let[@zero_alloc] extreme ~max ~src ~dst ~first ~p ~from ~n =
+  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  if i0 < n then begin
+    let at = ref (scan ~max src i0 p) in
+    set dst i0 (get src !at);
+    for i = i0 + 1 to n - 1 do
+      if better ~max (get src i) (get src !at) then at := i
+      else if !at <= i - p then at := scan ~max src i p;
+      set dst i (get src !at)
+    done
+  end
+
+let[@zero_alloc] highest ~src ~dst ~first ~p ~from ~n = extreme ~max:true ~src ~dst ~first ~p ~from ~n
+let[@zero_alloc] lowest ~src ~dst ~first ~p ~from ~n = extreme ~max:false ~src ~dst ~first ~p ~from ~n
+
+let[@zero_alloc] change ~src ~dst ~first ~lag ~from ~n =
+  let i0 = blank dst ~start:(first + lag) ~from ~n in
+  for i = i0 to n - 1 do
+    set dst i (get src i -. get src (i - lag))
+  done
+
+let[@zero_alloc] true_range ~high ~low ~close ~dst ~from ~n =
+  for i = from to n - 1 do
+    let h = get high i and l = get low i in
+    if i = 0 then set dst i (h -. l)
+    else begin
+      let c = get close (i - 1) in
+      set dst i (Float.max h c -. Float.min l c)
+    end
+  done
+
+let[@zero_alloc] cumsum ~src ~dst ~first ~from ~n =
+  let i0 = blank dst ~start:first ~from ~n in
+  for i = i0 to n - 1 do
+    let x = get src i in
+    let x = if x = x then x else 0. in
+    set dst i (if i = first then x else get dst (i - 1) +. x)
+  done
