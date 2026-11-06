@@ -72,6 +72,12 @@ interfaces, error handling and retries, time zones and exchange calendars.
 Anyone who needs one of these can build it from the framework's building
 blocks. The building-block API is still to come.
 
+## Beyond charting
+
+The same rule applies to the libraries that come after the chart: market-data
+decoders (`feed`), an exchange simulator (`sim`), and options and vol (`vol`).
+See the [roadmap](../README.md#roadmap-beyond-charting).
+
 ## Kept for compatibility
 
 Renko, line break, Kagi, point & figure, Heikin-Ashi, Fibonacci retracements,
