@@ -1,4 +1,4 @@
-[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md)
+[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md) · [Scope](scope.md)
 
 # API
 
@@ -125,7 +125,7 @@ Options it doesn't know are ignored.
 | `sync()`, `setSync({symbol, interval, crosshair, time})` | tradecaml's own, for what TradingView's layout toolbar links. Give only the keys to change. |
 | `symbol()`, `resolution()`, `setSymbol(s, cb)`, `setResolution(r, cb)` | `cb` runs once the new bars are in. `widget.setSymbol(s, r, cb)` also works. |
 | `chartType()`, `setChartType(n)` | TradingView's numbers: 0 bars, 1 candles, 2 line, 3 area, 4 Renko, 5 Kagi, 6 point & figure, 7 line break, 8 Heikin Ashi, 9 hollow, 10 baseline, 12 high-low, 13 columns, 14 line with markers, 15 step, 16 HLC area, 19 volume candles. A tradecaml style name also works. |
-| `createStudy(name, overlay, lock, inputs)` | Returns a promise of an id. Supports "Moving Average", "Moving Average Exponential", "Bollinger Bands", "Relative Strength Index", "MACD", "VWAP", "Volume" and "Volume Profile Visible Range". Inputs can be an array or an object, read as numbers in order. Other names reject the promise. |
+| `createStudy(name, overlay, lock, inputs)` | Returns a promise of an id. Supports "Moving Average", "Moving Average Exponential", "Bollinger Bands", "Relative Strength Index", "MACD", "VWAP", "Volume" and "Volume Profile Visible Range". Inputs can be an array or an object, read as numbers in order. Other names reject the promise. That's by design: the long tail of named studies isn't planned ([scope](scope.md)). |
 | `removeEntity(id)`, `removeAllStudies()`, `getAllStudies()` | |
 | `onSymbolChanged()`, `onIntervalChanged()` | `subscribe(context, cb)`, `unsubscribe`, `unsubscribeAll`. |
 | `resetData()` | Reloads the current symbol. |

@@ -35,9 +35,11 @@
 
 ---
 
-tradecaml is a candlestick and line charting library with the depth of a
-trading terminal: indicators and panes, drawings, data feeds, order-flow and
-market-profile charts. It's also a showcase of what OxCaml, Jane Street's
+tradecaml is a charting framework for professional trading: order flow,
+market profile and order-book depth at full speed, with panes, drawings and
+data feeds, built so you can add your own series and studies. It covers what
+a desk would actually use, not TradingView's long tail of retail indicators
+([scope](docs/scope.md)). It's also a showcase of what OxCaml, Jane Street's
 branch of OCaml, adds for performance-critical code. Each library in the repo
 is small, documented and tested. Each one teaches one or two of the language
 features alongside a topic that comes up in trading-firm interviews: columnar
@@ -56,8 +58,8 @@ const widget = new tradecaml.widget({        // was: new TradingView.widget({
 });
 widget.onChartReady(() => {
   const chart = widget.activeChart();
-  chart.createStudy("Moving Average Exponential", false, false, [50]);
-  chart.setChartType(4);                       // TradingView's numbers: 4 is Renko
+  chart.createStudy("VWAP");
+  chart.setChartType(1);                       // TradingView's numbers: 1 is candles
   chart.onIntervalChanged().subscribe(null, r => console.log("now", r));
 });
 widget.save(layout => localStorage.layout = JSON.stringify(layout));
@@ -71,6 +73,28 @@ widget.save(layout => localStorage.layout = JSON.stringify(layout));
 The package ships TypeScript types ([`dist/tradecaml.d.ts`](dist/tradecaml.d.ts)), and a
 working example with a TradingView-shaped mock feed is in [`dist/tradingview.html`](dist/tradingview.html). The full
 mapping is in [docs/api.md](docs/api.md#tradingview-compatibility).
+
+### Scope
+
+The compatibility layer is there so switching is cheap. It isn't a promise to
+copy TradingView's catalogue. Most of that catalogue is variations on a few
+cores: weighted averages, smoothed change, bands, rolling extremes, true
+range and volume-weighted sums. tradecaml ships strong fundamentals instead:
+- those cores, fast and composable, so the n variations are a few lines of
+  user code
+- great tooling around them
+- a small set of pre-made charts a professional desk uses as they are:
+  footprint, heatmap, profiles, the order book and microstructure views
+
+The classic retail chart types and indicators stay for compatibility, get
+fixes only, and may move out of the core later.
+[What we build and what we don't →](docs/scope.md)
+
+**Next:**
+- **Framework API:** custom series and primitives, composable `ta` building blocks, and the full API in Bonsai.
+- **Microstructure views:** anchored VWAP, cumulative volume delta, book imbalance, spread and depth, markouts, inventory and P&L, latency histograms.
+- **Real data:** level-2 and trade feed interfaces, with error handling and retries.
+- **Time:** time zones and exchange calendars.
 
 ## Gallery
 
@@ -93,11 +117,14 @@ mapping is in [docs/api.md](docs/api.md#tradingview-compatibility).
   </tr>
 </table>
 
-Also: candles, hollow and volume candles, Heikin-Ashi, OHLC bars, high-low,
-columns, line, step, markers, area, HLC area, baseline and a visible-range
-volume profile. There are regular, log, percent and indexed price scales,
-and SMA, EMA, Bollinger, RSI, MACD and VWAP indicators. Drawing tools cover
-trend lines, rays, levels, rectangles and Fibonacci retracements.
+Also: candles, hollow and volume candles, OHLC bars, high-low, columns, line,
+step, markers, area, HLC area, baseline and a visible-range volume profile,
+on regular, log, percent and indexed price scales, with VWAP. Drawing tools
+cover trend lines, rays, levels and rectangles.
+
+The brick charts above (Kagi, P&F, Renko and line break), Heikin-Ashi,
+Fibonacci retracements, and the SMA, EMA, Bollinger, RSI and MACD indicators
+are there for TradingView compatibility ([scope](docs/scope.md)).
 [All chart types →](docs/chart-types.md)
 
 ## OxCaml tour
@@ -215,6 +242,7 @@ How it stays that fast, and every benchmark: [docs/performance.md](docs/performa
 | [Performance](docs/performance.md) | Viewport culling, M4, cached bins, pyramids, chunked storage, benchmarks |
 | [Building](docs/building.md) | The OxCaml switch, cool builds, macOS toolchain notes |
 | [Known gaps](docs/known-gaps.md) | What's missing or approximate |
+| [Scope](docs/scope.md) | What we build and what we don't: fundamentals over a catalogue |
 | [Bonsai component](bonsai/README.md) | Using tradecaml from Bonsai |
 
 Market data in the demo is synthetic: fictional agrichem symbols from a
