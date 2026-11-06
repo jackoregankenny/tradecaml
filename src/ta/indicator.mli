@@ -16,6 +16,39 @@
     the population standard deviation, and VWAP restarts every UTC day on
     the typical price (high + low + close) / 3. *)
 
+type style = Line | Histogram
+
+(** A study of your own, usually built from {!Kernel}s. It gets everything
+    the built-ins get: incremental updates, history in front, panes,
+    legends and autoscaling.
+
+    {[
+      (* ATR 14: Wilder-smoothed true range. *)
+      let atr p = Custom {
+        name = "ATR " ^ string_of_int p; outputs = [| ("ATR", Line) |];
+        hidden = 1; overlay = false; range = None; levels = [||]; warmup = p;
+        compute = (fun b ~outs ~hidden ~from ~n ->
+          Kernel.true_range ~high:(Bars.unsafe_high b) ~low:(Bars.unsafe_low b)
+            ~close:(Bars.unsafe_close b) ~dst:hidden.(0) ~from ~n;
+          Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n) }
+    ]} *)
+type custom = {
+  name : string;  (** legend label *)
+  outputs : (string * style) array;  (** at least one *)
+  hidden : int;  (** scratch columns kept between updates *)
+  overlay : bool;  (** on the price scale, or in a pane of its own *)
+  range : (float * float) option;  (** fixed pane scale; [None] autoscales *)
+  levels : float array;  (** reference lines *)
+  warmup : int;
+      (** Bars before a recursive value forgets where it started (the
+          longest period is a safe choice); used when history arrives in
+          front. *)
+  compute : Bars.t -> outs:Column.t array -> hidden:Column.t array -> from:int -> n:int -> unit;
+      (** Fill every output and hidden column for bars [\[from, n)]. Columns
+          are reserved up to [n]; values before [from] are what this
+          function wrote last time. Not checked for allocation. *)
+}
+
 type spec =
   | Sma of int  (** simple moving average of the close *)
   | Ema of int  (** exponential moving average of the close *)
@@ -23,10 +56,10 @@ type spec =
   | Rsi of int
   | Macd of int * int * int  (** fast, slow, signal *)
   | Vwap  (** volume-weighted average price, anchored to the UTC day *)
+  | Custom of custom
 
-type style = Line | Histogram
-
-type t : mutable_data
+type t : value mod non_float
+(** Not [mutable_data]: a {!custom} spec holds a function. *)
 
 val create : spec -> t
 (** @raise Invalid_argument for non-positive periods. *)

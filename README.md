@@ -16,9 +16,9 @@
   <img alt="OxCaml 5.2" src="https://img.shields.io/badge/OxCaml-5.2-ec6813">
   <img alt="js_of_ocaml" src="https://img.shields.io/badge/js__of__ocaml-6.3%2Box-4a7ab0">
   <img alt="WebGPU and Canvas 2D" src="https://img.shields.io/badge/render-WebGPU%20%C2%B7%20Canvas%202D-5b5bd6">
-  <img alt="62 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-62%20checked-2ea043">
+  <img alt="73 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-73%20checked-2ea043">
   <img alt="59 property tests" src="https://img.shields.io/badge/tests-59%20properties-2ea043">
-  <img alt="66 KB gzip" src="https://img.shields.io/badge/bundle-66%20KB%20gzip-8250df">
+  <img alt="71 KB gzip" src="https://img.shields.io/badge/bundle-71%20KB%20gzip-8250df">
   <img alt="TradingView-compatible API" src="https://img.shields.io/badge/API-TradingView%20compatible-131722">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
 </p>
@@ -91,7 +91,7 @@ fixes only, and may move out of the core later.
 [What we build and what we don't →](docs/scope.md)
 
 **Next:**
-- **Framework API:** custom series and primitives, composable `ta` building blocks, and the full API in Bonsai.
+- **Framework API:** composable `ta` kernels and custom studies are done in OCaml ([`Kernel`](src/ta/kernel.mli), `Indicator.Custom`). Still to come: the same from JavaScript, custom series and drawing primitives, and the full API in Bonsai.
 - **Microstructure views:** anchored VWAP, cumulative volume delta, book imbalance, spread and depth, markouts, inventory and P&L, latency histograms.
 - **Real data:** level-2 and trade feed interfaces, with error handling and retries.
 - **Time:** time zones and exchange calendars.
@@ -129,12 +129,12 @@ Where each feature is used, and what it buys.
 
 | Feature | Where to look | What it buys |
 |---|---|---|
-| **`[@zero_alloc]`, checked** | 62 functions across [`colstore`](src/colstore), [`downsample`](src/downsample), [`market`](src/market), [`ta`](src/ta), [`engine`](src/engine) and [`lob`](src/lob): `Lod.compute`, `Candles.compute`, `Bars.tick`, `Indicator.advance`, every order-book operation… | A release build **fails** if a per-frame or per-tick function could allocate. GC pauses can't creep into the render loop unnoticed. |
+| **`[@zero_alloc]`, checked** | 73 functions across [`colstore`](src/colstore), [`downsample`](src/downsample), [`market`](src/market), [`ta`](src/ta), [`engine`](src/engine) and [`lob`](src/lob): `Lod.compute`, `Candles.compute`, `Bars.tick`, `Indicator.advance`, every `Kernel`, every order-book operation… | A release build **fails** if a per-frame or per-tick function could allocate. GC pauses can't creep into the render loop unnoticed. |
 | **`[@zero_alloc assume]`, sparingly** | [`Grow`](src/colstore/grow.mli), `Column.extend`, `Pyramid.add_level`, `Candles.add_levels`, `Lob`'s four growth paths | Growth is the one honest exception, kept in a few `[@inline never]` slow paths. `grep "zero_alloc assume"` lists them all. |
 | **Unboxed floats, `float#`** | [`Series.lower_bound`](src/colstore/series.mli), [`Indicator.window_sum`](src/ta/indicator.ml), `Lod`'s zoom level | Floats cross non-inlined calls without a heap box. That's what makes the checks above pass. |
 | **Unboxed tuples, `#(a, b)`** | [`Model.visible_range`](src/engine/model.ml) | The engine's hottest query returns two ints with no allocation. |
 | **Kinds, `type t : mutable_data`** | 14 interfaces: `Column`, `Bars`, `Series`, `Model`… | Tells the checker an abstract type is never a float, so arrays of it need no float-array checks. |
-| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 66 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
+| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 71 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
 | **Bonsai** | [`bonsai/`](bonsai) | An optional Bonsai v0.18 component and example app. |
 
 The release-only check is set up in the root [`dune`](dune) file. Dev builds
@@ -168,7 +168,7 @@ graph LR
 | [**downsample**](src/downsample/README.md) | M4 level of detail with zoom-level caches | Lossless downsampling, cache invalidation |
 | [**market**](src/market/README.md) | OHLCV bars, intervals, GARCH prices, order books, footprints | Order books, tick-rule classification, resampling |
 | [**lob**](src/lob/README.md) | Limit order book and matching engine: limit, market, IOC, FOK, cancel, amend | Price-time priority, object pools, open addressing, tail latency |
-| [**ta**](src/ta/README.md) | Incremental SMA, EMA, Bollinger, RSI, MACD, VWAP | Streaming and online algorithms |
+| [**ta**](src/ta/README.md) | Composable kernels (rolling windows, EMA/RMA, WMA, standard deviation, rolling extremes, true range, running sums), custom studies, and SMA, EMA, Bollinger, RSI, MACD, VWAP | Streaming and online algorithms, sliding Welford, rolling extremes |
 | [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds | State machines, incremental view maintenance |
 | [**web**](src/web/README.md) | The `Chart` widget, WebGPU and Canvas 2D backends | GPU instancing, layered rendering, FFI |
 
