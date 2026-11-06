@@ -51,8 +51,10 @@ What's missing or approximate, so nothing here oversells itself.
 - Renko, line break, Kagi and P&F are kept for compatibility and get fixes
   only ([scope](scope.md)). They build from closes, and history in front
   rebuilds all bricks (O(n)).
-- The `ta` cores aren't exposed for composing your own studies yet: there are
-  six fixed indicators. That's the main gap in the framework.
+- Custom studies (`Kernel` plus `Indicator.Custom`) are OCaml only: there's
+  no JavaScript API for them yet, and custom series and drawing primitives
+  are still to come. `Kernel.highest` and `lowest` fall to O(p) a bar on a
+  strictly falling (or rising) input.
 - Footprint history is synthetic: bars carry no trades, and there's no trade
   feed interface for history yet, so only live trades are real. Rows from
   more than one live trade per frame are merged into one at the close.
