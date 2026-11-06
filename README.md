@@ -91,7 +91,7 @@ fixes only, and may move out of the core later.
 [What we build and what we don't →](docs/scope.md)
 
 **Next:**
-- **Framework API:** done in OCaml: composable `ta` kernels and custom studies ([`Kernel`](src/ta/kernel.mli), `Indicator.Custom`), and tracks of your own timestamped data such as fills, inventory and P&L ([`Track`](src/engine/track.mli)). Still to come: the full API in Bonsai, then the same from JavaScript.
+- **Framework API:** done in OCaml: composable `ta` kernels and custom studies ([`Kernel`](src/ta/kernel.mli), `Indicator.Custom`), and tracks of your own timestamped data such as fills, inventory and P&L ([`Track`](src/engine/track.mli)). The full API is in [Bonsai](bonsai/README.md) too: indicators, tracks, drawing tools and feeds. Still to come: the same from JavaScript.
 - **Microstructure views:** anchored VWAP, cumulative volume delta, book imbalance, spread and depth, markouts, inventory and P&L, latency histograms.
 - **Real data:** level-2 and trade feed interfaces, with error handling and retries.
 - **Time:** time zones and exchange calendars.
@@ -135,7 +135,7 @@ Where each feature is used, and what it buys.
 | **Unboxed tuples, `#(a, b)`** | [`Model.visible_range`](src/engine/model.ml) | The engine's hottest query returns two ints with no allocation. |
 | **Kinds, `type t : mutable_data`** | 14 interfaces: `Column`, `Bars`, `Series`, `Model`… | Tells the checker an abstract type is never a float, so arrays of it need no float-array checks. |
 | **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 72 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
-| **Bonsai** | [`bonsai/`](bonsai) | An optional Bonsai v0.18 component and example app. |
+| **Bonsai** | [`bonsai/`](bonsai) | An optional Bonsai v0.18 component (indicators, tracks, drawing tools, feeds) and example app. |
 
 The release-only check is set up in the root [`dune`](dune) file. Dev builds
 compile without cross-module optimisation info, so every call would look like
