@@ -198,6 +198,46 @@ let () =
   run "lines, zoom sweep" (fun () -> Model.fit m) (fun i ->
       Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.95 else 1. /. 0.95))
 
+(* ---- Tracks: a point per bar on 1M bars, placed then drawn ---- *)
+
+let () =
+  let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 1_000_000 in
+  let b = Gen.bars n in
+  let tr = Track.create ~name:"P&L" ~overlay:false Track.Line in
+  for i = 0 to n - 1 do Track.add tr ~time:(Bars.time b i +. 30.) (Bars.close b i) done;
+  let a = now () in
+  Track.sync tr b ~interval:60.;
+  Printf.printf "tracks: %d points\n  place all             %6.1f ms\n%!" n (now () -. a);
+  let m = Model.create_data (Model.Bars b) in
+  let plot = Model.plot m in
+  plot.width <- 3000.;
+  plot.height <- 1120.;
+  let frames = 2000 in
+  let run name setup step =
+    setup ();
+    let st = Stats.create frames in
+    words := 0.;
+    for i = 0 to frames - 1 do
+      step i;
+      let w0 = Gc.minor_words () in
+      let a = now () in
+      Track.sync tr b ~interval:60.;
+      Lod.compute (Track.placed tr) (Model.view m) plot (Track.lod tr);
+      let b = now () in
+      words := !words +. (Gc.minor_words () -. w0);
+      Stats.add st (b -. a)
+    done;
+    report ~calls:frames name st
+  in
+  let pan i = Model.pan_px m (if i mod 400 < 200 then 7. else -7.) in
+  let w0 = Gc.minor_words () in
+  for _ = 1 to 1000 do Track.sync tr b ~interval:60. done;
+  Printf.printf "  sync, nothing new     %6.1f w/call\n%!" ((Gc.minor_words () -. w0) /. 1000.);
+  run "track, all points, panning" (fun () -> Model.fit m) pan;
+  run "track, last 150 bars, panning" (fun () -> Model.show_last m 150) pan;
+  run "track, live point per frame" (fun () -> Model.show_last m 150) (fun _ ->
+      Track.add tr ~time:(Bars.last_time b +. 59.) (Bars.last_close b))
+
 (* ---- Volume profile ---- *)
 
 let () =

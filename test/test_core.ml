@@ -1883,6 +1883,98 @@ let bricks_follow_rules =
       renko && line_break && kagi && pnf
       && List.for_all (fun b -> total (Bricks.bars b) <= src_total +. 1e-6) [ r; kg; pf ])
 
+(* ---- Tracks ---- *)
+
+(* Bars of [interval] seconds with random gaps (sessions, missing bars). *)
+let gappy_bars ~seed ~interval n =
+  let r = Gen.rng (Int32.of_int (seed + 1)) in
+  let b = Bars.create () and t = ref 1e9 in
+  for _ = 1 to n do
+    let p = 100. +. Gen.next r in
+    Bars.append b ~time:!t ~open_:p ~high:(p +. 1.) ~low:(p -. 1.) ~close:p ~volume:1.;
+    t := !t +. (interval *. if Gen.next r < 0.1 then float_of_int (2 + int_of_float (Gen.next r *. 50.)) else 1.)
+  done;
+  b
+
+(* From-scratch placement: the bar whose interval holds the time. *)
+let naive_position b ~interval time =
+  let n = Bars.length b in
+  let i = ref (-1) in
+  for j = 0 to n - 1 do if Bars.time b j <= time then i := j done;
+  if !i < 0 then Some (-0.5)
+  else
+    let frac = (time -. Bars.time b !i) /. interval in
+    if frac < 1. then Some (float_of_int !i -. 0.5 +. frac)
+    else if !i < n - 1 then Some (float_of_int !i +. 0.5)
+    else None
+
+let placed_list tr =
+  let s = Track.placed tr in
+  List.init (Series.length s) (fun k -> (Series.x s k, Series.y s k))
+
+let track_times ~seed b ~interval k =
+  let r = Gen.rng (Int32.of_int (seed + 7)) in
+  let lo = Bars.first_time b -. (3. *. interval) and hi = Bars.last_time b +. (3. *. interval) in
+  List.sort compare (List.init k (fun _ -> lo +. (Gen.next r *. (hi -. lo))))
+
+let track_places_in_bar =
+  QCheck.Test.make ~count:200 ~name:"tracks: each point inside the bar holding its time"
+    QCheck.(triple (int_range 1 300) (int_range 0 200) (int_range 0 1000))
+    (fun (n, k, seed) ->
+      let interval = 60. in
+      let b = gappy_bars ~seed ~interval n in
+      let tr = Track.create ~name:"t" ~overlay:true Track.Line in
+      let times = track_times ~seed b ~interval k in
+      List.iteri (fun j t -> Track.add tr ~time:t (float_of_int j)) times;
+      Track.sync tr b ~interval;
+      (* Placement stops at the first point no bar holds yet. *)
+      let rec want = function
+        | [] -> []
+        | t :: rest -> (match naive_position b ~interval t with Some x -> x :: want rest | None -> [])
+      in
+      List.map fst (placed_list tr) = want times)
+
+let track_incremental =
+  QCheck.Test.make ~count:150 ~name:"tracks: live bars, points and history = placed fresh"
+    QCheck.(triple (int_range 2 200) (int_range 0 1000)
+              (make Gen.(list_size (int_range 1 60) (int_range 0 3))))
+    (fun (n, seed, ops) ->
+      let interval = 60. in
+      let all = gappy_bars ~seed ~interval (n + 40) in
+      let slice a len =
+        let f g = Float.Array.init len (fun i -> g all (a + i)) in
+        Bars.of_arrays ~time:(f Bars.time) ~open_:(f Bars.open_) ~high:(f Bars.high) ~low:(f Bars.low)
+          ~close:(f Bars.close) ~volume:(f Bars.volume)
+      in
+      (* Live: start in the middle, bars arrive at the end and history in
+         front, points arrive in between, syncing after every step. *)
+      let start = 20 in
+      let b = slice start 1 in
+      let front = ref start and back = ref (start + 1) in
+      let tr = Track.create ~name:"t" ~overlay:false Track.Step in
+      let r = Gen.rng 3l and last_t = ref (Bars.time all start) and added = ref [] in
+      List.iter
+        (fun op ->
+          (match op with
+          | 0 when !back < Bars.length all ->
+              Bars.append b ~time:(Bars.time all !back) ~open_:1. ~high:2. ~low:0. ~close:1. ~volume:1.;
+              incr back
+          | 1 when !front > 0 ->
+              let k = Int.min !front 5 in
+              Bars.prepend b (slice (!front - k) k);
+              front := !front - k
+          | _ ->
+              last_t := !last_t +. (Gen.next r *. interval *. 1.5);
+              let y = Gen.next r in
+              Track.add tr ~time:!last_t y;
+              added := (!last_t, y) :: !added);
+          Track.sync tr b ~interval)
+        ops;
+      let fresh = Track.create ~name:"t" ~overlay:false Track.Step in
+      List.iter (fun (time, y) -> Track.add fresh ~time y) (List.rev !added);
+      Track.sync fresh b ~interval;
+      placed_list fresh = placed_list tr)
+
 let () =
   unit_checks ();
   QCheck_base_runner.run_tests_main
@@ -1900,4 +1992,4 @@ let () =
       sessions_partition_days; svp_matches_naive; tpo_matches_naive; session_rects_well_formed;
       step_line_shape; book_incremental; book_levels_are_max;
       book_backfill; footprint_covers_bars; footprint_records_trades;
-      bricks_incremental; bricks_follow_rules ]
+      bricks_incremental; bricks_follow_rules; track_places_in_bar; track_incremental ]
