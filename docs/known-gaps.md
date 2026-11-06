@@ -4,13 +4,11 @@
 
 What's missing or approximate, so nothing here oversells itself.
 
-- The Bonsai component takes lines or bars and a bar style. Indicators, drawings
-  and feeds aren't exposed there yet.
 - Adding an indicator computes it over all the bars in one go: up to ~70 ms per
   indicator for 1M bars in the browser, a visible hitch. It could be spread over
   idle time.
 - Indicator settings are fixed at creation; to change a period, remove the
-  indicator and add it again. There's no settings UI or drawing tools yet.
+  indicator and add it again. There's no settings UI yet.
 - Pane sizes aren't saved, and panes can't be reordered or moved to another pane.
 - Recursive indicators (EMA, RSI, MACD) keep old values once they're within
   1e-10 of what a recompute from the new first bar gives, so after a backfill
@@ -52,7 +50,7 @@ What's missing or approximate, so nothing here oversells itself.
   only ([scope](scope.md)). They build from closes, and history in front
   rebuilds all bricks (O(n)).
 - Custom studies (`Kernel` plus `Indicator.Custom`) and tracks are OCaml
-  only: there's no JavaScript or Bonsai API for them yet. Tracks have one
+  and Bonsai only: there's no JavaScript API for them yet. Tracks have one
   pane each, fixed dot sizes, no filled band between two lines, and are
   hidden while a brick style is shown. A point after the last bar's
   interval waits for its bar, and a live point boxes two floats (4 words). `Kernel.highest` and `lowest` fall to O(p) a bar on a
@@ -67,3 +65,6 @@ What's missing or approximate, so nothing here oversells itself.
 - Zooming rebuilds every column. A coarser zoom level could be built by merging
   cached columns when the width ratio is an integer.
 - No GPU timestamp queries yet, no visual regression tests, no exports.
+- In Bonsai, a tool armed from a button takes effect at Bonsai's next
+  frame, so a chart click in the same few milliseconds isn't a drawing
+  click yet. Switching tools mid-placement drops the half-placed drawing.
