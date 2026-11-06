@@ -172,6 +172,29 @@ graph LR
 | [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds | State machines, incremental view maintenance |
 | [**web**](src/web/README.md) | The `Chart` widget, WebGPU and Canvas 2D backends | GPU instancing, layered rendering, FFI |
 
+### Roadmap: beyond charting
+
+Charting is the first of a set of OxCaml trading fundamentals that don't
+exist in OCaml yet. A search of the opam index (November 2026) found no ITCH,
+SBE or FIX decoders, no backtester, and no options or vol library. The next
+three come in this order, each feeding the next. Charting comes first and is
+the current focus.
+
+Each library is held to the same bar as the chart: as fast as the hardware
+allows, with `[@zero_alloc]` checks and a published benchmark. Each is also as
+simple as possible: a small `.mli`, no frameworks, and one obvious way to do
+each thing.
+
+| | Library | What it is | Interview topics |
+|---|---|---|---|
+| 1 | **feed** | Zero-allocation decoders for Nasdaq TotalView-ITCH 5.0, CME MDP 3.0 (SBE) and Databento DBN, plus a normalised L3/L2 book builder with gap detection and recovery. It gives the heatmap and footprint real data. | Binary protocols, sequence numbers and recovery, cache-friendly book building |
+| 2 | **sim** | A deterministic exchange simulator and backtester. It replays `feed` data through `lob`, places your orders in the queue, and models latency, fees and rebates. It reports markouts, fill rates, inventory and P&L, and runs parallel parameter sweeps. | Queue position, adverse selection, why backtests lie, discrete-event simulation |
+| 3 | **vol** | Black-Scholes and Black-76 pricing and greeks, the "Let's Be Rational" implied-vol solver, SVI/SSVI surfaces with no-arbitrage checks, and position greeks on `Incremental`. It adds a smile and surface view to the chart. | Put-call parity, greeks, smile dynamics, root finding, arbitrage constraints |
+
+Runners-up: a FIX engine for order entry, and a real-time risk and P&L
+service once `sim` and `vol` can feed it. These are fundamentals in the same
+sense as [scope](docs/scope.md): the cores done well, not a catalogue.
+
 ## Quick start
 
 ```bash
