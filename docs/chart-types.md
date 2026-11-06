@@ -1,4 +1,4 @@
-[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md)
+[← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md) · [Scope](scope.md)
 
 # Chart types
 
@@ -24,6 +24,11 @@ follow TradingView's defaults:
 - VWAP restarts every UTC day.
 
 Indicators are for candle charts only.
+
+The set is deliberately small. Most named indicators are variations on a few
+cores, so the plan is to expose those cores for you to compose rather than
+add more names. New built-ins come only where a desk would use them as they
+are ([scope](scope.md)).
 
 ## Price scales
 
@@ -99,6 +104,9 @@ candle sits beside the rows.
 ## Renko, line break, Kagi, point & figure
 
 <table><tr><td><img src="img/renko.png" alt="Renko"></td><td><img src="img/kagi.png" alt="Kagi"></td></tr><tr><td><img src="img/line-break.png" alt="Line break"></td><td><img src="img/point-figure.png" alt="Point and figure"></td></tr></table>
+
+These are kept for TradingView compatibility and get fixes only
+([scope](scope.md)).
 
 **Price-only charts**: Renko, line break, Kagi and point & figure
 (`setStyle("renko")`, `"line-break"`, `"kagi"`, `"point-figure"`). Each turns
