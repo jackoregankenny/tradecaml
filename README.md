@@ -18,7 +18,7 @@
   <img alt="WebGPU and Canvas 2D" src="https://img.shields.io/badge/render-WebGPU%20%C2%B7%20Canvas%202D-5b5bd6">
   <img alt="73 zero_alloc functions" src="https://img.shields.io/badge/%5B%40zero__alloc%5D-73%20checked-2ea043">
   <img alt="59 property tests" src="https://img.shields.io/badge/tests-59%20properties-2ea043">
-  <img alt="71 KB gzip" src="https://img.shields.io/badge/bundle-71%20KB%20gzip-8250df">
+  <img alt="72 KB gzip" src="https://img.shields.io/badge/bundle-72%20KB%20gzip-8250df">
   <img alt="TradingView-compatible API" src="https://img.shields.io/badge/API-TradingView%20compatible-131722">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
 </p>
@@ -91,7 +91,7 @@ fixes only, and may move out of the core later.
 [What we build and what we don't →](docs/scope.md)
 
 **Next:**
-- **Framework API:** composable `ta` kernels and custom studies are done in OCaml ([`Kernel`](src/ta/kernel.mli), `Indicator.Custom`). Still to come: the same from JavaScript, custom series and drawing primitives, and the full API in Bonsai.
+- **Framework API:** done in OCaml: composable `ta` kernels and custom studies ([`Kernel`](src/ta/kernel.mli), `Indicator.Custom`), and tracks of your own timestamped data such as fills, inventory and P&L ([`Track`](src/engine/track.mli)). Still to come: the full API in Bonsai, then the same from JavaScript.
 - **Microstructure views:** anchored VWAP, cumulative volume delta, book imbalance, spread and depth, markouts, inventory and P&L, latency histograms.
 - **Real data:** level-2 and trade feed interfaces, with error handling and retries.
 - **Time:** time zones and exchange calendars.
@@ -134,7 +134,7 @@ Where each feature is used, and what it buys.
 | **Unboxed floats, `float#`** | [`Series.lower_bound`](src/colstore/series.mli), [`Indicator.window_sum`](src/ta/indicator.ml), `Lod`'s zoom level | Floats cross non-inlined calls without a heap box. That's what makes the checks above pass. |
 | **Unboxed tuples, `#(a, b)`** | [`Model.visible_range`](src/engine/model.ml) | The engine's hottest query returns two ints with no allocation. |
 | **Kinds, `type t : mutable_data`** | 14 interfaces: `Column`, `Bars`, `Series`, `Model`… | Tells the checker an abstract type is never a float, so arrays of it need no float-array checks. |
-| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 71 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
+| **OxCaml → JavaScript** | [`src/web`](src/web), [`src/js`](src/js) | The same unboxed, kind-annotated engine runs natively and in the browser through js_of_ocaml 6.3+ox. The bundle is 72 KB gzip with no Printf and no polymorphic compare, enforced by [`scripts/bundle.sh`](scripts/bundle.sh). |
 | **Bonsai** | [`bonsai/`](bonsai) | An optional Bonsai v0.18 component and example app. |
 
 The release-only check is set up in the root [`dune`](dune) file. Dev builds
@@ -169,7 +169,7 @@ graph LR
 | [**market**](src/market/README.md) | OHLCV bars, intervals, GARCH prices, order books, footprints | Order books, tick-rule classification, resampling |
 | [**lob**](src/lob/README.md) | Limit order book and matching engine: limit, market, IOC, FOK, cancel, amend | Price-time priority, object pools, open addressing, tail latency |
 | [**ta**](src/ta/README.md) | Composable kernels (rolling windows, EMA/RMA, WMA, standard deviation, rolling extremes, true range, running sums), custom studies, and SMA, EMA, Bollinger, RSI, MACD, VWAP | Streaming and online algorithms, sliding Welford, rolling extremes |
-| [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds | State machines, incremental view maintenance |
+| [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds, tracks | State machines, incremental view maintenance |
 | [**web**](src/web/README.md) | The `Chart` widget, WebGPU and Canvas 2D backends | GPU instancing, layered rendering, FFI |
 
 ### Roadmap: beyond charting
@@ -206,7 +206,7 @@ python3 -m http.server 8765 --directory _build/default
 ```
 
 Then open <http://localhost:8765/demo/index.html>. Try `?style=footprint`,
-`?style=kagi` or `?style=heatmap`, and `&theme=light`. The OxCaml switch is
+`?style=kagi` or `?style=heatmap`, and `&theme=light`. `?mm=1` adds a toy market maker's fills, inventory and P&L as tracks. The OxCaml switch is
 project-local; [docs/building.md](docs/building.md) has the one-time setup.
 
 ```ocaml

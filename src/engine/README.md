@@ -14,6 +14,7 @@ The chart engine: everything between data and pixels, with no browser in sight.
 | [`Bricks`](bricks.mli) | Renko, line break, Kagi and point & figure: a state machine per chart type, fed one price at a time. |
 | [`Style`](style.mli) | Bar styles, Heikin-Ashi and close series kept in step incrementally. |
 | [`Drawing`](drawing.mli) | Trend lines, rays, levels, rectangles and Fibonacci: geometry, hit-testing, snapping and serialisation. |
+| [`Track`](track.mli) | Your own timestamped points (fills, inventory, P&L) placed inside the bar whose interval holds each time, as a line, step line or buy/sell dots. Append-only, so a live point is one append. |
 | [`Feed`](feed.mli) | Data feeds and sessions: paging history, live trades, symbol and interval switching. It's headless and tested. |
 | `Theme`, [`Stats`](stats.mli) | Colours; frame-time statistics. |
 

@@ -104,6 +104,13 @@ type study = {
   pane : pane option;  (* None: drawn over the price *)
 }
 
+(* A track of the user's own timestamped points (Track). *)
+type track_view = {
+  tr : Track.t;
+  tcolor : int;  (* palette index *)
+  tpane : pane option;  (* None: drawn over the price *)
+}
+
 type stats = {
   work : Stats.t;
   geom : Stats.t;
@@ -173,6 +180,9 @@ type t = {
   mutable price_pane : pane;  (* on [model]'s plot and view *)
   mutable volume_pane : pane;
   mutable studies : study list;  (* in the order added *)
+  mutable tracks : track_view list;  (* in the order added *)
+  all_plot : View.rect;  (* every pane: the clip for dots, which may be in any *)
+  mutable track_dots : bool;  (* dots from tracks in [bubbles] this frame *)
   mutable next_color : int;
   (* drawings *)
   mutable drawings : Drawing.t list;  (* bottom to top *)
@@ -271,7 +281,7 @@ let new_pane ?(rect = View.rect ()) ?(yv = View.create ()) weight =
 
 (* Top to bottom. *)
 let panes t =
-  let rest = List.filter_map (fun s -> s.pane) t.studies in
+  let rest = List.filter_map (fun s -> s.pane) t.studies @ List.filter_map (fun k -> k.tpane) t.tracks in
   if is_bars t then t.price_pane :: t.volume_pane :: rest else t.price_pane :: rest
 
 let output_color t (s : study) k =
@@ -341,6 +351,75 @@ let restyle t =
 (* ---- Price scale ---- *)
 
 let is_log t = match Model.scale t.model with Model.Log -> true | _ -> false
+
+(* ---- Tracks ---- *)
+
+(* Tracks are placed on the source's bars: hidden while bricks are shown. *)
+let tracks_on t = is_bars t && t.model == t.source
+
+(* Seconds per bar: the feed's interval, or the smallest recent gap. *)
+let bar_seconds t b =
+  match t.session with
+  | Some s -> Interval.seconds (Feed.interval s)
+  | None ->
+      let n = Bars.length b and best = ref infinity in
+      for i = Int.max 1 (n - 32) to n - 1 do
+        best := Float.min !best (Bars.time b i -. Bars.time b (i - 1))
+      done;
+      if !best > 0. && !best < infinity then !best else 1.
+
+(* Range of a track's values over the view, including the point before it
+   (a step holds its value into the view). *)
+let track_range (k : track_view) (v : View.t) (r : Series.range) =
+  let s = Track.placed k.tr in
+  let n = Series.length s in
+  let k0 = Int.max 0 (Series.lower_bound s (Float_u.of_float v.x0) 0 n - 1) in
+  let k1 = Series.upper_bound s (Float_u.of_float v.x1) k0 n in
+  Series.minmax s k0 k1 r
+
+let scale_track_pane t (k : track_view) (p : pane) =
+  let v = Model.view t.model in
+  p.yv.x0 <- v.x0;
+  p.yv.x1 <- v.x1;
+  track_range k v pane_scratch;
+  let lo, hi = if pane_scratch.lo <= pane_scratch.hi then (pane_scratch.lo, pane_scratch.hi) else (-1., 1.) in
+  let span = if hi -. lo > 1e-12 then hi -. lo else Float.max 1e-9 (Float.abs hi *. 0.02) in
+  p.yv.y0 <- lo -. (span *. 0.1);
+  p.yv.y1 <- hi +. (span *. 0.1);
+  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.dpr)
+
+(* A track's line, or its dots appended to [bubbles]. *)
+let track_geometry t (k : track_view) =
+  let m = t.model in
+  let yv, rect = match k.tpane with Some p -> (p.yv, p.rect) | None -> (Model.view m, Model.plot m) in
+  let lod = Track.lod k.tr in
+  Lod.set_log lod (Option.is_none k.tpane && is_log t);
+  Lod.compute (Track.placed k.tr) yv rect lod;
+  match Track.style k.tr with
+  | Track.Line -> ()
+  | Track.Step -> Lod.stepped lod
+  | Track.Buys | Track.Sells ->
+      let pts = Lod.points lod and n = Lod.length lod in
+      let need = 4 * (t.n_bubbles + n) in
+      if need > Float.Array.length t.bubbles then begin
+        let bs = Float.Array.create (need + (need / 2)) in
+        Float.Array.blit t.bubbles 0 bs 0 (4 * t.n_bubbles);
+        t.bubbles <- bs
+      end;
+      let kind = match Track.style k.tr with Track.Buys -> 0. | _ -> 1. in
+      for j = 0 to n - 1 do
+        let x = Float.Array.get pts (2 * j) in
+        if x < Lod.break then begin
+          let p = 4 * t.n_bubbles in
+          Float.Array.set t.bubbles p x;
+          Float.Array.set t.bubbles (p + 1) (Float.Array.get pts ((2 * j) + 1));
+          Float.Array.set t.bubbles (p + 2) (3.5 *. t.dpr);
+          Float.Array.set t.bubbles (p + 3) kind;
+          t.n_bubbles <- t.n_bubbles + 1
+        end
+      done;
+      t.track_dots <- true
+
 
 let session_mode t =
   match t.chart_style with
@@ -757,7 +836,15 @@ and update_geometry t =
         (fun st ->
           Indicator.update st.ind b;
           match st.pane with Some p -> scale_pane t st p | None -> ())
-        t.studies
+        t.studies;
+      if tracks_on t then begin
+        let interval = bar_seconds t b in
+        List.iter
+          (fun k ->
+            Track.sync k.tr b ~interval;
+            Option.iter (scale_track_pane t k) k.tpane)
+          t.tracks
+      end
   | Model.Line _ -> ());
   if Model.autoscale m then begin
     let i0, i1 = Model.visible m in
@@ -789,6 +876,14 @@ and update_geometry t =
               hi := Float.max !hi pane_scratch.hi)
             (Indicator.outputs st.ind))
       t.studies;
+    if tracks_on t then
+      List.iter
+        (fun k ->
+          if Option.is_none k.tpane then begin
+            track_range k v pane_scratch;
+            widen pane_scratch
+          end)
+        t.tracks;
     Model.autoscale_y ~data ~lo:!lo ~hi:!hi m
   end;
   (* Price labels decide the axis width, which decides the plot width. *)
@@ -801,6 +896,7 @@ and update_geometry t =
   in
   measure_all t.y_labels;
   List.iter (fun st -> Option.iter (fun (p : pane) -> measure_all p.labels) st.pane) t.studies;
+  List.iter (fun k -> Option.iter (fun (p : pane) -> measure_all p.labels) k.tpane) t.tracks;
   if Model.has_data m then
     widest :=
       Float.max !widest
@@ -863,7 +959,11 @@ and update_geometry t =
                   Lod.compute_grouped out yv rect ~group ~origin st.lods.(k)
               | Indicator.Histogram -> Histogram.compute out yv rect ~group ~origin st.hist)
             (Indicator.outputs st.ind))
-        t.studies
+        t.studies;
+      t.track_dots <- false;
+      t.all_plot.width <- plot.width;
+      t.all_plot.height <- plot_bottom_px t;
+      if tracks_on t then List.iter (track_geometry t) t.tracks
 
 (* The close line of line styles, as [part]s through [area ~part ~base ~clip]:
    a plain line, a line filled to the pane's bottom, or the two sides of a
@@ -895,7 +995,15 @@ and study_lines t f =
           | Indicator.Line -> f (output_color t st k) clip st.lods.(k)
           | Indicator.Histogram -> ())
         (Indicator.styles st.ind))
-    t.studies
+    t.studies;
+  if tracks_on t then
+    List.iter
+      (fun k ->
+        match Track.style k.tr with
+        | Track.Line | Track.Step ->
+            f k.tcolor (match k.tpane with Some p -> p.rect | None -> Model.plot t.model) (Track.lod k.tr)
+        | Track.Buys | Track.Sells -> ())
+      t.tracks
 
 and draw_series t =
   let m = t.model in
@@ -957,7 +1065,8 @@ and draw_series t =
       if t.n_markers > 0 then
         Gpu.rects ~top:true g f ~colors:t.style.kind_rgba
           [ { Gpu.rs = t.markers; first = 0; count = t.n_markers; clip = plot } ];
-      Gpu.bubbles g f ~colors:t.style.kind_rgba t.bubbles ~count:t.n_bubbles ~clip:plot;
+      Gpu.bubbles g f ~colors:t.style.kind_rgba t.bubbles ~count:t.n_bubbles
+        ~clip:(if t.track_dots then t.all_plot else plot);
       Gpu.end_frame g f
   | Model.Bars _, C2d c ->
       let o = Model.candles m in
@@ -994,7 +1103,8 @@ and draw_series t =
           C2d.draw_line c ~color:t.style.palette.(color) ~width:line_w ~clip (Lod.points lod)
             (Lod.length lod));
       C2d.draw_rects c ~colors:t.style.kinds ~clip:plot t.markers ~first:0 ~count:t.n_markers;
-      C2d.draw_bubbles c ~colors:t.style.kinds t.bubbles ~count:t.n_bubbles ~clip:plot
+      C2d.draw_bubbles c ~colors:t.style.kinds t.bubbles ~count:t.n_bubbles
+        ~clip:(if t.track_dots then t.all_plot else plot)
 
 (* Bottom of the plotting area: the last pane's bottom. *)
 and plot_bottom_px t =
@@ -1056,6 +1166,7 @@ and draw_bg t =
             C2d.set_dash c s.dash_none
           end)
     t.studies;
+  List.iter (fun k -> Option.iter (fun (p : pane) -> grid p.yv p.rect p.ticks.values p.labels) k.tpane) t.tracks;
   (* Vertical grid + time labels *)
   if Model.has_data m then begin
     let ticks = Model.x_ticks m ~px_per_x:(pw /. d /. View.span_x v) ~min_px:84. in
@@ -1361,6 +1472,24 @@ and study_legend t st ~x ~y ~i ~decimals =
          (legend_text t ~slot:f_value ~gap:(7. *. d) x y text, k + 1))
        (x, 0) styles)
 
+(* "NAME  value" for a track at bar [i]: the last point up to the bar's
+   end (for dots, only one inside the bar). *)
+and track_legend t k ~x ~y ~i ~decimals =
+  let c = t.ui_ctx and s = t.style and d = t.dpr in
+  set_font c t f_value;
+  C2d.fill_style c s.s_text;
+  let x = legend_text t ~slot:f_value ~gap:(8. *. d) x y (Track.name k.tr) in
+  let pts = Track.placed k.tr in
+  let j = Series.upper_bound pts (Float_u.of_float (float_of_int i +. 0.5)) 0 (Series.length pts) - 1 in
+  let dots = match Track.style k.tr with Track.Buys | Track.Sells -> true | Track.Line | Track.Step -> false in
+  let v = if j >= 0 && ((not dots) || Series.x pts j >= float_of_int i -. 0.5) then Series.y pts j else nan in
+  C2d.fill_style c
+    (match Track.style k.tr with
+    | Track.Buys -> s.s_up
+    | Track.Sells -> s.s_down
+    | Track.Line | Track.Step -> s.palette.(k.tcolor mod Array.length s.palette));
+  ignore (legend_text t ~slot:f_value ~gap:0. x y (if Float.is_nan v then "–" else Ticks.format_number ~decimals v))
+
 and draw_ui t =
   let c = t.ui_ctx and s = t.style and m = t.model and d = t.dpr in
   C2d.clear c (Jsx.fl t.ui "width") (Jsx.fl t.ui "height");
@@ -1481,7 +1610,11 @@ and draw_ui t =
             match List.find_opt (fun st -> match st.pane with Some p -> within p.rect | None -> false) t.studies with
             | Some { pane = Some p; _ } ->
                 Ticks.format_number ~decimals:(Int.max 2 (p.ticks.decimals + 1)) (View.y_of_px p.yv p.rect cy)
-            | _ -> ""
+            | _ -> (
+                match List.find_opt (fun k -> match k.tpane with Some p -> within p.rect | None -> false) t.tracks with
+                | Some { tpane = Some p; _ } ->
+                    Ticks.format_number ~decimals:(Int.max 2 (p.ticks.decimals + 1)) (View.y_of_px p.yv p.rect cy)
+                | _ -> "")
         in
         if axis_text <> "" then
           draw_label t ~x:(pw +. (4. *. d)) ~y:cy ~align:`Left axis_text ~bg:s.s_label_bg
@@ -1550,6 +1683,19 @@ and draw_ui t =
                   study_legend t st ~x:(14. *. d) ~y:(p.rect.top +. (12. *. d)) ~i
                     ~decimals:(Int.max 2 (p.ticks.decimals + 1)))
           t.studies;
+        if tracks_on t then
+          List.iter
+            (fun k ->
+              match k.tpane with
+              | None ->
+                  track_legend t k ~x:(14. *. d) ~y:(yy +. (float_of_int !row *. 18. *. d)) ~i
+                    ~decimals:t.price_dec;
+                  incr row
+              | Some p ->
+                  if p.rect.height > 24. *. d then
+                    track_legend t k ~x:(14. *. d) ~y:(p.rect.top +. (12. *. d)) ~i
+                      ~decimals:(Int.max 2 (p.ticks.decimals + 1)))
+            t.tracks;
         if vol.height > 20. *. d then begin
           let vy = vol.top +. (12. *. d) in
           C2d.fill_style c s.s_text;
@@ -1937,7 +2083,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       prev_frame = 0.; drivers = []; observer = Jsx.null; default_bars;
       price_pane = new_pane ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
       volume_pane = new_pane ~rect:(Model.volume_plot model) 0.22;
-      studies = []; next_color = 0;
+      studies = []; tracks = []; all_plot = View.rect (); track_dots = false; next_color = 0;
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
       session = None; on_feed = ignore;
@@ -2100,6 +2246,25 @@ let remove_indicator t ind =
   invalidate t
 
 let indicators t = List.map (fun st -> st.ind) t.studies
+
+(* ---- Tracks ---- *)
+
+let add_track t tr =
+  if not (is_bars t) then invalid_arg "Chart.add_track: tracks need a candle chart";
+  if not (List.exists (fun k -> k.tr == tr) t.tracks) then begin
+    let k = { tr; tcolor = t.next_color; tpane = (if Track.overlay tr then None else Some (new_pane 0.3)) } in
+    t.next_color <- t.next_color + 1;
+    t.tracks <- t.tracks @ [ k ];
+    t.dirty_ui <- true;
+    invalidate t
+  end
+
+let remove_track t tr =
+  t.tracks <- List.filter (fun k -> k.tr != tr) t.tracks;
+  t.dirty_ui <- true;
+  invalidate t
+
+let tracks t = List.map (fun k -> k.tr) t.tracks
 
 (* ---- Drawings ---- *)
 

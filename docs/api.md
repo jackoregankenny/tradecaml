@@ -28,6 +28,15 @@ let stoch = Indicator.Custom {
     done) } in
 ignore (Chart.add_indicator chart stoch);
 
+(* Your own timestamped data: fills on the price, inventory in a pane. *)
+let buys = Track.create ~name:"Buys" ~overlay:true Track.Buys in
+let inventory = Track.create ~name:"Inventory" ~overlay:false Track.Step in
+Chart.add_track chart buys;
+Chart.add_track chart inventory;
+Track.add buys ~time:fill_time fill_price;     (* times non-decreasing *)
+Track.add inventory ~time:fill_time position;
+Chart.invalidate chart
+
 let chart = Chart.create ~parent ~theme:Theme.dark (Series.of_arrays xs ys) in
 Chart.append chart x y   (* the view follows the latest point *)
 ```

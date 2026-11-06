@@ -99,6 +99,20 @@ val add_indicator : t -> Indicator.spec -> Indicator.t
 val remove_indicator : t -> Indicator.t -> unit
 val indicators : t -> Indicator.t list
 
+(** {2 Tracks}
+
+    Your own timestamped points (fills, inventory, P&L), placed inside the
+    bars that hold their times. See {!Track}. *)
+
+val add_track : t -> Track.t -> unit
+(** Adds it over the price or in a pane of its own ({!Track.overlay}).
+    After {!Track.add}, call {!invalidate} (any data change also redraws).
+    Hidden while a brick style is shown. @raise Invalid_argument on a line
+    chart. *)
+
+val remove_track : t -> Track.t -> unit
+val tracks : t -> Track.t list
+
 (** {2 Drawings}
 
     Trend lines, rays, horizontal and vertical lines, rectangles and
