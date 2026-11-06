@@ -448,6 +448,84 @@ let naive_ema xs ~first p =
   done;
   e
 
+(* Custom studies built only from Kernel, so every kernel is checked
+   against a from-scratch definition, fresh and incrementally. *)
+let custom ?(hidden = 0) ?(warmup = 1) name compute =
+  Indicator.Custom
+    { name; outputs = [| (name, Indicator.Line) |]; hidden; overlay = false; range = None;
+      levels = [||]; warmup; compute }
+
+let atr p =
+  custom ~hidden:1 ~warmup:p ("ATR " ^ string_of_int p) (fun b ~outs ~hidden ~from ~n ->
+      Kernel.true_range ~high:(Bars.unsafe_high b) ~low:(Bars.unsafe_low b)
+        ~close:(Bars.unsafe_close b) ~dst:hidden.(0) ~from ~n;
+      Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n)
+
+let stoch p =
+  custom ~hidden:2 ~warmup:p ("STOCH " ^ string_of_int p) (fun b ~outs ~hidden ~from ~n ->
+      let hh = hidden.(0) and ll = hidden.(1) and c = Bars.unsafe_close b in
+      Kernel.highest ~src:(Bars.unsafe_high b) ~dst:hh ~first:0 ~p ~from ~n;
+      Kernel.lowest ~src:(Bars.unsafe_low b) ~dst:ll ~first:0 ~p ~from ~n;
+      for i = from to n - 1 do
+        let h = Column.get hh i and l = Column.get ll i in
+        Column.set outs.(0) i (if h > l then 100. *. (Column.get c i -. l) /. (h -. l) else if h = l then 50. else nan)
+      done)
+
+let wma p =
+  custom ~warmup:p ("WMA " ^ string_of_int p) (fun b ~outs ~hidden:_ ~from ~n ->
+      Kernel.wma ~src:(Bars.unsafe_close b) ~dst:outs.(0) ~first:0 ~p ~from ~n)
+
+let obv =
+  custom ~hidden:1 "OBV" (fun b ~outs ~hidden ~from ~n ->
+      let sv = hidden.(0) and v = Bars.unsafe_volume b in
+      Kernel.change ~src:(Bars.unsafe_close b) ~dst:sv ~first:0 ~lag:1 ~from ~n;
+      for i = from to n - 1 do
+        let d = Column.get sv i in
+        Column.set sv i (if d > 0. then Column.get v i else if d < 0. then -.Column.get v i else if d = 0. then 0. else nan)
+      done;
+      Kernel.cumsum ~src:sv ~dst:outs.(0) ~first:0 ~from ~n)
+
+let naive_custom name b =
+  let n = Bars.length b and c = close_arr b in
+  let h = Array.init n (Bars.high b) and l = Array.init n (Bars.low b) in
+  let p () = int_of_string (List.nth (String.split_on_char ' ' name) 1) in
+  match List.hd (String.split_on_char ' ' name) with
+  | "ATR" ->
+      let p = p () in
+      let tr = Array.init n (fun i -> if i = 0 then h.(0) -. l.(0) else Float.max h.(i) c.(i - 1) -. Float.min l.(i) c.(i - 1)) in
+      let r = Array.make n nan in
+      for i = p - 1 to n - 1 do
+        r.(i) <-
+          (if i = p - 1 then Array.fold_left ( +. ) 0. (Array.sub tr 0 p) /. float_of_int p
+           else ((r.(i - 1) *. float_of_int (p - 1)) +. tr.(i)) /. float_of_int p)
+      done;
+      r
+  | "STOCH" ->
+      let p = p () in
+      Array.init n (fun i ->
+          if i < p - 1 then nan
+          else begin
+            let hh = ref neg_infinity and ll = ref infinity in
+            for j = i - p + 1 to i do hh := Float.max !hh h.(j); ll := Float.min !ll l.(j) done;
+            if !hh > !ll then 100. *. (c.(i) -. !ll) /. (!hh -. !ll) else 50.
+          end)
+  | "WMA" ->
+      let p = p () in
+      Array.init n (fun i ->
+          if i < p - 1 then nan
+          else begin
+            let s = ref 0. in
+            for j = 0 to p - 1 do s := !s +. (float_of_int (p - j) *. c.(i - j)) done;
+            !s /. (float_of_int (p * (p + 1)) /. 2.)
+          end)
+  | _ (* OBV *) ->
+      let r = Array.make n 0. in
+      for i = 1 to n - 1 do
+        let d = c.(i) -. c.(i - 1) in
+        r.(i) <- r.(i - 1) +. (if d > 0. then Bars.volume b i else if d < 0. then -.Bars.volume b i else 0.)
+      done;
+      r
+
 let naive spec b =
   let c = close_arr b and n = Bars.length b in
   match spec with
@@ -509,6 +587,7 @@ let naive spec b =
         r.(i) <- (if !v > 0. then !pv /. !v else (Bars.high b i +. Bars.low b i +. Bars.close b i) /. 3.)
       done;
       [| r |]
+  | Custom c -> [| naive_custom c.name b |]
 
 let close_enough a b =
   (Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-7 *. Float.max 1. (Float.abs b)
@@ -531,7 +610,11 @@ let gen_spec =
         map2 (fun p k -> Indicator.Bollinger (p, float_of_int k /. 2.)) (int_range 1 40) (int_range 1 6);
         map (fun p -> Indicator.Rsi p) (int_range 1 40);
         map3 (fun f s g -> Indicator.Macd (f, s, g)) (int_range 1 20) (int_range 1 40) (int_range 1 15);
-        return Indicator.Vwap ])
+        return Indicator.Vwap;
+        map atr (int_range 1 40);
+        map stoch (int_range 1 40);
+        map wma (int_range 1 40);
+        return obv ])
 
 let spec_print = function
   | Indicator.Sma p -> "SMA " ^ string_of_int p
@@ -540,6 +623,7 @@ let spec_print = function
   | Rsi p -> "RSI " ^ string_of_int p
   | Macd (f, s, g) -> Printf.sprintf "MACD %d %d %d" f s g
   | Vwap -> "VWAP"
+  | Custom c -> c.name
 
 let arb_spec = QCheck.make ~print:spec_print gen_spec
 

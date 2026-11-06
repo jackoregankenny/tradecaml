@@ -13,6 +13,19 @@
    of their first [p] inputs, RSI uses Wilder smoothing, Bollinger bands use
    the population standard deviation, VWAP restarts every UTC day. *)
 
+type style = Line | Histogram
+
+type custom = {
+  name : string;
+  outputs : (string * style) array;
+  hidden : int;
+  overlay : bool;
+  range : (float * float) option;
+  levels : float array;
+  warmup : int;
+  compute : Bars.t -> outs:Column.t array -> hidden:Column.t array -> from:int -> n:int -> unit;
+}
+
 type spec =
   | Sma of int
   | Ema of int
@@ -20,8 +33,7 @@ type spec =
   | Rsi of int
   | Macd of int * int * int
   | Vwap
-
-type style = Line | Histogram
+  | Custom of custom
 
 type t = {
   spec : spec;
@@ -30,6 +42,7 @@ type t = {
   mutable org : int;  (* the owner's origin *)
   mutable n : int;  (* bars computed *)
   mutable outs : Series.t array;
+  mutable ys : Column.t array;  (* the outputs' columns, for custom code *)
   mutable hidden : Column.t array;
 }
 
@@ -44,27 +57,38 @@ let name t =
   | Rsi p -> "RSI " ^ i p
   | Macd (f, s, g) -> "MACD " ^ i f ^ " " ^ i s ^ " " ^ i g
   | Vwap -> "VWAP"
+  | Custom c -> c.name
 
 let output_names t =
   match t.spec with
   | Bollinger _ -> [| "Basis"; "Upper"; "Lower" |]
   | Macd _ -> [| "MACD"; "Signal"; "Histogram" |]
+  | Custom c -> Array.map fst c.outputs
   | _ -> [| name t |]
 
 let styles t =
-  match t.spec with Macd _ -> [| Line; Line; Histogram |] | _ -> Array.map (fun _ -> Line) (output_names t)
+  match t.spec with
+  | Macd _ -> [| Line; Line; Histogram |]
+  | Custom c -> Array.map snd c.outputs
+  | _ -> Array.map (fun _ -> Line) (output_names t)
 
 let hidden_count = function
   | Rsi _ -> 2 (* Wilder average gain, loss *)
   | Macd _ -> 2 (* fast, slow EMA *)
   | Vwap -> 2 (* session sum of price * volume, of volume *)
+  | Custom c -> c.hidden
   | Sma _ | Ema _ | Bollinger _ -> 0
 
-let overlay t = match t.spec with Sma _ | Ema _ | Bollinger _ | Vwap -> true | Rsi _ | Macd _ -> false
-let fixed_range t = match t.spec with Rsi _ -> Some (0., 100.) | _ -> None
+let overlay t =
+  match t.spec with
+  | Sma _ | Ema _ | Bollinger _ | Vwap -> true
+  | Rsi _ | Macd _ -> false
+  | Custom c -> c.overlay
+
+let fixed_range t = match t.spec with Rsi _ -> Some (0., 100.) | Custom c -> c.range | _ -> None
 
 let levels t =
-  match t.spec with Rsi _ -> [| 30.; 70. |] | Macd _ -> [| 0. |] | _ -> [||]
+  match t.spec with Rsi _ -> [| 30.; 70. |] | Macd _ -> [| 0. |] | Custom c -> c.levels | _ -> [||]
 
 let valid spec =
   let pos p = p >= 1 && p <= 100_000 in
@@ -73,11 +97,13 @@ let valid spec =
   | Bollinger (p, k) -> pos p && k > 0.
   | Macd (f, s, g) -> pos f && pos s && pos g
   | Vwap -> true
+  | Custom c -> Array.length c.outputs >= 1 && c.hidden >= 0 && c.warmup >= 0
 
 let create spec =
   if not (valid spec) then invalid_arg "Indicator.create: bad parameters";
-  let t = { spec; owner = no_bars; org = 0; ver = -1; n = 0; outs = [||]; hidden = [||] } in
+  let t = { spec; owner = no_bars; org = 0; ver = -1; n = 0; outs = [||]; ys = [||]; hidden = [||] } in
   t.outs <- Array.init (Array.length (output_names t)) (fun _ -> Series.indexed ());
+  t.ys <- Array.map Series.unsafe_ys t.outs;
   t.hidden <- Array.init (hidden_count spec) (fun _ -> Column.create ());
   t
 
@@ -85,47 +111,8 @@ let spec t = t.spec
 let outputs t = t.outs
 let value t k i = Series.y t.outs.(k) i
 
-(* ---- Building blocks: plain loops over float columns ----
-
-   Outputs are written straight into their series' arrays (see
-   Series.reserve / commit), so a full computation is a few tight passes. *)
-
 let[@inline] get a i = Column.get a i
 let[@inline] set a i v = Column.set a i v
-
-(* Unboxed result: a plain float returned from a function that isn't
-   inlined would be allocated. *)
-let[@zero_alloc] window_sum src j p : float# =
-  let s = ref 0. in
-  for m = j - p + 1 to j do
-    s := !s +. get src m
-  done;
-  Float_u.of_float !s
-
-(* SMA of [src] (valid from [first]) into [dst] for bars [from, n). *)
-let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
-  let start = first + p - 1 and fp = float_of_int p in
-  for i = from to Int.min n start - 1 do set dst i nan done;
-  let i0 = Int.max from start in
-  if i0 < n then begin
-    let sum = ref (Float_u.to_float (window_sum src i0 p)) in
-    set dst i0 (!sum /. fp);
-    for i = i0 + 1 to n - 1 do
-      sum := !sum +. get src i -. get src (i - p);
-      set dst i (!sum /. fp)
-    done
-  end
-
-(* EMA of [src] (valid from [first]) into [dst], seeded with the SMA of its
-   first [p] values; reads dst.(from - 1). *)
-let[@zero_alloc] ema ~src ~dst ~first ~p ~from ~n =
-  let alpha = 2. /. float_of_int (p + 1) in
-  let seed = first + p - 1 in
-  for i = from to n - 1 do
-    if i < seed then set dst i nan
-    else if i = seed then set dst i (Float_u.to_float (window_sum src i p) /. float_of_int p)
-    else set dst i ((alpha *. get src i) +. ((1. -. alpha) *. get dst (i - 1)))
-  done
 
 (* ---- Recompute bars [from, n) ---- *)
 
@@ -133,24 +120,18 @@ let[@zero_alloc] recompute t b ~from ~n =
   let close = Bars.unsafe_close b in
   let out k = Series.unsafe_ys t.outs.(k) and hid k = t.hidden.(k) in
   match t.spec with
-  | Sma p -> sma ~src:close ~dst:(out 0) ~first:0 ~p ~from ~n
-  | Ema p -> ema ~src:close ~dst:(out 0) ~first:0 ~p ~from ~n
+  | Sma p -> Kernel.sma ~src:close ~dst:(out 0) ~first:0 ~p ~from ~n
+  | Ema p -> Kernel.ema ~src:close ~dst:(out 0) ~first:0 ~p ~from ~n
   | Bollinger (p, k) ->
+      (* The deviation goes into [up] first: stdev reads only its source,
+         so overwriting it with the band is safe for later ticks. *)
       let basis = out 0 and up = out 1 and lo = out 2 in
-      sma ~src:close ~dst:basis ~first:0 ~p ~from ~n;
+      Kernel.sma ~src:close ~dst:basis ~first:0 ~p ~from ~n;
+      Kernel.stdev ~src:close ~dst:up ~first:0 ~p ~from ~n;
       for i = from to n - 1 do
-        if i < p - 1 then (set up i nan; set lo i nan)
-        else begin
-          let m = get basis i in
-          let v = ref 0. in
-          for j = i - p + 1 to i do
-            let d = get close j -. m in
-            v := !v +. (d *. d)
-          done;
-          let sd = sqrt (!v /. float_of_int p) in
-          set up i (m +. (k *. sd));
-          set lo i (m -. (k *. sd))
-        end
+        let m = get basis i and sd = get up i in
+        set up i (m +. (k *. sd));
+        set lo i (m -. (k *. sd))
       done
   | Rsi p ->
       let fp = float_of_int p and ag = hid 0 and al = hid 1 and r = out 0 in
@@ -178,13 +159,13 @@ let[@zero_alloc] recompute t b ~from ~n =
       done
   | Macd (f, s, g) ->
       let fast = hid 0 and slow = hid 1 and macd = out 0 and signal = out 1 and hist = out 2 in
-      ema ~src:close ~dst:fast ~first:0 ~p:f ~from ~n;
-      ema ~src:close ~dst:slow ~first:0 ~p:s ~from ~n;
+      Kernel.ema ~src:close ~dst:fast ~first:0 ~p:f ~from ~n;
+      Kernel.ema ~src:close ~dst:slow ~first:0 ~p:s ~from ~n;
       let first = Int.max f s - 1 in
       for i = from to n - 1 do
         set macd i (if i < first then nan else get fast i -. get slow i)
       done;
-      ema ~src:macd ~dst:signal ~first ~p:g ~from ~n;
+      Kernel.ema ~src:macd ~dst:signal ~first ~p:g ~from ~n;
       for i = from to n - 1 do
         set hist i (get macd i -. get signal i)
       done
@@ -204,6 +185,15 @@ let[@zero_alloc] recompute t b ~from ~n =
         set sv i vs;
         set r i (if vs > 0. then pv /. vs else tp)
       done
+  | Custom _ -> () (* run by [custom_step], outside the checked path *)
+
+(* User code can't be checked for allocation: this is the one call into
+   it, kept out of line so the built-in path stays checked. *)
+let[@zero_alloc assume] [@inline never] custom_step t b ~from ~n =
+  match t.spec with
+  | Custom c ->
+      c.compute b ~outs:t.ys ~hidden:t.hidden ~from ~n
+  | _ -> ()
 
 (* Bars from the front before a recursive output can have reached its
    steady form, in the old numbering. *)
@@ -211,6 +201,7 @@ let warmup = function
   | Sma p | Ema p | Bollinger (p, _) | Rsi p -> p
   | Macd (f, s, g) -> Int.max f s + g
   | Vwap -> 1
+  | Custom c -> c.warmup
 
 let[@inline] close_enough (a : float) (b : float) =
   (a <> a && b <> b) || Float.abs (a -. b) <= (1e-10 *. (Float.abs a +. Float.abs b)) +. 1e-12
@@ -227,6 +218,7 @@ let extend_front t b k =
   let rec go a e step =
     let was = Array.map (fun c -> Column.get c (e - 1)) state in
     recompute t b ~from:a ~n:e;
+    custom_step t b ~from:a ~n:e;
     let same = ref (e > k) in
     Array.iteri (fun i c -> if not (close_enough was.(i) (Column.get c (e - 1))) then same := false) state;
     if !same || e >= t.n then e else go e (Int.min t.n (e + step)) (2 * step)
@@ -243,6 +235,7 @@ let[@zero_alloc] advance t b ~from ~n =
     Series.reserve (Array.unsafe_get t.outs k) n
   done;
   recompute t b ~from ~n;
+  custom_step t b ~from ~n;
   for k = 0 to Array.length t.outs - 1 do
     Series.commit (Array.unsafe_get t.outs k) ~from ~len:n
   done
@@ -253,6 +246,7 @@ let update t b =
   let e = if same then Bars.min_edit_since b t.ver else 0 in
   if e = 0 then begin
     t.outs <- Array.map (fun _ -> Series.indexed ()) t.outs;
+    t.ys <- Array.map Series.unsafe_ys t.outs;
     t.hidden <- Array.map (fun _ -> Column.create ()) t.hidden;
     t.n <- 0
   end
