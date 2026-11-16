@@ -36,12 +36,10 @@ let mix (x : Theme.rgba) (y : Theme.rgba) u =
 
 (* Gradient kinds (Profile.kind_ramp): kind = 100 * family + level, 32
    levels along the theme's ramp in four families of opacity. *)
-let ramp_alpha = [| 0.85; 0.32; 0.42; 0.15 |]
-
 let ramp_color (th : Theme.t) ~family level =
   let u = float_of_int level /. 31. in
   let c = if u < 0.5 then mix th.ramp.(0) th.ramp.(1) (2. *. u) else mix th.ramp.(1) th.ramp.(2) ((2. *. u) -. 1.) in
-  Theme.with_alpha c ramp_alpha.(family - 1)
+  Theme.with_alpha c Ramp.kind_alpha.(family - 1)
 
 let kinds th rgba =
   Array.init 432 (fun k ->
