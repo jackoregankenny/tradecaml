@@ -1,6 +1,6 @@
 (library
  (name tradecaml_web)
  (public_name tradecaml.web)
- (private_modules c2d gpu style_c2d)
+ (private_modules c2d gpu chart_paint footprint_view bricks_view)
  (flags (:standard -w +a-4-9-40-41-42-44-45-70))
  (libraries tradecaml))

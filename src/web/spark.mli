@@ -2,10 +2,12 @@
     canvas, scaled to its own range, with a dot on the last value. No axes,
     no input.
 
-    It is the smallest widget on the kit's plumbing: a {!Surface} with one
-    layer, a {!Frame} client in the page's shared animation loop, and
-    {!Tradecaml.Lod} to reduce the series to the canvas's width. A page of
-    them repaints in one animation frame, and an idle one costs nothing.
+    It is the smallest widget on the kit's plumbing, and [spark.ml] is the
+    pattern to copy: a {!Surface} with one layer, a {!Frame} client in the
+    page's shared animation loop, {!Paint} rebuilt when the pixel ratio
+    changes, and {!Tradecaml.Lod} to reduce the series to the canvas's
+    width. A page of them repaints in one animation frame, and an idle one
+    costs nothing.
 
     {[
       let s = Spark.create ~parent series in

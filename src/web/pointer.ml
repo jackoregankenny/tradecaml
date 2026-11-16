@@ -2,10 +2,10 @@ type t = {
   mutable x : float;
   mutable y : float;
   mutable hover : bool;
-  samples_t : float array;
+  samples_t : float array;  (* the last 8 positions, a ring *)
   samples_x : float array;
   mutable sample_i : int;
-  mutable vel : float;
+  mutable vel : float;  (* CSS px / ms *)
   mutable last_ts : float;
 }
 
@@ -17,37 +17,47 @@ let pos el e =
   let r = Jsx.call el "getBoundingClientRect" [||] in
   (Jsx.fl e "clientX" -. Jsx.fl r "left", Jsx.fl e "clientY" -. Jsx.fl r "top")
 
-let record_at p ts x =
+let x p = p.x
+let y p = p.y
+
+let move p x y =
+  p.x <- x;
+  p.y <- y
+
+let hover p = p.hover
+let set_hover p h = p.hover <- h
+
+let record p x =
   let k = p.sample_i land 7 in
-  p.samples_t.(k) <- ts;
+  p.samples_t.(k) <- Jsx.now ();
   p.samples_x.(k) <- x;
   p.sample_i <- p.sample_i + 1
 
-let record p x = record_at p (Jsx.now ()) x
+let stop p = p.vel <- 0.
 
 let press p x y =
-  p.vel <- 0.;
-  p.x <- x;
-  p.y <- y;
+  stop p;
+  move p x y;
   p.sample_i <- 0;
   record p x
 
-(* Average velocity over the last ~80 ms of movement. *)
+(* The oldest sample within 80 ms of the last. *)
+let window_start p last n =
+  let best = ref last in
+  for j = 1 to n - 1 do
+    let k = (p.sample_i - 1 - j) land 7 in
+    if p.samples_t.(last) -. p.samples_t.(k) <= 80. then best := k
+  done;
+  !best
+
+(* 0 unless the pointer was still moving in the last 60 ms. *)
 let release_velocity p now =
-  let n = Int.min 8 p.sample_i in
-  if n < 2 then 0.
+  let n = Int.min 8 p.sample_i and last = (p.sample_i - 1) land 7 in
+  if n < 2 || now -. p.samples_t.(last) > 60. then 0.
   else begin
-    let last = (p.sample_i - 1) land 7 in
-    if now -. p.samples_t.(last) > 60. then 0.
-    else begin
-      let best = ref last in
-      for j = 1 to n - 1 do
-        let k = (p.sample_i - 1 - j) land 7 in
-        if p.samples_t.(last) -. p.samples_t.(k) <= 80. then best := k
-      done;
-      let dt = p.samples_t.(last) -. p.samples_t.(!best) in
-      if dt < 8. then 0. else (p.samples_x.(last) -. p.samples_x.(!best)) /. dt
-    end
+    let first = window_start p last n in
+    let dt = p.samples_t.(last) -. p.samples_t.(first) in
+    if dt < 8. then 0. else (p.samples_x.(last) -. p.samples_x.(first)) /. dt
   end
 
 let release p =
@@ -63,11 +73,9 @@ let coast p ts =
   let dt = Float.min 50. (ts -. p.last_ts) in
   let d = p.vel *. dt in
   p.vel <- p.vel *. exp (-.dt /. 325.);
-  if Float.abs p.vel < 0.01 then p.vel <- 0.;
+  if Float.abs p.vel < 0.01 then stop p;
   p.last_ts <- ts;
   d
-
-let idle p ts = p.last_ts <- ts
 
 let wheel_delta e ~page =
   let scale = match Jsx.to_int (Jsx.get e "deltaMode") with 1 -> 16. | 2 -> page | _ -> 1. in

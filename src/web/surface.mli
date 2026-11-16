@@ -1,50 +1,44 @@
-(** A widget's place on the page: a root element filling its parent, and
-    canvases stacked in it, bottom to top, all at the same size in device
+(** A widget's place on the page: a root element filling its parent, with
+    canvases stacked in it bottom to top, all the same size in device
     pixels.
 
-    Layers let a widget repaint only what changed (the chart has three:
-    background and axes, series, and the crosshair overlay). The surface
-    follows its parent's size and the device pixel ratio: call {!layout}
-    when {!on_resize} fires. *)
+    Separate layers let a widget repaint only what changed (the chart has
+    three: background and axes, series, and the crosshair overlay). Call
+    {!layout} once after {!create} and again whenever {!on_resize} fires. *)
 
-type t = private {
-  root : Jsx.t;  (** the [div] holding the layers *)
-  layers : Jsx.t array;  (** canvases, bottom to top *)
-  min_css : float;
-  mutable css_w : float;  (** size in CSS px, at least [min_css] *)
-  mutable css_h : float;
-  mutable dpr : float;  (** device px per CSS px, at least 1 *)
-  mutable observer : Jsx.t;  (** the ResizeObserver, or null *)
-}
+type t
 
 val create : ?focusable:bool -> ?min_css:float -> parent:Jsx.t -> int -> t
 (** [create ~parent n] appends a root with [n] layers to [parent]. With
-    [focusable] (the default) the root takes keyboard focus and claims
-    touch gestures and text selection for itself, as an interactive widget
-    needs. [min_css] (default 1) bounds each side. Call {!layout} to size
-    the layers. *)
+    [focusable] (the default) the root takes keyboard focus and claims touch
+    gestures and text selection, as an interactive widget needs. [min_css]
+    (default 1) is the smallest width and height used. *)
 
+val root : t -> Jsx.t
 val layer : t -> int -> Jsx.t
 
-val new_layer : unit -> Jsx.t
-(** A canvas styled to stack in a root (absolute, top left). *)
+val width : t -> float
+(** In CSS px, as of the last {!layout}. *)
 
-val replace : t -> int -> Jsx.t -> unit
-(** [replace s i cv] puts [cv] where layer [i] was, removes the old one
-    and sizes [cv]: e.g. to swap a Canvas 2D layer for a WebGPU one, which
-    can't share a canvas. *)
+val height : t -> float
 
-val size_canvas : t -> Jsx.t -> unit
-(** Give a canvas the surface's size: backing store in device px, style
-    in CSS px. *)
+val dpr : t -> float
+(** Device px per CSS px, at least 1. *)
 
 val layout : t -> bool
-(** Read the root's size and the device pixel ratio, and size every layer.
-    [true] when the ratio changed (anything built per ratio, like font
-    strings, is stale). *)
+(** Read the root's size and the device pixel ratio and size every layer
+    to match. [true] when the ratio changed, so anything built for it (font
+    strings, line widths) is stale. *)
 
 val on_resize : t -> (unit -> unit) -> unit
-(** Call [f] when the root's size changes (a ResizeObserver). *)
+(** Call [f] whenever the root changes size. *)
+
+val new_layer : unit -> Jsx.t
+(** A canvas styled for stacking, not yet on the page: see {!replace}. *)
+
+val replace : t -> int -> Jsx.t -> unit
+(** Put [cv] in place of layer [i] and size it. A layer can't switch
+    between Canvas 2D and WebGPU, so a renderer switch takes a new canvas. *)
 
 val destroy : t -> unit
 (** Stop observing and take the root off the page. *)

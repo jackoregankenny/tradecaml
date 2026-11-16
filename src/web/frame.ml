@@ -1,7 +1,5 @@
-(* One requestAnimationFrame loop for the page. Clients that asked for a
-   frame wait in [queue] (each at most once) and are drawn in the order
-   they asked. A client that asks again while being drawn goes into the
-   next frame, as a separate rAF callback would. *)
+(* One requestAnimationFrame loop for the page. Widgets wait in [queue],
+   each at most once, and are drawn in the order they asked. *)
 
 type t = {
   mutable draw : float -> bool;
@@ -13,41 +11,43 @@ type t = {
 let create () = { draw = (fun _ -> false); queued = false; dirty = 0; drivers = [] }
 let set_draw f draw = f.draw <- draw
 
-(* Fills the queue's free slots, so they don't keep destroyed widgets. *)
+(* Fills free queue slots, so they don't hold on to destroyed widgets. *)
 let idle = create ()
 
-(* The page's queue, and the spare that becomes the next one while a
-   frame is drawn. *)
+(* While a frame draws, requests go to the other array: a widget that asks
+   again is drawn next frame, as with its own rAF callback. *)
 let queue = ref (Array.make 8 idle)
-let n_queued = ref 0
 let spare = ref (Array.make 8 idle)
+let n_queued = ref 0
 let pending = ref false
+
+let push f =
+  let q = !queue and n = !n_queued in
+  if n = Array.length q then begin
+    queue := Array.make (2 * n) idle;
+    Array.blit q 0 !queue 0 n
+  end;
+  !queue.(n) <- f;
+  n_queued := n + 1
 
 let rec request f =
   if not f.queued then begin
     f.queued <- true;
-    let q = !queue in
-    if !n_queued = Array.length q then begin
-      let g = Array.make (2 * !n_queued) f in
-      Array.blit q 0 g 0 !n_queued;
-      queue := g
-    end;
-    !queue.(!n_queued) <- f;
-    incr n_queued;
+    push f;
     if not !pending then begin
       pending := true;
       Jsx.raf run
     end
   end
 
+(* A widget's exception doesn't stop the others: the first is re-raised
+   once they have drawn, so it still reaches the console. *)
 and run ts =
   pending := false;
   let q = !queue and n = !n_queued in
   queue := !spare;
   spare := q;
   n_queued := 0;
-  (* One widget's exception doesn't stop the others; the first is
-     re-raised afterwards, so it still reaches the console. *)
   let failed = ref None in
   for i = 0 to n - 1 do
     let f = q.(i) in
@@ -67,7 +67,6 @@ let invalidate f bits =
   mark f bits;
   request f
 
-let dirty f = f.dirty
 let is_dirty f bits = f.dirty land bits <> 0
 let clear f = f.dirty <- 0
 

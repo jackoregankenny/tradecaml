@@ -528,15 +528,39 @@ let scissor f (r : Tradecaml.View.rect) =
   end
 
 (* Rectangles [first, first + count) of [rs], clipped to [clip]. *)
-type batch = { rs : Float.Array.t; first : int; count : int; clip : Tradecaml.View.rect }
+(* Rectangle batches arrive through an iterator, [batches emit] calling
+   [emit rects first count clip] once per batch: the chart's batches
+   change every frame and an iterator needs no list to hold them. *)
+type batches = (Float.Array.t -> int -> int -> Tradecaml.View.rect -> unit) -> unit
 
-(* Every rectangle batch of the frame (candles, volume, histograms), in one
+let batch_total (batches : batches) =
+  let n = ref 0 in
+  batches (fun _ _ count _ -> n := !n + count);
+  !n
+
+(* Every batch's rectangles, end to end, into the stream's staging array. *)
+let stage_batches (st : stream) (batches : batches) =
+  let stride = Tradecaml.Candles.stride and at = ref 0 in
+  batches (fun rs first count _ ->
+      let base = !at * stride and src = first * stride in
+      for k = 0 to (count * stride) - 1 do
+        fset st.stage (base + k) (Float.Array.unsafe_get rs (src + k))
+      done;
+      at := !at + count)
+
+let draw_batches f (batches : batches) =
+  let first = ref 0 in
+  batches (fun _ _ count clip ->
+      if count > 0 && scissor f clip then
+        ignore (Jsx.call f.pass "draw" [| Jsx.int 6; Jsx.int count; Jsx.int 0; Jsx.int !first |]);
+      first := !first + count)
+
+(* Every rectangle batch of the frame (candles, volume, histograms) in one
    buffer: call once per frame, plus once with [~top:true] for rectangles
    drawn over the lines. [colors] is indexed by Candles kind. *)
-let rects ?(top = false) t f ~(colors : Tradecaml.Theme.rgba array) (batches : batch list) =
+let rects ?(top = false) t f ~(colors : Tradecaml.Theme.rgba array) (batches : batches) =
   let st = if top then t.rects_top else t.rects in
-  let stride = Tradecaml.Candles.stride in
-  let total = List.fold_left (fun a b -> a + b.count) 0 batches in
+  let total = batch_total batches in
   if total > 0 then begin
     let u = st.uni in
     fset u 0 f.w;
@@ -545,30 +569,14 @@ let rects ?(top = false) t f ~(colors : Tradecaml.Theme.rgba array) (batches : b
       set_color u (4 + (4 * k)) colors.(k)
     done;
     ignore (Jsx.call t.queue "writeBuffer" [| st.ubuf; Jsx.int 0; u |]);
-    ensure_stream t st (total * stride);
-    let stage = st.stage in
-    let at = ref 0 in
-    List.iter
-      (fun b ->
-        let base = !at * stride and src = b.first * stride in
-        for k = 0 to (b.count * stride) - 1 do
-          fset stage (base + k) (Float.Array.unsafe_get b.rs (src + k))
-        done;
-        at := !at + b.count)
-      batches;
+    ensure_stream t st (total * Tradecaml.Candles.stride);
+    stage_batches st batches;
     ignore
       (Jsx.call t.queue "writeBuffer"
-         [| st.sbuf; Jsx.int 0; stage; Jsx.int 0; Jsx.int (total * stride) |]);
+         [| st.sbuf; Jsx.int 0; st.stage; Jsx.int 0; Jsx.int (total * Tradecaml.Candles.stride) |]);
     ignore (Jsx.call f.pass "setBindGroup" [| Jsx.int 0; st.sbind |]);
     ignore (Jsx.call f.pass "setPipeline" [| t.rect_pipe |]);
-    let first = ref 0 in
-    List.iter
-      (fun b ->
-        if b.count > 0 && scissor f b.clip then
-          ignore
-            (Jsx.call f.pass "draw" [| Jsx.int 6; Jsx.int b.count; Jsx.int 0; Jsx.int !first |]);
-        first := !first + b.count)
-      batches
+    draw_batches f batches
   end
 
 let transparent = Tradecaml.Theme.rgb ~a:0. 0
