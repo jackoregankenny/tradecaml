@@ -9,6 +9,7 @@
     animation loop, {!Paint} rebuilt when the pixel ratio changes, and
     {!Tradecaml.Lod} to reduce the series to the canvas's width. A page of
     them repaints in one animation frame, and an idle one costs nothing.
+    The steps, from create to destroy, are in [src/web/README.md].
 
     {[
       let s = Spark.create ~parent series in
