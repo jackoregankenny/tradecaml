@@ -6,11 +6,13 @@
     callback, in the order it asked. When nothing is queued nothing runs,
     so idle widgets cost nothing.
 
+    Each frame of a widget runs its drivers, takes its dirty bits (leaving
+    none set), and calls [draw ts dirty]:
+
     {[
       let f = Frame.create () in
-      Frame.set_draw f (fun _ts ->
-          if Frame.is_dirty f layer then repaint ();
-          Frame.clear f;
+      Frame.set_draw f (fun _ts dirty ->
+          if dirty land layer <> 0 then repaint ();
           false (* not animating *));
       Frame.invalidate f layer
     ]} *)
@@ -19,9 +21,11 @@ type t
 
 val create : unit -> t
 
-val set_draw : t -> (float -> bool) -> unit
-(** [draw ts] paints a frame at animation time [ts] (ms) and returns [true]
-    to keep animating, which queues it again for the next frame. *)
+val set_draw : t -> (float -> int -> bool) -> unit
+(** [draw ts dirty] paints a frame at animation time [ts] (ms), [dirty]
+    being the bits marked since the last one, and returns [true] to keep
+    animating, which queues it again for the next frame. Bits marked
+    while it draws are kept for that next frame. *)
 
 val request : t -> unit
 (** Queue a frame. Requests before it runs are merged. *)
@@ -29,6 +33,11 @@ val request : t -> unit
 val draw_now : t -> float -> unit
 (** Draw synchronously, e.g. in a benchmark; a frame already queued still
     runs. *)
+
+val cancel : t -> unit
+(** For good: a frame already queued does nothing, and requests, marks
+    and drivers are ignored from now on. Call it when the widget is
+    destroyed. *)
 
 (** {2 Dirty bits}
 
@@ -41,18 +50,11 @@ val mark : t -> int -> unit
 val invalidate : t -> int -> unit
 (** {!mark}, then {!request}. *)
 
-val is_dirty : t -> int -> bool
-(** Any of these bits set. *)
-
-val clear : t -> unit
-
 (** {2 Drivers} *)
 
 val add_driver : t -> (float -> bool) -> unit
-(** Call [d ts] before each frame until it returns [false]. *)
+(** Call [d ts] at the start of each frame until it returns [false]; the
+    widget keeps getting frames while one runs. *)
 
-val run_drivers : t -> float -> bool
-(** Run the drivers, newest first, dropping finished ones; [true] if any
-    keeps running. For the draw callback. *)
-
-val clear_drivers : t -> unit
+val driving : t -> bool
+(** A driver is still running, as of this frame's start. *)

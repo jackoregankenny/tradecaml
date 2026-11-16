@@ -78,7 +78,7 @@ let create ?(theme = Theme.dark) ~parent series =
       range = Series.range (); lod = Lod.out () }
   in
   (* One layer, so no dirty bits: a frame is always a full redraw. *)
-  Frame.set_draw t.fr (fun _ -> draw t; false);
+  Frame.set_draw t.fr (fun _ _ -> draw t; false);
   Surface.on_resize surface (fun () -> layout t);
   layout t;
   t
@@ -92,4 +92,6 @@ let set_theme t th =
   restyle t;
   changed t
 
-let destroy t = Surface.destroy t.surface
+let destroy t =
+  Frame.cancel t.fr;
+  Surface.destroy t.surface

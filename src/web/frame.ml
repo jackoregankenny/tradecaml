@@ -2,13 +2,14 @@
    each at most once, and are drawn in the order they asked. *)
 
 type t = {
-  mutable draw : float -> bool;
+  mutable draw : float -> int -> bool;
   mutable queued : bool;
+  mutable live : bool;  (* false once cancelled *)
   mutable dirty : int;
   mutable drivers : (float -> bool) list;  (* newest first *)
 }
 
-let create () = { draw = (fun _ -> false); queued = false; dirty = 0; drivers = [] }
+let create () = { draw = (fun _ _ -> false); queued = false; live = true; dirty = 0; drivers = [] }
 let set_draw f draw = f.draw <- draw
 
 (* Fills free queue slots, so they don't hold on to destroyed widgets. *)
@@ -30,8 +31,24 @@ let push f =
   !queue.(n) <- f;
   n_queued := n + 1
 
-let rec request f =
-  if not f.queued then begin
+let run_drivers f ts =
+  let keep = ref false in
+  f.drivers <- List.filter (fun d -> let k = d ts in keep := !keep || k; k) f.drivers;
+  !keep
+
+(* Drivers first, so what they change is in this frame's dirty bits; the
+   bits are cleared before drawing, so a draw that marks more gets another
+   frame rather than losing them. *)
+let rec draw_now f ts =
+  if f.live then begin
+    let driven = run_drivers f ts in
+    let dirty = f.dirty in
+    f.dirty <- 0;
+    if f.draw ts dirty || driven then request f
+  end
+
+and request f =
+  if f.live && not f.queued then begin
     f.queued <- true;
     push f;
     if not !pending then begin
@@ -53,30 +70,25 @@ and run ts =
     let f = q.(i) in
     q.(i) <- idle;
     f.queued <- false;
-    match f.draw ts with
-    | true -> request f
-    | false -> ()
-    | exception e -> if Option.is_none !failed then failed := Some e
+    try draw_now f ts with e -> if Option.is_none !failed then failed := Some e
   done;
   Option.iter raise !failed
 
-let draw_now f ts = if f.draw ts then request f
 let mark f bits = f.dirty <- f.dirty lor bits
 
 let invalidate f bits =
   mark f bits;
   request f
 
-let is_dirty f bits = f.dirty land bits <> 0
-let clear f = f.dirty <- 0
-
 let add_driver f d =
-  f.drivers <- d :: f.drivers;
-  request f
+  if f.live then begin
+    f.drivers <- d :: f.drivers;
+    request f
+  end
 
-let run_drivers f ts =
-  let keep = ref false in
-  f.drivers <- List.filter (fun d -> let k = d ts in keep := !keep || k; k) f.drivers;
-  !keep
+let driving f = f.drivers <> []
 
-let clear_drivers f = f.drivers <- []
+let cancel f =
+  f.live <- false;
+  f.dirty <- 0;
+  f.drivers <- []
