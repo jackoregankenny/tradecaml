@@ -77,27 +77,27 @@ let resize ps ~above dy ~min_h =
   end
 
 let grid_lines c (s : Paint.t) ~right (yv : View.t) (r : View.rect) values =
-  C2d.line_width c 1.;
-  C2d.stroke_style c s.grid;
-  C2d.begin_path c;
+  Canvas.line_width c 1.;
+  Canvas.stroke_style c s.grid;
+  Canvas.begin_path c;
   Array.iter
     (fun v ->
       let y = View.py yv r v in
-      if y >= r.top && y <= r.top +. r.height then C2d.hline c 0. right y)
+      if y >= r.top && y <= r.top +. r.height then Canvas.hline c 0. right y)
     values;
-  C2d.stroke c
+  Canvas.stroke c
 
 (* Labels closer than 6 CSS px to an edge would be cut off by the next pane. *)
 let grid_labels c (s : Paint.t) ~dpr:d ~right (yv : View.t) (r : View.rect) values labels =
-  C2d.font c s.fonts.(Paint.f_axis);
-  C2d.fill_style c s.text;
-  C2d.text_align c s.left;
-  C2d.text_baseline c s.middle;
+  Canvas.font c s.fonts.(Paint.f_axis);
+  Canvas.fill_style c s.text;
+  Canvas.text_align c s.left;
+  Canvas.text_baseline c s.middle;
   Array.iteri
     (fun i v ->
       let y = View.py yv r v in
       if y >= r.top +. (6. *. d) && y <= r.top +. r.height -. (6. *. d) then
-        C2d.fill_text c labels.(i) (right +. (10. *. d)) (Float.round y))
+        Canvas.fill_text c labels.(i) (right +. (10. *. d)) (Float.round y))
     values
 
 let draw_grid c s ~dpr ~right yv r values labels =

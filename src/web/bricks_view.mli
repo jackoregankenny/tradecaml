@@ -8,6 +8,6 @@
 open Tradecaml
 
 val draw :
-  C2d.t -> Paint.t -> dpr:float -> Model.t -> Bars.t -> Bricks.t -> kagi:bool -> i0:int -> i1:int -> unit
+  Canvas.t -> Paint.t -> dpr:float -> Model.t -> Bars.t -> Bricks.t -> kagi:bool -> i0:int -> i1:int -> unit
 (** Bricks [\[i0, i1)] (one bar each of [bars]) in the model's plot: Kagi
     with [kagi], point & figure otherwise. *)

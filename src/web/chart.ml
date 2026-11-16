@@ -25,7 +25,7 @@ type renderer_kind = Webgpu | Canvas2d
 
 let renderer_name = function Webgpu -> "WebGPU" | Canvas2d -> "Canvas 2D"
 
-type backend = Gpu of Gpu.t | C2d of C2d.t | Pending
+type backend = Gpu of Gpu.t | C2d of Canvas.t | Pending
 
 type drag =
   | No_drag
@@ -69,11 +69,11 @@ type stats = {
 
 type t = {
   surface : Surface.t;  (* layers: bg, series, ui *)
-  bg_ctx : C2d.t;
+  bg_ctx : Canvas.t;
   mutable backend : backend;
   mutable kind : renderer_kind;
   mutable renderer_gen : int;  (* bumped by each [set_renderer] and by [destroy] *)
-  ui_ctx : C2d.t;
+  ui_ctx : Canvas.t;
   mutable model : Model.t;  (* what's drawn: [source], or its bricks *)
   source : Model.t;  (* the data, which the API and the feed change *)
   brick_model : Model.t;
@@ -91,8 +91,8 @@ type t = {
   mutable seen_x0 : float;
   mutable seen_x1 : float;
   mutable quiet_view : bool;  (* the next range change came from [set_time_range] *)
-  bg_measure : C2d.measure;
-  ui_measure : C2d.measure;
+  bg_measure : Canvas.measure;
+  ui_measure : Canvas.measure;
   mutable axis_w : float;  (* price axis, CSS px *)
   time_h : float;  (* time axis, CSS px *)
   mutable y_ticks : Ticks.numeric;  (* in label units (price, % or index) *)
@@ -160,8 +160,8 @@ let plot_right_css t = Surface.width t.surface -. t.axis_w
 let plot_bottom_css t = Surface.height t.surface -. t.time_h
 let is_bars t = match Model.data t.model with Model.Bars _ -> true | Model.Line _ -> false
 let is_log t = match Model.scale t.model with Model.Log -> true | _ -> false
-let set_font c t slot = C2d.font c t.paint.fonts.(slot)
-let measure m c slot s = C2d.measure m c ~font:slot s
+let set_font c t slot = Canvas.font c t.paint.fonts.(slot)
+let measure m c slot s = Canvas.measure m c ~font:slot s
 
 (* Dirty bits: [dirty_geom] redraws every layer, [dirty_ui] the overlay. *)
 let dirty_geom = 1
@@ -174,8 +174,8 @@ let refresh_ui t = Frame.invalidate t.fr dirty_ui
 let restyle t =
   t.paint <- Paint.make t.theme (dpr t);
   t.cpaint <- Chart_paint.make t.theme (dpr t);
-  C2d.clear_measures t.bg_measure;
-  C2d.clear_measures t.ui_measure
+  Canvas.clear_measures t.bg_measure;
+  Canvas.clear_measures t.ui_measure
 
 (* Tracks are placed on the source's bars: hidden while bricks are shown. *)
 let tracks_on t = is_bars t && t.model == t.source
@@ -832,9 +832,9 @@ let gpu_pass t g f =
 
 let c2d_pass t c =
   let p = t.paint and cp = t.cpaint and w = t.theme.line_width *. dpr t in
-  let line color clip = C2d.draw_line c ~color ~width:w ~clip (Lod.points t.main_lod) (Lod.length t.main_lod) in
+  let line color clip = Canvas.draw_line c ~color ~width:w ~clip (Lod.points t.main_lod) (Lod.length t.main_lod) in
   let area line top bottom base clip =
-    C2d.draw_area c ~line ~width:w ~fill_top:top ~fill_bottom:bottom ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod)
+    Canvas.draw_area c ~line ~width:w ~fill_top:top ~fill_bottom:bottom ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod)
   in
   {
     heatmap = (fun bk -> C2d.heatmap c ~image:t.heat_image bk (Model.view t.model) (Model.plot t.model) ~k:t.heat_level ~log:(is_log t) ~stops:t.theme.heat);
@@ -847,7 +847,7 @@ let c2d_pass t c =
         | `Area -> area p.line cp.series.fill_top cp.series.fill_bottom base clip
         | `Up -> area p.up cp.up_strong cp.up_faint base clip
         | `Down -> area p.down cp.down_faint cp.down_strong base clip);
-    study = (fun color clip lod -> C2d.draw_line c ~color:p.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
+    study = (fun color clip lod -> Canvas.draw_line c ~color:p.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
     bubbles = (fun clip -> C2d.draw_bubbles c ~colors:cp.kinds t.bubbles ~count:t.n_bubbles ~clip);
   }
 
@@ -862,7 +862,7 @@ let draw_gpu t g =
   Gpu.end_frame g f
 
 let draw_c2d t c =
-  C2d.clear c (Jsx.fl (series_layer t) "width") (Jsx.fl (series_layer t) "height");
+  Canvas.clear c (Jsx.fl (series_layer t) "width") (Jsx.fl (series_layer t) "height");
   match Model.data t.model with
   | Model.Line _ ->
       let lod = Model.lod t.model in
@@ -878,7 +878,7 @@ let draw_volume_scale t ~right =
   let vol = Model.volume_plot t.model and d = dpr t in
   let vtop = Candles.volume_top (Model.candles t.model) in
   if is_bars t && vtop > 0. && vol.height > 30. *. d then
-    C2d.fill_text t.bg_ctx (Text.compact (vtop /. 1.1)) (right +. (10. *. d))
+    Canvas.fill_text t.bg_ctx (Text.compact (vtop /. 1.1)) (right +. (10. *. d))
       (Float.round (vol.top +. (vol.height *. (1. -. (1. /. 1.1)))))
 
 (* Reference levels (RSI's 30/70) dashed, with the band between two shaded. *)
@@ -886,16 +886,16 @@ let draw_levels t st (p : Pane.t) ~right =
   let c = t.bg_ctx and cp = t.cpaint and levels = Indicator.levels st.ind in
   if Array.length levels = 2 then begin
     let y0 = View.py p.yv p.rect levels.(1) and y1 = View.py p.yv p.rect levels.(0) in
-    C2d.fill_style c cp.bands.(output_color t st 0);
-    C2d.fill_rect c 0. y0 right (y1 -. y0)
+    Canvas.fill_style c cp.bands.(output_color t st 0);
+    Canvas.fill_rect c 0. y0 right (y1 -. y0)
   end;
   if Array.length levels > 0 then begin
-    C2d.stroke_style c cp.level;
-    C2d.set_dash c cp.dash_level;
-    C2d.begin_path c;
-    Array.iter (fun lv -> C2d.hline c 0. right (View.py p.yv p.rect lv)) levels;
-    C2d.stroke c;
-    C2d.set_dash c t.paint.no_dash
+    Canvas.stroke_style c cp.level;
+    Canvas.set_dash c cp.dash_level;
+    Canvas.begin_path c;
+    Array.iter (fun lv -> Canvas.hline c 0. right (View.py p.yv p.rect lv)) levels;
+    Canvas.stroke c;
+    Canvas.set_dash c t.paint.no_dash
   end
 
 let draw_pane_grids t ~right =
@@ -908,10 +908,10 @@ let draw_pane_grids t ~right =
 let draw_time_grid t ticks ~base ~bottom =
   let c = t.bg_ctx and v = Model.view t.model and pr = Model.plot t.model in
   let lines strong =
-    C2d.stroke_style c (if strong then t.paint.grid_strong else t.paint.grid);
-    C2d.begin_path c;
-    Array.iter (fun k -> if (k.Ticks.weight > base) = strong then C2d.vline c (View.px v pr k.t) 0. bottom) ticks;
-    C2d.stroke c
+    Canvas.stroke_style c (if strong then t.paint.grid_strong else t.paint.grid);
+    Canvas.begin_path c;
+    Array.iter (fun k -> if (k.Ticks.weight > base) = strong then Canvas.vline c (View.px v pr k.t) 0. bottom) ticks;
+    Canvas.stroke c
   in
   lines false;
   lines true
@@ -920,18 +920,18 @@ let draw_time_grid t ticks ~base ~bottom =
 let draw_time_labels t ticks ~base ~bottom =
   let c = t.bg_ctx and p = t.paint and v = Model.view t.model and pr = Model.plot t.model in
   let y = bottom +. (t.time_h *. dpr t /. 2.) +. dpr t and current = ref (-1) in
-  C2d.text_align c p.center;
+  Canvas.text_align c p.center;
   Array.iter
     (fun k ->
       let x = View.px v pr k.Ticks.t and strong = k.weight > base in
       let slot = if strong then Paint.f_axis_bold else Paint.f_axis in
       if slot <> !current then begin
         set_font c t slot;
-        C2d.fill_style c (if strong then p.text_strong else p.text);
+        Canvas.fill_style c (if strong then p.text_strong else p.text);
         current := slot
       end;
       let half = measure t.bg_measure c slot k.label /. 2. in
-      if x -. half > 0. && x +. half < pr.width then C2d.fill_text c k.label (Float.round x) y)
+      if x -. half > 0. && x +. half < pr.width then Canvas.fill_text c k.label (Float.round x) y)
     ticks
 
 let draw_time_axis t ~bottom =
@@ -963,18 +963,18 @@ let draw_bricks t =
 (* The price axis border and the line under every pane. *)
 let draw_borders t ~w ~h =
   let c = t.bg_ctx and right = (Model.plot t.model).width in
-  C2d.stroke_style c t.paint.border;
-  C2d.begin_path c;
-  C2d.vline c right 0. h;
-  List.iter (fun (p : Pane.t) -> C2d.hline c 0. w (p.rect.top +. p.rect.height)) (panes t);
-  C2d.stroke c
+  Canvas.stroke_style c t.paint.border;
+  Canvas.begin_path c;
+  Canvas.vline c right 0. h;
+  List.iter (fun (p : Pane.t) -> Canvas.hline c 0. w (p.rect.top +. p.rect.height)) (panes t);
+  Canvas.stroke c
 
 let draw_bg t =
   let c = t.bg_ctx and m = t.model and d = dpr t in
   let w = Jsx.fl (bg_layer t) "width" and h = Jsx.fl (bg_layer t) "height" in
   let right = (Model.plot m).width in
-  C2d.fill_style c t.paint.bg;
-  C2d.fill_rect c 0. 0. w h;
+  Canvas.fill_style c t.paint.bg;
+  Canvas.fill_rect c 0. 0. w h;
   Pane.draw_grid c t.paint ~dpr:d ~right (Model.view m) (Model.plot m) t.y_pos t.y_labels;
   draw_volume_scale t ~right;
   draw_pane_grids t ~right;
@@ -992,12 +992,12 @@ let draw_label t ~x ~y ~align text ~bg ~fg =
   let w = measure t.ui_measure c Paint.f_tag text +. (12. *. d) and hh = 20. *. d in
   let x0 = match align with `Left -> x | `Center -> x -. (w /. 2.) in
   let x0 = Float.max 0. (Float.min x0 (Jsx.fl (ui_layer t) "width" -. w)) in
-  C2d.fill_style c bg;
-  C2d.round_rect c x0 (Float.round (y -. (hh /. 2.))) w hh (3. *. d);
-  C2d.fill_style c fg;
-  C2d.text_align c t.paint.left;
-  C2d.text_baseline c t.paint.middle;
-  C2d.fill_text c text (x0 +. (6. *. d)) (Float.round y +. (0.5 *. d))
+  Canvas.fill_style c bg;
+  Canvas.round_rect c x0 (Float.round (y -. (hh /. 2.))) w hh (3. *. d);
+  Canvas.fill_style c fg;
+  Canvas.text_align c t.paint.left;
+  Canvas.text_baseline c t.paint.middle;
+  Canvas.fill_text c text (x0 +. (6. *. d)) (Float.round y +. (0.5 *. d))
 
 (* A tag on the price axis, and one on the time axis under the plot. *)
 let price_tag t ~y text ~bg ~fg = draw_label t ~x:((Model.plot t.model).width +. (4. *. dpr t)) ~y ~align:`Left text ~bg ~fg
@@ -1009,32 +1009,32 @@ let time_tag t ~x i =
     ~bg:t.paint.label_bg ~fg:t.paint.label_text
 
 let segment c x0 y0 x1 y1 =
-  C2d.begin_path c;
-  C2d.move_to c x0 y0;
-  C2d.line_to c x1 y1;
-  C2d.stroke c
+  Canvas.begin_path c;
+  Canvas.move_to c x0 y0;
+  Canvas.line_to c x1 y1;
+  Canvas.stroke c
 
 let draw_box c fill x0 y0 x1 y1 =
-  C2d.fill_style c fill;
-  C2d.fill_rect c x0 y0 (x1 -. x0) (y1 -. y0);
-  C2d.begin_path c;
-  C2d.rect c x0 y0 (x1 -. x0) (y1 -. y0);
-  C2d.stroke c
+  Canvas.fill_style c fill;
+  Canvas.fill_rect c x0 y0 (x1 -. x0) (y1 -. y0);
+  Canvas.begin_path c;
+  Canvas.rect c x0 y0 (x1 -. x0) (y1 -. y0);
+  Canvas.stroke c
 
 (* A Fibonacci level: its line, and "ratio (price)" above its start. *)
 let draw_level t ~x0 ~x1 ~y ~level ~price ~index =
   let c = t.ui_ctx and col = t.paint.palette.(index mod Array.length t.paint.palette) in
-  C2d.stroke_style c col;
+  Canvas.stroke_style c col;
   segment c x0 y x1 y;
-  C2d.fill_style c col;
-  C2d.fill_text c (Text.fixed 3 level ^ " (" ^ price_fmt t price ^ ")") (x0 +. (4. *. dpr t)) (y -. (7. *. dpr t))
+  Canvas.fill_style c col;
+  Canvas.fill_text c (Text.fixed 3 level ^ " (" ^ price_fmt t price ^ ")") (x0 +. (4. *. dpr t)) (y -. (7. *. dpr t))
 
 let draw_shape t = function
   | Drawing.Seg (x0, y0, x1, y1) -> segment t.ui_ctx x0 y0 x1 y1
   | Drawing.Box (x0, y0, x1, y1) -> draw_box t.ui_ctx t.cpaint.draw_fill x0 y0 x1 y1
   | Drawing.Band b ->
-      C2d.fill_style t.ui_ctx t.cpaint.bands.(b.index mod Array.length t.paint.palette);
-      C2d.fill_rect t.ui_ctx b.x0 (Float.min b.y0 b.y1) (b.x1 -. b.x0) (Float.abs (b.y1 -. b.y0))
+      Canvas.fill_style t.ui_ctx t.cpaint.bands.(b.index mod Array.length t.paint.palette);
+      Canvas.fill_rect t.ui_ctx b.x0 (Float.min b.y0 b.y1) (b.x1 -. b.x0) (Float.abs (b.y1 -. b.y0))
   | Drawing.Level { x0; x1; y; level; price; index } -> draw_level t ~x0 ~x1 ~y ~level ~price ~index
 
 let is_active t (dr : Drawing.t) =
@@ -1045,25 +1045,25 @@ let draw_handles t dr =
   let c = t.ui_ctx in
   Array.iter
     (fun (hx, hy) ->
-      C2d.circle c hx hy (4.5 *. dpr t);
-      C2d.fill_style c t.paint.bg;
-      C2d.fill c;
-      C2d.stroke_style c t.paint.line;
-      C2d.stroke c)
+      Canvas.circle c hx hy (4.5 *. dpr t);
+      Canvas.fill_style c t.paint.bg;
+      Canvas.fill c;
+      Canvas.stroke_style c t.paint.line;
+      Canvas.stroke c)
     (Drawing.handles t.model dr)
 
 (* Drawings, clipped to the price pane; handles on the active one. *)
 let draw_drawings t =
   let c = t.ui_ctx and p = t.paint in
   if match t.drawings with [] -> false | _ -> true then
-    C2d.clipped c (Model.plot t.model) (fun () ->
-        C2d.line_width c (Float.max 1. (dpr t));
+    Canvas.clipped c (Model.plot t.model) (fun () ->
+        Canvas.line_width c (Float.max 1. (dpr t));
         set_font c t Paint.f_axis;
-        C2d.text_align c p.left;
-        C2d.text_baseline c p.middle;
+        Canvas.text_align c p.left;
+        Canvas.text_baseline c p.middle;
         List.iter
           (fun dr ->
-            C2d.stroke_style c p.line;
+            Canvas.stroke_style c p.line;
             List.iter (draw_shape t) (Drawing.shapes t.model dr);
             if is_active t dr then draw_handles t dr)
           t.drawings)
@@ -1076,13 +1076,13 @@ let last_color t =
 
 let dashed_hline t ~color ~dash y =
   let c = t.ui_ctx in
-  C2d.stroke_style c color;
-  C2d.line_width c (dpr t);
-  C2d.set_dash c dash;
-  C2d.begin_path c;
-  C2d.hline c 0. (Model.plot t.model).width y;
-  C2d.stroke c;
-  C2d.set_dash c t.paint.no_dash
+  Canvas.stroke_style c color;
+  Canvas.line_width c (dpr t);
+  Canvas.set_dash c dash;
+  Canvas.begin_path c;
+  Canvas.hline c 0. (Model.plot t.model).width y;
+  Canvas.stroke c;
+  Canvas.set_dash c t.paint.no_dash
 
 (* The last value's dashed line and its tag. *)
 let draw_last_value t =
@@ -1101,33 +1101,33 @@ let draw_last_value t =
 let draw_toggle t k label ~x ~y ~w ~h =
   let c = t.ui_ctx and p = t.paint and d = dpr t in
   if corner_on t k then begin
-    C2d.fill_style c p.label_bg;
-    C2d.round_rect c (x +. (2. *. d)) (y +. (5. *. d)) (w -. (4. *. d)) (h -. (10. *. d)) (3. *. d);
-    C2d.fill_style c p.label_text
+    Canvas.fill_style c p.label_bg;
+    Canvas.round_rect c (x +. (2. *. d)) (y +. (5. *. d)) (w -. (4. *. d)) (h -. (10. *. d)) (3. *. d);
+    Canvas.fill_style c p.label_text
   end
-  else C2d.fill_style c p.text;
-  C2d.fill_text c label (Float.round (x +. (w /. 2.))) (Float.round (y +. (h /. 2.)))
+  else Canvas.fill_style c p.text;
+  Canvas.fill_text c label (Float.round (x +. (w /. 2.))) (Float.round (y +. (h /. 2.)))
 
 let draw_corner t =
   let w = t.axis_w *. dpr t /. 3. and h = t.time_h *. dpr t in
   let y = plot_bottom_px t +. 1. and right = (Model.plot t.model).width in
   set_font t.ui_ctx t Paint.f_axis;
-  C2d.text_align t.ui_ctx t.paint.center;
-  C2d.text_baseline t.ui_ctx t.paint.middle;
+  Canvas.text_align t.ui_ctx t.paint.center;
+  Canvas.text_baseline t.ui_ctx t.paint.middle;
   Array.iteri (fun k label -> draw_toggle t k label ~x:(right +. (float_of_int k *. w)) ~y ~w ~h) corner_labels
 
 (* Dashed crosshair lines: vertical at [x] through every pane if [x] is in
    the plot, horizontal at [y] if given. *)
 let crosshair_lines t ~x ~y =
   let c = t.ui_ctx and pr = Model.plot t.model in
-  C2d.stroke_style c t.paint.crosshair;
-  C2d.line_width c (dpr t);
-  C2d.set_dash c t.cpaint.dash_cross;
-  C2d.begin_path c;
-  if x >= 0. && x <= pr.width then C2d.vline c x 0. (plot_bottom_px t);
-  if not (Float.is_nan y) then C2d.hline c 0. pr.width y;
-  C2d.stroke c;
-  C2d.set_dash c t.paint.no_dash
+  Canvas.stroke_style c t.paint.crosshair;
+  Canvas.line_width c (dpr t);
+  Canvas.set_dash c t.cpaint.dash_cross;
+  Canvas.begin_path c;
+  if x >= 0. && x <= pr.width then Canvas.vline c x 0. (plot_bottom_px t);
+  if not (Float.is_nan y) then Canvas.hline c 0. pr.width y;
+  Canvas.stroke c;
+  Canvas.set_dash c t.paint.no_dash
 
 (* The bar holding another chart's crosshair time, or -1. *)
 let sync_index t =
@@ -1166,12 +1166,12 @@ let draw_hover_dot t i ~x =
       let pr = Model.plot m in
       let y = View.py (Model.view m) pr (Model.to_y m (Series.y sr i)) in
       if x >= 0. && x <= pr.width && y >= 0. && y <= pr.height then begin
-        C2d.circle c x y (4.5 *. d);
-        C2d.fill_style c t.paint.line;
-        C2d.fill c;
-        C2d.line_width c (2. *. d);
-        C2d.stroke_style c t.paint.bg;
-        C2d.stroke c
+        Canvas.circle c x y (4.5 *. d);
+        Canvas.fill_style c t.paint.line;
+        Canvas.fill c;
+        Canvas.line_width c (2. *. d);
+        Canvas.stroke_style c t.paint.bg;
+        Canvas.stroke c
       end
   | Model.Bars _ -> ()
 
@@ -1194,7 +1194,7 @@ let draw_hover t =
 
 (* Draw [text] at x in the current font and return the x after it plus [gap]. *)
 let legend_text t ~slot ~gap x y text =
-  C2d.halo_text t.ui_ctx ~halo:t.paint.bg ~width:(4.5 *. dpr t) text x y;
+  Canvas.halo_text t.ui_ctx ~halo:t.paint.bg ~width:(4.5 *. dpr t) text x y;
   x +. measure t.ui_measure t.ui_ctx slot text +. gap
 
 let value_text ~decimals v = if Float.is_nan v then "–" else Ticks.format_number ~decimals v
@@ -1203,12 +1203,12 @@ let value_text ~decimals v = if Float.is_nan v then "–" else Ticks.format_numb
 let study_legend t st ~x ~y ~i ~decimals =
   let c = t.ui_ctx and p = t.paint and d = dpr t in
   set_font c t Paint.f_value;
-  C2d.fill_style c p.text;
+  Canvas.fill_style c p.text;
   let x = ref (legend_text t ~slot:Paint.f_value ~gap:(8. *. d) x y (Indicator.name st.ind)) in
   Array.iteri
     (fun k style ->
       let v = if i >= 0 then Indicator.value st.ind k i else nan in
-      C2d.fill_style c
+      Canvas.fill_style c
         (match style with
         | Indicator.Line -> p.palette.(output_color t st k)
         | Indicator.Histogram -> if v >= 0. then p.up else p.down);
@@ -1220,13 +1220,13 @@ let study_legend t st ~x ~y ~i ~decimals =
 let track_legend t k ~x ~y ~i ~decimals =
   let c = t.ui_ctx and p = t.paint in
   set_font c t Paint.f_value;
-  C2d.fill_style c p.text;
+  Canvas.fill_style c p.text;
   let x = legend_text t ~slot:Paint.f_value ~gap:(8. *. dpr t) x y (Track.name k.tr) in
   let pts = Track.placed k.tr in
   let j = Series.upper_bound pts (Float_u.of_float (float_of_int i +. 0.5)) 0 (Series.length pts) - 1 in
   let dots = match Track.style k.tr with Track.Buys | Track.Sells -> true | Track.Line | Track.Step -> false in
   let v = if j >= 0 && ((not dots) || Series.x pts j >= float_of_int i -. 0.5) then Series.y pts j else nan in
-  C2d.fill_style c
+  Canvas.fill_style c
     (match Track.style k.tr with
     | Track.Buys -> p.up
     | Track.Sells -> p.down
@@ -1236,15 +1236,15 @@ let track_legend t k ~x ~y ~i ~decimals =
 (* "+chg (+pct%)" coloured by its sign. *)
 let legend_change t x y chg base =
   let pct = if base <> 0. then 100. *. chg /. base else 0. and sign = if chg >= 0. then "+" else "" in
-  C2d.fill_style t.ui_ctx (if chg >= 0. then t.paint.up else t.paint.down);
+  Canvas.fill_style t.ui_ctx (if chg >= 0. then t.paint.up else t.paint.down);
   ignore (legend_text t ~slot:Paint.f_value ~gap:0. x y (sign ^ price_fmt t chg ^ " (" ^ sign ^ Text.fixed 2 pct ^ "%)"))
 
 (* "O 1.23"-style: the label plain, the value in [col]. *)
 let legend_field t x y label value col =
   let d = dpr t in
-  C2d.fill_style t.ui_ctx t.paint.text;
+  Canvas.fill_style t.ui_ctx t.paint.text;
   let x = legend_text t ~slot:Paint.f_value ~gap:(3. *. d) x y label in
-  C2d.fill_style t.ui_ctx col;
+  Canvas.fill_style t.ui_ctx col;
   legend_text t ~slot:Paint.f_value ~gap:(9. *. d) x y (price_fmt t value)
 
 let candle_color t i =
@@ -1288,9 +1288,9 @@ let volume_legend t i =
   let vol = Model.volume_plot t.model and d = dpr t in
   if vol.height > 20. *. d then begin
     let y = vol.top +. (12. *. d) in
-    C2d.fill_style t.ui_ctx t.paint.text;
+    Canvas.fill_style t.ui_ctx t.paint.text;
     let x = legend_text t ~slot:Paint.f_value ~gap:(5. *. d) (14. *. d) y "Vol" in
-    C2d.fill_style t.ui_ctx (candle_color t i);
+    Canvas.fill_style t.ui_ctx (candle_color t i);
     ignore (legend_text t ~slot:Paint.f_value ~gap:0. x y (Text.compact (Candles.group_volume (Model.candles t.model) i)))
   end
 
@@ -1298,10 +1298,10 @@ let volume_legend t i =
 let draw_legend t i =
   let c = t.ui_ctx and d = dpr t in
   let y = 18. *. d in
-  C2d.text_baseline c t.paint.middle;
-  C2d.text_align c t.paint.left;
+  Canvas.text_baseline c t.paint.middle;
+  Canvas.text_align c t.paint.left;
   set_font c t Paint.f_name;
-  C2d.fill_style c t.paint.text_strong;
+  Canvas.fill_style c t.paint.text_strong;
   let x = legend_text t ~slot:Paint.f_name ~gap:(10. *. d) (14. *. d) y t.name in
   set_font c t Paint.f_value;
   match Model.data t.model with
@@ -1321,7 +1321,7 @@ let notify_hover t i =
    chart's time; the legend shows that bar, or the last. *)
 let draw_ui t =
   let m = t.model in
-  C2d.clear t.ui_ctx (Jsx.fl (ui_layer t) "width") (Jsx.fl (ui_layer t) "height");
+  Canvas.clear t.ui_ctx (Jsx.fl (ui_layer t) "width") (Jsx.fl (ui_layer t) "height");
   if Model.has_data m then begin
     draw_last_value t;
     draw_drawings t;
@@ -1420,7 +1420,7 @@ and set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
   let gen = t.renderer_gen in
   let cv = Surface.new_layer () in
   Jsx.style cv "pointerEvents" "none";
-  let canvas2d () = install t cv (C2d (C2d.get cv)) Canvas2d ~on_ready in
+  let canvas2d () = install t cv (C2d (Canvas.get cv)) Canvas2d ~on_ready in
   match kind with
   | Canvas2d -> canvas2d ()
   | Webgpu ->
@@ -1673,12 +1673,12 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
   let model = Model.create_data data in
   let t =
     {
-      surface; bg_ctx = C2d.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer; renderer_gen = 0;
-      ui_ctx = C2d.get (Surface.layer surface layer_ui); model; source = model;
+      surface; bg_ctx = Canvas.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer; renderer_gen = 0;
+      ui_ctx = Canvas.get (Surface.layer surface layer_ui); model; source = model;
       brick_model = Model.create_data (Model.Bars (Bars.create ())); bricks = None; brick_src = Bars.create ();
       theme; paint = Paint.make theme 1.; cpaint = Chart_paint.make theme 1.; name; on_hover = ignore;
       last_hover = -1; sync_time = nan; hover_time = nan; on_view = ignore; seen_x0 = nan; seen_x1 = nan;
-      quiet_view = false; bg_measure = C2d.measure_cache (); ui_measure = C2d.measure_cache ();
+      quiet_view = false; bg_measure = Canvas.measure_cache (); ui_measure = Canvas.measure_cache ();
       axis_w = 64.; time_h = 28.; y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
       y_pos = [||]; y_base = nan; price_dec = 2; fr = Frame.create (); animating = false;
       ptr = Pointer.create (); drag = No_drag;

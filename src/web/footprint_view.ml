@@ -43,11 +43,11 @@ let row_bottom l r0 k = Float.round (py l (float_of_int (r0 + k) *. l.step))
 
 let candle c (p : Paint.t) l b i ~x0 =
   let o = Bars.open_ b i and cl = Bars.close b i in
-  C2d.fill_style c (if cl >= o then p.up else p.down);
+  Canvas.fill_style c (if cl >= o then p.up else p.down);
   let yh = py l (Bars.high b i) and yl = py l (Bars.low b i) in
-  C2d.fill_rect c (Float.round (x0 +. (l.cw /. 2.) -. (l.gap /. 2.))) yh l.gap (yl -. yh);
+  Canvas.fill_rect c (Float.round (x0 +. (l.cw /. 2.) -. (l.gap /. 2.))) yh l.gap (yl -. yh);
   let yo = py l (Float.max o cl) in
-  C2d.fill_rect c x0 yo l.cw (Float.max l.gap (py l (Float.min o cl) -. yo))
+  Canvas.fill_rect c x0 yo l.cw (Float.max l.gap (py l (Float.min o cl) -. yo))
 
 (* The busiest row (the bar's point of control), the largest |ask - bid|,
    and the bar's delta. *)
@@ -70,10 +70,10 @@ let delta fp =
 
 let outline c (p : Paint.t) l ~left ~x1 ~yt ~yb =
   let g = l.gap in
-  C2d.stroke_style c p.text_strong;
-  C2d.begin_path c;
-  C2d.rect c (left +. (g /. 2.)) (yt +. (g *. 1.5)) (x1 -. left -. g) (yb -. yt -. (2. *. g));
-  C2d.stroke c
+  Canvas.stroke_style c p.text_strong;
+  Canvas.begin_path c;
+  Canvas.rect c (left +. (g /. 2.)) (yt +. (g *. 1.5)) (x1 -. left -. g) (yb -. yt -. (2. *. g));
+  Canvas.stroke c
 
 (* Cells tinted by delta, faint to strong; the POC outlined. *)
 let cells c (p : Paint.t) ~up ~down l fp ~left ~x1 =
@@ -83,8 +83,8 @@ let cells c (p : Paint.t) ~up ~down l fp ~left ~x1 =
     if bd +. ak > 0. then begin
       let yt = row_top l r0 k and yb = row_bottom l r0 k in
       let lvl = if dmax > 0. then Int.min 7 (int_of_float (8. *. Float.abs (ak -. bd) /. dmax)) else 0 in
-      C2d.fill_style c (if ak >= bd then up.(lvl) else down.(lvl));
-      C2d.fill_rect c left (yt +. g) (x1 -. left) (yb -. yt -. g);
+      Canvas.fill_style c (if ak >= bd then up.(lvl) else down.(lvl));
+      Canvas.fill_rect c left (yt +. g) (x1 -. left) (yb -. yt -. g);
       if k = poc then outline c p l ~left ~x1 ~yt ~yb
     end
   done
@@ -98,26 +98,26 @@ let ask_heavy fp k = k > 0 && Footprint.ask fp k >= 3. *. Float.max 1. (Footprin
    in the side's colour. *)
 let volumes c (p : Paint.t) l fp ~mid ~bold =
   let r0 = Footprint.row0 fp and d = l.d in
-  C2d.font c p.fonts.(if bold then Paint.f_axis_bold else Paint.f_axis);
+  Canvas.font c p.fonts.(if bold then Paint.f_axis_bold else Paint.f_axis);
   for k = 0 to Footprint.rows fp - 1 do
     let y = (row_top l r0 k +. row_bottom l r0 k) /. 2. in
     if bid_heavy fp k = bold then begin
-      C2d.fill_style c (if bold then p.down else p.text_strong);
-      C2d.text_align c p.right;
-      C2d.fill_text c (Text.compact (Footprint.bid fp k)) (mid -. (5. *. d)) y
+      Canvas.fill_style c (if bold then p.down else p.text_strong);
+      Canvas.text_align c p.right;
+      Canvas.fill_text c (Text.compact (Footprint.bid fp k)) (mid -. (5. *. d)) y
     end;
     if ask_heavy fp k = bold then begin
-      C2d.fill_style c (if bold then p.up else p.text_strong);
-      C2d.text_align c p.left;
-      C2d.fill_text c (Text.compact (Footprint.ask fp k)) (mid +. (5. *. d)) y
+      Canvas.fill_style c (if bold then p.up else p.text_strong);
+      Canvas.text_align c p.left;
+      Canvas.fill_text c (Text.compact (Footprint.ask fp k)) (mid +. (5. *. d)) y
     end
   done
 
 let bar_delta c (p : Paint.t) l fp ~mid =
   let dl = delta fp in
-  C2d.text_align c p.center;
-  C2d.fill_style c (if dl >= 0. then p.up else p.down);
-  C2d.fill_text c ((if dl > 0. then "+" else "") ^ Text.compact dl) mid
+  Canvas.text_align c p.center;
+  Canvas.fill_style c (if dl >= 0. then p.up else p.down);
+  Canvas.fill_text c ((if dl > 0. then "+" else "") ^ Text.compact dl) mid
     (row_bottom l (Footprint.row0 fp) 0 +. (11. *. l.d))
 
 let bar c p ~up ~down l b fp i ~merge =
@@ -136,7 +136,7 @@ let bar c p ~up ~down l b fp i ~merge =
 
 let draw c (p : Paint.t) ~up ~down ~dpr m b fp ~i0 ~i1 =
   let l, merge = layout m b fp ~dpr in
-  C2d.clipped c l.pr (fun () ->
-      C2d.text_baseline c p.middle;
-      C2d.line_width c l.gap;
+  Canvas.clipped c l.pr (fun () ->
+      Canvas.text_baseline c p.middle;
+      Canvas.line_width c l.gap;
       for i = i0 to i1 - 1 do bar c p ~up ~down l b fp i ~merge done)
