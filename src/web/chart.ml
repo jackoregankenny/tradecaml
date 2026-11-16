@@ -95,10 +95,6 @@ type t = {
   ui_measure : Canvas.measure;
   mutable axis_w : float;  (* price axis, CSS px *)
   time_h : float;  (* time axis, CSS px *)
-  mutable y_ticks : Ticks.numeric;  (* in label units (price, % or index) *)
-  mutable y_pos : float array;  (* where each tick sits, in view y units *)
-  mutable y_labels : string array;
-  mutable y_base : float;  (* percent / indexed base the labels were made for *)
   mutable price_dec : int;  (* decimals for prices in legends and tags *)
   fr : Frame.t;  (* scheduling: dirty layers and drivers *)
   mutable animating : bool;
@@ -109,6 +105,7 @@ type t = {
   default_bars : int;  (* bars shown by [reset] *)
   mutable price_pane : Pane.t;  (* on [model]'s plot and view *)
   mutable volume_pane : Pane.t;
+  mutable panes : Pane.t array;  (* top to bottom; see [repane] *)
   mutable studies : study list;  (* in the order added *)
   mutable tracks : track_view list;  (* in the order added *)
   all_plot : View.rect;  (* every pane: the clip for dots, which may be in any *)
@@ -180,13 +177,14 @@ let restyle t =
 (* Tracks are placed on the source's bars: hidden while bricks are shown. *)
 let tracks_on t = is_bars t && t.model == t.source
 
-(* Top to bottom. *)
-let panes t =
+(* Top to bottom. Kept, not rebuilt per frame and pointer move: call
+   whenever the panes, the studies, the tracks or the kind of data change. *)
+let repane t =
   let rest = List.filter_map (fun s -> s.pane) t.studies @ List.filter_map (fun k -> k.tpane) t.tracks in
-  if is_bars t then t.price_pane :: t.volume_pane :: rest else t.price_pane :: rest
+  t.panes <- Array.of_list (if is_bars t then t.price_pane :: t.volume_pane :: rest else t.price_pane :: rest)
 
 (* Bottom of the plotting area: the last pane's bottom. *)
-let plot_bottom_px t = Pane.bottom (panes t)
+let plot_bottom_px t = Pane.bottom t.panes
 
 let output_color t (s : study) k =
   let k = match Indicator.spec s.ind with Bollinger _ when k = 2 -> 1 | _ -> k in
@@ -475,23 +473,8 @@ let price_text t price =
   | Model.Indexed when base > 0. -> Text.fixed 2 (100. *. price /. base)
   | _ -> price_fmt t price
 
-let same_ticks t (yt : Ticks.numeric) ~base =
-  yt.decimals = t.y_ticks.decimals
-  && Array.length yt.values = Array.length t.y_ticks.values
-  && Array.for_all2 Float.equal yt.values t.y_ticks.values
-  && Float.equal base t.y_base
-
-(* Tick positions every frame, labels only when the ticks change. *)
-let relabel t ~base yt to_pos label =
-  t.y_pos <- Array.map to_pos yt.Ticks.values;
-  if not (same_ticks t yt ~base) then begin
-    t.y_ticks <- yt;
-    t.y_base <- base;
-    t.y_labels <- Array.map (label yt.decimals) yt.values
-  end
-
-(* Ticks for the price axis in the current mode: label values, where they
-   sit in view y units, and their labels. *)
+(* The price pane's ticks in the current mode, in label units (price,
+   percent or index) placed on the view's y. *)
 let price_ticks t =
   let m = t.model in
   let v = Model.view m and base = Model.scale_base m in
@@ -499,19 +482,18 @@ let price_ticks t =
   let lo = Model.of_y m v.y0 and hi = Model.of_y m v.y1 in
   (* Prices in tags and legends: a decimal more than a linear axis would use. *)
   t.price_dec <- Int.max 2 ((Ticks.numeric ~lo ~hi ~count).decimals + 1);
-  let plain d v = Ticks.format_number ~decimals:d v in
+  let p = t.price_pane in
   match Model.scale m with
-  | Model.Log -> relabel t ~base:nan (Ticks.log ~lo ~hi ~count) (fun p -> Model.to_y m p) plain
+  | Model.Log -> Pane.set_ticks p (Ticks.log ~lo ~hi ~count) ~at:(fun p -> Model.to_y m p)
   | Model.Percent when base > 0. ->
       let pct p = (p /. base -. 1.) *. 100. in
-      relabel t ~base (Ticks.numeric ~lo:(pct lo) ~hi:(pct hi) ~count)
-        (fun q -> base *. (1. +. (q /. 100.)))
-        (fun d q -> (if q > 0. then "+" else "") ^ Text.fixed d q ^ "%")
+      Pane.set_ticks p (Ticks.numeric ~lo:(pct lo) ~hi:(pct hi) ~count) ~base
+        ~at:(fun q -> base *. (1. +. (q /. 100.)))
+        ~label:(fun d q -> (if q > 0. then "+" else "") ^ Text.fixed d q ^ "%")
   | Model.Indexed when base > 0. ->
-      relabel t ~base (Ticks.numeric ~lo:(100. *. lo /. base) ~hi:(100. *. hi /. base) ~count)
-        (fun q -> base *. q /. 100.)
-        plain
-  | _ -> relabel t ~base:nan (Ticks.numeric ~lo ~hi ~count) Fun.id plain
+      Pane.set_ticks p (Ticks.numeric ~lo:(100. *. lo /. base) ~hi:(100. *. hi /. base) ~count) ~base
+        ~at:(fun q -> base *. q /. 100.)
+  | _ -> Pane.set_ticks p (Ticks.numeric ~lo ~hi ~count)
 
 (* ---- What's displayed: the source, or bricks made from it ---- *)
 
@@ -524,6 +506,7 @@ let show_model t m =
        t.model <- m;
        t.price_pane <- Pane.create ~rect:(Model.plot m) ~yv:(Model.view m) t.price_pane.weight;
        t.volume_pane <- Pane.create ~rect:(Model.volume_plot m) t.volume_pane.weight;
+       repane t;
        true
      end
 
@@ -630,15 +613,13 @@ let fit_axis t ps =
   let measure_all labels =
     Array.iter (fun s -> widest := Float.max !widest (measure t.bg_measure c Paint.f_axis s)) labels
   in
-  measure_all t.y_labels;
-  List.iter (fun st -> Option.iter (fun (p : Pane.t) -> measure_all p.labels) st.pane) t.studies;
-  List.iter (fun k -> Option.iter (fun (p : Pane.t) -> measure_all p.labels) k.tpane) t.tracks;
+  Array.iter (fun (p : Pane.t) -> measure_all p.labels) t.panes;
   if Model.has_data t.model then
     widest := Float.max !widest (measure t.bg_measure c Paint.f_axis (price_text t (Model.last_value t.model)));
   let want = Float.max 56. (Float.ceil ((!widest /. dpr t) +. 22.)) in
   if want > t.axis_w || want < t.axis_w -. 10. then t.axis_w <- want;
   let width = Float.round (px_of_css t (plot_right_css t)) in
-  List.iter (fun (p : Pane.t) -> p.rect.width <- width) ps
+  Array.iter (fun (p : Pane.t) -> p.rect.width <- width) ps
 
 let compute_candles t bars =
   let m = t.model in
@@ -722,7 +703,7 @@ let update_geometry t =
   sync_display t;
   (* Older history when the view nears the left edge (one request at a time). *)
   Option.iter Feed.backfill t.session;
-  let m = t.model and ps = panes t in
+  let m = t.model and ps = t.panes in
   Pane.stack ps ~total:(Float.round (px_of_css t (plot_bottom_css t)));
   if not (is_bars t) then (Model.volume_plot m).height <- 0.;
   (match Model.data m with Model.Bars b -> update_studies t b | Model.Line _ -> ());
@@ -899,7 +880,7 @@ let draw_levels t st (p : Pane.t) ~right =
   end
 
 let draw_pane_grids t ~right =
-  let grid (p : Pane.t) = Pane.draw_grid t.bg_ctx t.paint ~dpr:(dpr t) ~right p.yv p.rect p.ticks.values p.labels in
+  let grid p = Pane.draw_grid t.bg_ctx t.paint ~dpr:(dpr t) ~right p in
   List.iter (fun st -> Option.iter (fun p -> grid p; draw_levels t st p ~right) st.pane) t.studies;
   List.iter (fun k -> Option.iter grid k.tpane) t.tracks
 
@@ -966,7 +947,7 @@ let draw_borders t ~w ~h =
   Canvas.stroke_style c t.paint.border;
   Canvas.begin_path c;
   Canvas.vline c right 0. h;
-  List.iter (fun (p : Pane.t) -> Canvas.hline c 0. w (p.rect.top +. p.rect.height)) (panes t);
+  Array.iter (fun (p : Pane.t) -> Canvas.hline c 0. w (p.rect.top +. p.rect.height)) t.panes;
   Canvas.stroke c
 
 let draw_bg t =
@@ -975,7 +956,7 @@ let draw_bg t =
   let right = (Model.plot m).width in
   Canvas.fill_style c t.paint.bg;
   Canvas.fill_rect c 0. 0. w h;
-  Pane.draw_grid c t.paint ~dpr:d ~right (Model.view m) (Model.plot m) t.y_pos t.y_labels;
+  Pane.draw_grid c t.paint ~dpr:d ~right t.price_pane;
   draw_volume_scale t ~right;
   draw_pane_grids t ~right;
   if Model.has_data m then draw_time_axis t ~bottom:(plot_bottom_px t);
@@ -1470,7 +1451,7 @@ let remove_drawing t d =
 (* What the pointer (CSS px) is over. Separators are 3 px either side of
    the line under each pane but the last. *)
 let region t x y =
-  let sep = Pane.separator_at (Array.of_list (panes t)) ~y ~dpr:(dpr t) in
+  let sep = Pane.separator_at t.panes ~y:(px_of_css t y) ~tol:(3. *. dpr t) in
   let pr = Model.plot t.model in
   if y > plot_bottom_css t && x > plot_right_css t then
     `Corner (Int.max 0 (Int.min 2 (int_of_float ((x -. plot_right_css t) /. (t.axis_w /. 3.)))))
@@ -1554,7 +1535,7 @@ let pan t x y ~lx ~ly =
   if not (Model.autoscale m) then Model.pan_y_px m ((y -. ly) *. d)
 
 let resize_panes t ~above dy =
-  Pane.resize (Array.of_list (panes t)) ~above (dy *. dpr t) ~min_h:(24. *. dpr t)
+  Pane.resize t.panes ~above (dy *. dpr t) ~min_h:(24. *. dpr t)
 
 (* Dragging an axis zooms it exponentially, so the same travel is the same
    factor at any zoom. *)
@@ -1675,13 +1656,12 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       theme; paint = Paint.make theme 1.; cpaint = Chart_paint.make theme 1.; name; on_hover = ignore;
       last_hover = -1; sync_time = nan; hover_time = nan; on_view = ignore; seen_x0 = nan; seen_x1 = nan;
       quiet_view = false; bg_measure = Canvas.measure_cache (); ui_measure = Canvas.measure_cache ();
-      axis_w = 64.; time_h = 28.; y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
-      y_pos = [||]; y_base = nan; price_dec = 2; fr = Frame.create (); animating = false;
+      axis_w = 64.; time_h = 28.; price_dec = 2; fr = Frame.create (); animating = false;
       ptr = Pointer.create (); drag = No_drag;
       stats = { work = mk (); geom = mk (); series = mk (); axes = mk (); overlay = mk (); interval = mk () };
       prev_frame = 0.; default_bars;
       price_pane = Pane.create ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
-      volume_pane = Pane.create ~rect:(Model.volume_plot model) 0.22;
+      volume_pane = Pane.create ~rect:(Model.volume_plot model) 0.22; panes = [||];
       studies = []; tracks = []; all_plot = View.rect (); track_dots = false; next_color = 0;
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity; session = None; on_feed = ignore;
@@ -1691,6 +1671,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       heat_level = 0; heat_image = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }
   in
+  repane t;
   Frame.set_draw t.fr (frame t);
   layout t;
   reset_view t;
@@ -1758,6 +1739,7 @@ let data_changed t ~prev_last_x =
 
 let set_series t s =
   Model.set_series t.source s;
+  repane t;
   refresh t
 
 let disconnect t =
@@ -1767,6 +1749,7 @@ let disconnect t =
 let set_bars t b =
   disconnect t;
   Model.set_data t.source (Model.Bars b);
+  repane t;
   reset_view t;
   warm_later t;
   refresh t
@@ -1825,11 +1808,13 @@ let add_indicator t spec =
   in
   t.next_color <- t.next_color + n_out;
   t.studies <- t.studies @ [ st ];
+  repane t;
   refresh t;
   ind
 
 let remove_indicator t ind =
   t.studies <- List.filter (fun st -> st.ind != ind) t.studies;
+  repane t;
   refresh t
 
 let indicators t = List.map (fun st -> st.ind) t.studies
@@ -1842,11 +1827,13 @@ let add_track t tr =
     let k = { tr; tcolor = t.next_color; tpane = (if Track.overlay tr then None else Some (Pane.create 0.3)) } in
     t.next_color <- t.next_color + 1;
     t.tracks <- t.tracks @ [ k ];
+    repane t;
     refresh t
   end
 
 let remove_track t tr =
   t.tracks <- List.filter (fun k -> k.tr != tr) t.tracks;
+  repane t;
   refresh t
 
 let tracks t = List.map (fun k -> k.tr) t.tracks
