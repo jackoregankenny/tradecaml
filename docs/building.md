@@ -48,3 +48,19 @@ Its `css_inliner` derives module names from its argument, which dune now passes
 as `./name.css`, so it emits `include ./name__generated`.
 `.oxcaml/vendor/ppx_css` is the same release with one change: `Filename.basename`
 at that spot.
+
+**Real data for tests.** Tests run on synthetic data, offline. Some checks also
+run against real market data when it's present, and skip otherwise:
+
+```bash
+scripts/fetch-data.sh              # list datasets and what's cached
+scripts/fetch-data.sh itch-head    # first 64 MB of a Nasdaq ITCH 5.0 day (~2.3M messages)
+scripts/fetch-data.sh itch-day     # the whole day, 3.5 GB compressed, resumable
+```
+
+Files go into `data/` (gitignored; `TRADECAML_DATA` points elsewhere) and are
+fetched once. In tests, `Testdata.with_file` hands a check the file or prints a
+`skip:` line naming the command that fetches it. The suite doesn't depend on
+any data source: these are only for checking decoders against real input and
+for benchmarks. The ITCH samples are Nasdaq's public ones, used for testing
+here and not redistributed.
