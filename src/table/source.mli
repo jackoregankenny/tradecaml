@@ -54,7 +54,9 @@ val set_texts : t -> int -> string array -> unit
 val add_row : t -> int
 (** {!log} only: a new row at the end, all [nan] and [""], and its index. *)
 
-(** {2 Windowed} *)
+(** {2 Windowed}
+
+    The table drives these; a caller only answers requests. *)
 
 val present : t -> int -> bool
 (** Whether a row's data is held (always true for the other kinds). *)

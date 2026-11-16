@@ -37,22 +37,22 @@ let () =
   done;
   let src = Source.of_columns ~nums:[| px; qty; chg |] ~texts:[| sym; book |] ~length:n in
   let cols =
-    D.[| column "sym" Text (Str 0); column "px" (Price { tick = 0.01 }) (Num 0);
+    Schema.[| column "sym" Text (Str 0); column "px" (Price { tick = 0.01 }) (Num 0);
          column "qty" (Number { decimals = 0 }) (Num 1); column "chg" (Change { decimals = 2 }) (Num 2);
          column "book" Text (Str 1) |]
   in
   Printf.printf "datatable benchmark, %d rows\n%!" n;
   let t = time "create (place every row)" (fun () -> D.create cols src) in
-  time "filter px > 500" (fun () -> D.set_filter t ~col:1 (Some (D.Gt 500.)));
+  time "filter px > 500" (fun () -> D.set_filter t ~col:1 (Some (Schema.Gt 500.)));
   Printf.printf "    %d rows pass\n" (D.rows t);
   time "clear the filter" (fun () -> D.set_filter t ~col:1 None);
   time "search \"s12\"" (fun () -> D.set_search t "s12");
   Printf.printf "    %d rows pass\n" (D.rows t);
   time "clear the search" (fun () -> D.set_search t "");
-  time "sort by px desc" (fun () -> D.set_sort t [ (1, D.Desc) ]);
-  time "sort by book, chg, px" (fun () -> D.set_sort t [ (4, D.Asc); (3, D.Desc); (1, D.Asc) ]);
-  time "sort by px desc again" (fun () -> D.set_sort t [ (1, D.Desc) ]);
-  time "filter px > 500 (sorted)" (fun () -> D.set_filter t ~col:1 (Some (D.Gt 500.)));
+  time "sort by px desc" (fun () -> D.set_sort t [ (1, Schema.Desc) ]);
+  time "sort by book, chg, px" (fun () -> D.set_sort t [ (4, Schema.Asc); (3, Schema.Desc); (1, Schema.Asc) ]);
+  time "sort by px desc again" (fun () -> D.set_sort t [ (1, Schema.Desc) ]);
+  time "filter px > 500 (sorted)" (fun () -> D.set_filter t ~col:1 (Some (Schema.Gt 500.)));
   time "clear it" (fun () -> D.set_filter t ~col:1 None);
   (* Updates: random rows get a new px (the sort key) through the table. *)
   let updates name k =
@@ -82,18 +82,16 @@ let () =
       (mean *. 1000. *. 100.)
   in
   updates "update px, sorted by px" 100_000;
-  D.set_filter t ~col:1 (Some (D.Gt 200.));
+  D.set_filter t ~col:1 (Some (Schema.Gt 200.));
   updates "  ... and filtered px > 200" 100_000;
   D.set_filter t ~col:1 None;
   time "group by book, then sym" (fun () -> D.set_group t [ 4; 0 ]);
   time "aggregates: sum qty, wmean px" (fun () ->
-      D.set_agg t ~col:2 (Some D.Sum);
-      D.set_agg t ~col:1 (Some (D.Wmean 2)));
+      D.set_agg t ~col:2 (Some Schema.Sum);
+      D.set_agg t ~col:1 (Some (Schema.Wmean 2)));
   Printf.printf "    %d visible (headers)\n" (D.rows t);
-  time "expand all" (fun () -> D.collapse_all t false);
-  Printf.printf "    %d visible\n" (D.rows t);
   updates "update px, grouped + aggregated" 100_000;
-  D.set_agg t ~col:1 (Some D.Max);
+  D.set_agg t ~col:1 (Some Schema.Max);
   updates "  ... with a max on px" 20_000;
   (* Reading a 50-row screen. *)
   let k = 2000 in

@@ -9,7 +9,7 @@ module D = Datatable
 
 (* Schema: 0 sym (text), 1 px (price), 2 qty (number), 3 chg (change), 4 book (text). *)
 let cols =
-  D.
+  Schema.
     [| column "sym" Text (Str 0); column "px" (Price { tick = 0.25 }) (Num 0);
        column "qty" (Number { decimals = 0 }) (Num 1); column "chg" (Change { decimals = 1 }) (Num 2);
        column "book" Text (Str 1) |]
@@ -21,11 +21,11 @@ let pxs = [| Float.nan; 0.; 0.25; 0.5; 1.; 1.25; 2.; 3.5 |]
 type op =
   | Append of int * int * int * int * int (* sym px qty chg book *)
   | Edit of int * int * int * bool (* row (mod n), column, value index, through the table *)
-  | Filter of int * D.pred option
+  | Filter of int * Schema.pred option
   | Search of string
-  | Sort of (int * D.dir) list
+  | Sort of (int * Schema.dir) list
   | Group of int list
-  | Agg of int * D.agg option
+  | Agg of int * Schema.agg option
   | Collapse of int * bool (* visible header (mod headers) *)
   | Refresh
 
@@ -36,19 +36,19 @@ let text_value col k = if col = 0 then syms.(k mod Array.length syms) else books
 let gen_op =
   let open QCheck.Gen in
   let small = int_range 0 20 in
-  let dir = map (fun b -> if b then D.Asc else D.Desc) bool in
+  let dir = map (fun b -> if b then Schema.Asc else Schema.Desc) bool in
   let pred_for c =
     if c = 0 || c = 4 then
       oneof
-        [ map (fun k -> D.Is (text_value c k)) small;
-          map2 (fun a b -> D.Any_of [| text_value c a; text_value c b |]) small small;
-          map (fun k -> D.Contains [| "a"; "B"; "x"; "" |].(k mod 4)) small ]
+        [ map (fun k -> Schema.Is (text_value c k)) small;
+          map2 (fun a b -> Schema.Any_of [| text_value c a; text_value c b |]) small small;
+          map (fun k -> Schema.Contains [| "a"; "B"; "x"; "" |].(k mod 4)) small ]
     else
       oneof
-        [ map (fun k -> D.Eq (num_value c k)) small; map (fun k -> D.Lt (num_value c k)) small;
-          map (fun k -> D.Gt (num_value c k)) small;
-          map2 (fun a b -> D.Between (num_value c a, num_value c b)) small small;
-          map2 (fun a b -> D.One_of [| num_value c a; num_value c b |]) small small ]
+        [ map (fun k -> Schema.Eq (num_value c k)) small; map (fun k -> Schema.Lt (num_value c k)) small;
+          map (fun k -> Schema.Gt (num_value c k)) small;
+          map2 (fun a b -> Schema.Between (num_value c a, num_value c b)) small small;
+          map2 (fun a b -> Schema.One_of [| num_value c a; num_value c b |]) small small ]
   in
   oneof_weighted
     [ (12, map (fun (a, b, c, d, e) -> Append (a, b, c, d, e)) (tup5 small small small small small));
@@ -60,10 +60,10 @@ let gen_op =
       ( 1,
         map2
           (fun c a ->
-            let a = if c = 0 || c = 4 then (match a with Some (D.Count | D.Last) -> a | _ -> Some D.Count) else a in
+            let a = if c = 0 || c = 4 then (match a with Some (Schema.Count | Schema.Last) -> a | _ -> Some Schema.Count) else a in
             Agg (c, a))
           (int_range 0 4)
-          (option (oneof_list D.[ Sum; Mean; Wmean 2; Min; Max; Count; Last ])) );
+          (option (oneof_list Schema.[ Sum; Mean; Wmean 2; Min; Max; Count; Last ])) );
       (2, map2 (fun k b -> Collapse (k, b)) (int_range 0 1000) bool);
       (1, return Refresh) ]
 
@@ -73,7 +73,7 @@ let show_op = function
   | Filter (c, None) -> Printf.sprintf "filter %d none" c
   | Filter (c, Some _) -> Printf.sprintf "filter %d some" c
   | Search s -> Printf.sprintf "search %S" s
-  | Sort l -> "sort " ^ String.concat "," (List.map (fun (c, d) -> string_of_int c ^ if d = D.Asc then "a" else "d") l)
+  | Sort l -> "sort " ^ String.concat "," (List.map (fun (c, d) -> string_of_int c ^ if d = Schema.Asc then "a" else "d") l)
   | Group l -> "group " ^ String.concat "," (List.map string_of_int l)
   | Agg (c, _) -> Printf.sprintf "agg %d" c
   | Collapse (k, b) -> Printf.sprintf "collapse %d %b" k b
@@ -84,15 +84,15 @@ let show_op = function
 type model = {
   src : Source.t;
   newest : bool;
-  filters : D.pred option array;
+  filters : Schema.pred option array;
   mutable search : string list;
-  mutable sort : (int * D.dir) list;
+  mutable sort : (int * Schema.dir) list;
   mutable group : int list;
-  aggs : D.agg option array;
+  aggs : Schema.agg option array;
   mutable collapsed : string list list; (* key paths *)
 }
 
-let value m c r = match cols.(c).field with D.Num f -> `N (Source.num m.src f r) | D.Str f -> `S (Source.text m.src f r)
+let value m c r = match cols.(c).field with Schema.Num f -> `N (Source.num m.src f r) | Schema.Str f -> `S (Source.text m.src f r)
 
 let lower = String.lowercase_ascii
 
@@ -106,20 +106,20 @@ let passes m r =
   let ok c =
     match (m.filters.(c), value m c r) with
     | None, _ -> true
-    | Some (D.Eq x), `N v -> v = x
-    | Some (D.Lt x), `N v -> v < x
-    | Some (D.Gt x), `N v -> v > x
-    | Some (D.Between (a, b)), `N v -> a <= v && v <= b
-    | Some (D.One_of a), `N v -> Array.exists (fun x -> x = v) a
-    | Some (D.Is x), `S s -> s = x
-    | Some (D.Any_of a), `S s -> Array.mem s a
-    | Some (D.Contains n), `S s -> contains s n
+    | Some (Schema.Eq x), `N v -> v = x
+    | Some (Schema.Lt x), `N v -> v < x
+    | Some (Schema.Gt x), `N v -> v > x
+    | Some (Schema.Between (a, b)), `N v -> a <= v && v <= b
+    | Some (Schema.One_of a), `N v -> Array.exists (fun x -> x = v) a
+    | Some (Schema.Is x), `S s -> s = x
+    | Some (Schema.Any_of a), `S s -> Array.mem s a
+    | Some (Schema.Contains n), `S s -> contains s n
     | _ -> false
   in
   List.for_all ok [ 0; 1; 2; 3; 4 ]
   && List.for_all (fun w -> contains (Source.text m.src 0 r) w || contains (Source.text m.src 1 r) w) m.search
 
-let d_of = function D.Asc -> 1 | D.Desc -> -1
+let d_of = function Schema.Asc -> 1 | Schema.Desc -> -1
 
 let cmp_val d a b =
   match (a, b) with
@@ -139,7 +139,9 @@ let row_cmp m a b =
   in
   go m.sort
 
-let key_repr = function `N x -> Printf.sprintf "%h" (if Float.is_nan x then Float.nan else x) | `S s -> s
+(* Group keys as the table shows them; the grouped numeric column (qty)
+   holds small integers, so equal text means equal key. *)
+let key_repr = function `N x -> Schema.format ~plain:false (Number { decimals = 0 }) x | `S s -> s
 
 type entry = R of int | H of string list
 
@@ -166,10 +168,10 @@ let reference m =
 
 let group_path t g =
   let rec go g acc =
+    assert (D.group_level t g = (if g = 0 then 0 else 1 + D.group_level t (D.group_parent t g)));
     if g <= 0 then acc
     else
-      let c = List.nth (D.groups t) (D.group_level t g - 1) in
-      let k = match cols.(c).field with D.Num _ -> Printf.sprintf "%h" (D.group_key_num t g) | D.Str _ -> D.group_key t g in
+      let k = D.group_key t g in
       go (D.group_parent t g) (k :: acc)
   in
   go g []
@@ -185,22 +187,25 @@ let members m path =
     (List.init (Source.length m.src) Fun.id)
 
 let expected_agg m rows c a =
-  let num r c = match cols.(c).field with D.Num f -> Source.num m.src f r | D.Str _ -> Float.nan in
+  let num r c = match cols.(c).field with Schema.Num f -> Source.num m.src f r | Schema.Str _ -> Float.nan in
   let vs = List.filter (fun v -> not (Float.is_nan v)) (List.map (fun r -> num r c) rows) in
   let nvs = List.length vs in
   match a with
-  | D.Count -> Float.of_int (List.length rows)
-  | D.Sum -> List.fold_left ( +. ) 0. vs
-  | D.Mean -> if nvs = 0 then Float.nan else List.fold_left ( +. ) 0. vs /. Float.of_int nvs
-  | D.Min -> if nvs = 0 then Float.nan else List.fold_left Float.min Float.infinity vs
-  | D.Max -> if nvs = 0 then Float.nan else List.fold_left Float.max Float.neg_infinity vs
-  | D.Last -> if rows = [] then Float.nan else num (List.fold_left max (-1) rows) c
-  | D.Wmean w ->
+  | Schema.Count -> Float.of_int (List.length rows)
+  | Schema.Sum -> List.fold_left ( +. ) 0. vs
+  | Schema.Mean -> if nvs = 0 then Float.nan else List.fold_left ( +. ) 0. vs /. Float.of_int nvs
+  | Schema.Min -> if nvs = 0 then Float.nan else List.fold_left Float.min Float.infinity vs
+  | Schema.Max -> if nvs = 0 then Float.nan else List.fold_left Float.max Float.neg_infinity vs
+  | Schema.Last -> if rows = [] then Float.nan else num (List.fold_left max (-1) rows) c
+  | Schema.Wmean w ->
       let ws = List.filter (fun (v, w) -> not (Float.is_nan v || Float.is_nan w)) (List.map (fun r -> (num r c, num r w)) rows) in
       let sw = List.fold_left (fun a (_, w) -> a +. w) 0. ws in
       if sw = 0. then Float.nan else List.fold_left (fun a (v, w) -> a +. (v *. w)) 0. ws /. sw
 
 let close a b = (Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-6 *. Float.max 1. (Float.abs b)
+
+let agg_name = function
+  | Schema.Sum -> "sum" | Mean -> "mean" | Wmean _ -> "wmean" | Min -> "min" | Max -> "max" | Count -> "count" | Last -> "last"
 
 let aggs_agree t m =
   let check g path =
@@ -210,7 +215,8 @@ let aggs_agree t m =
         | None -> true
         | Some a ->
             let got = D.agg_value t ~group:g ~col:c and want = expected_agg m (members m path) c a in
-            close got want || QCheck.Test.fail_reportf "agg col %d group [%s]: got %h want %h" c (String.concat "/" path) got want)
+            close got want
+            || QCheck.Test.fail_reportf "agg %s col %d group [%s]: got %h want %h" (agg_name a) c (String.concat "/" path) got want)
       [ 0; 1; 2; 3; 4 ]
   in
   check 0 []
@@ -246,10 +252,10 @@ let random_streams =
             if n > 0 then begin
               let r = r mod n in
               match cols.(c).field with
-              | D.Num f ->
+              | Schema.Num f ->
                   if through then D.set_num t ~row:r ~col:c (Float_u.of_float (num_value c v)) ~now:#1.
                   else (Source.set_num src ~row:r ~field:f (num_value c v); D.changed t r)
-              | D.Str f ->
+              | Schema.Str f ->
                   if through then D.set_text t ~row:r ~col:c (text_value c v) ~now:#1.
                   else (Source.set_text src ~row:r ~field:f (text_value c v); D.changed t r)
             end
@@ -270,7 +276,8 @@ let random_streams =
               let g = -1 - D.row t i in
               let p = group_path t g in
               m.collapsed <- List.filter (( <> ) p) m.collapsed @ if b then [ p ] else [];
-              D.set_collapsed t g b
+              D.set_collapsed t g b;
+              assert (D.collapsed t g = b)
             end
         | Refresh -> m.collapsed <- []; D.refresh t
       in
@@ -297,39 +304,41 @@ let small () =
   List.iteri (fun i v -> Column.set qty i v) [ 10.; 20.; 5.; 1. ];
   let src = Source.of_columns ~nums:[| px; qty |] ~texts:[| [| "AAPL"; "MSFT, Inc"; "TSLA"; "q\"x" |] |] ~length:4 in
   D.create
-    D.[| column "sym" Text (Str 0); column "px" (Price { tick = 0.25 }) (Num 0); column "qty" (Number { decimals = 0 }) (Num 1) |]
+    Schema.[| column "sym" Text (Str 0); column "px" (Price { tick = 0.25 }) (Num 0); column "qty" (Number { decimals = 0 }) (Num 1) |]
     src
 
 let saved_view () =
   let t = small () in
-  D.move_column t ~col:2 ~to_:0;
-  D.set_width t ~col:1 17;
-  D.set_pin t ~col:0 D.Left;
-  D.set_hidden t ~col:2 true;
-  D.set_filter t ~col:1 (Some (D.Between (0.1, 1e300)));
-  D.set_filter t ~col:0 (Some (D.Any_of [| "AAPL"; "tab\there"; "MSFT, Inc" |]));
-  D.set_sort t [ (2, D.Desc); (0, D.Asc) ];
+  let l = D.layout t in
+  Layout.move l ~col:2 ~to_:0;
+  Layout.set_width l ~col:1 17;
+  Layout.set_pin l ~col:0 Schema.Left;
+  Layout.set_hidden l ~col:2 true;
+  D.set_filter t ~col:1 (Some (Schema.Between (0.1, 1e300)));
+  D.set_filter t ~col:0 (Some (Schema.Any_of [| "AAPL"; "tab\there"; "MSFT, Inc" |]));
+  D.set_sort t [ (2, Schema.Desc); (0, Schema.Asc) ];
   D.set_group t [ 0 ];
-  D.set_agg t ~col:2 (Some (D.Wmean 1));
+  D.set_agg t ~col:2 (Some (Schema.Wmean 1));
   let s = D.save t in
   let u = small () in
   D.restore u s;
   check "round trip: same text" (String.equal (D.save u) s);
   check "round trip: same rows" (List.init (D.rows t) (D.row t) = List.init (D.rows u) (D.row u));
-  check "round trip: display" (D.display t = D.display u);
+  check "round trip: display" (Layout.display (D.layout t) = Layout.display (D.layout u));
   (* An exact float that has no short decimal form. *)
   let v = small () in
-  D.set_filter v ~col:1 (Some (D.Lt (Float.of_string "0x1.123456789abcdp+3")));
+  D.set_filter v ~col:1 (Some (Schema.Lt (Float.of_string "0x1.123456789abcdp+3")));
   let w = small () in
   D.restore w (D.save v);
-  check "exact float" (match D.filter w 1 with Some (D.Lt x) -> x = Float.of_string "0x1.123456789abcdp+3" | _ -> false);
+  check "exact float" (match D.filter w 1 with Some (Schema.Lt x) -> x = Float.of_string "0x1.123456789abcdp+3" | _ -> false);
   (* Unknown columns and lines are skipped; unnamed columns keep their place after. *)
   let x = small () in
   D.restore x "view\t9\ncolumn\tnope\t3\t-\tshown\ncolumn\tqty\t4\tright\tshown\nsort\tnope\tasc\nsort\tpx\tdesc\ngarbage line\nfilter\tqty\tcontains\tx\nfilter\tsym\tis\tTSLA\n";
-  check "tolerant: order" (D.column_order x = [| 2; 0; 1 |]);
-  check "tolerant: width" (D.width x 2 = 4 && D.width x 0 = 10);
-  check "tolerant: pin" (D.pin x 2 = D.Right);
-  check "tolerant: sort" (D.sort x = [ (1, D.Desc) ]);
+  let l = D.layout x in
+  check "tolerant: order" (Layout.order l = [| 2; 0; 1 |]);
+  check "tolerant: width" (Layout.width l 2 = 4 && Layout.width l 0 = 10);
+  check "tolerant: pin" (Layout.pin l 2 = Schema.Right);
+  check "tolerant: sort" (D.sort x = [ (1, Schema.Desc) ]);
   check "tolerant: bad filter skipped" (D.filter x 2 = None);
   check "tolerant: filter" (D.rows x = 1 && D.row x 0 = 2)
 
@@ -342,27 +351,36 @@ let export () =
   let want = "sym,px,qty\nAAPL,101.50,10\n\"MSFT, Inc\",99.25,20\nTSLA,1234.75,5\n\"q\"\"x\",,1\n" in
   check ("csv: " ^ csv) (String.equal csv want);
   check "display text" (String.equal (D.cell_text t 2 1) "1234.75");
-  D.set_agg t ~col:2 (Some D.Sum);
-  D.set_agg t ~col:1 (Some D.Max);
-  D.set_sort t [ (1, D.Desc) ];
+  D.set_agg t ~col:2 (Some Schema.Sum);
+  D.set_agg t ~col:1 (Some Schema.Max);
+  D.set_sort t [ (1, Schema.Desc) ];
   let tsv = D.export t D.Tsv in
   let want = "sym\tpx\tqty\nTSLA\t1234.75\t5\nAAPL\t101.50\t10\nMSFT, Inc\t99.25\t20\nq\"x\t\t1\nTotal\t1234.75\t36\n" in
   check ("tsv totals: " ^ tsv) (String.equal tsv want);
   (* Selection: rows 1..2 and one cell of row 3, in display order, sym hidden. *)
-  D.set_hidden t ~col:0 true;
+  Layout.set_hidden (D.layout t) ~col:0 true;
   D.select_rows t 1 2;
   D.select_cells t ~row_a:3 ~col_a:1 ~row_b:3 ~col_b:1;
   let sel = D.export ~selection:true t D.Csv in
   check ("selection: " ^ sel) (String.equal sel "px,qty\n101.50,10\n99.25,20\n,1\n");
   check "selected" (D.selected t ~row:3 ~col:1 && not (D.selected t ~row:3 ~col:0));
   (* The selection follows its rows through a re-sort. *)
-  D.set_sort t [ (1, D.Asc) ];
-  check "selection by entry" (D.selected t ~row:0 ~col:0 && D.selected t ~row:1 ~col:0 && not (D.selected t ~row:2 ~col:0))
+  D.set_sort t [ (1, Schema.Asc) ];
+  check "selection by entry" (D.selected t ~row:0 ~col:0 && D.selected t ~row:1 ~col:0 && not (D.selected t ~row:2 ~col:0));
+  D.clear_selection t;
+  check "cleared" (not (D.selected t ~row:0 ~col:0));
+  (* The current row is an entry too: it follows the row, and hides with it. *)
+  D.set_current t 3;
+  let r = D.row t 3 in
+  D.set_sort t [ (1, Schema.Desc) ];
+  check "current follows its row" (D.row t (D.current t) = r);
+  D.set_filter t ~col:2 (Some (Schema.Gt 1000.));
+  check "current hidden" (D.current t = -1)
 
 let follow_tail () =
   let run order =
     let src = Source.log ~nums:1 ~texts:0 () in
-    let t = D.create ~order D.[| column "v" (Number { decimals = 0 }) (Num 0) |] src in
+    let t = D.create ~order Schema.[| column "v" (Number { decimals = 0 }) (Num 0) |] src in
     D.set_viewport t ~top:0 ~height:3;
     D.set_follow t true;
     for i = 0 to 9 do
@@ -370,17 +388,17 @@ let follow_tail () =
       Source.set_num src ~row:r ~field:0 (Float.of_int i);
       D.appended t
     done;
-    t
+    (t, src)
   in
-  let t = run D.Oldest_first in
+  let t, _ = run D.Oldest_first in
   check "oldest-first follows the bottom" (D.top t = 7 && List.init 3 (fun i -> D.row t (D.top t + i)) = [ 7; 8; 9 ]);
-  let t = run D.Newest_first in
+  let t, src = run D.Newest_first in
   check "newest-first follows the top" (D.top t = 0 && List.init 3 (fun i -> D.row t i) = [ 9; 8; 7 ]);
   (* Not following: rows arriving above leave the screen where it was. *)
   D.set_viewport t ~top:2 ~height:3;
   let before = D.row t 2 in
-  let r = Source.add_row (D.source t) in
-  Source.set_num (D.source t) ~row:r ~field:0 10.;
+  let r = Source.add_row src in
+  Source.set_num src ~row:r ~field:0 10.;
   D.appended t;
   check "scrolled away stays put" (D.top t = 3 && D.row t 3 = before && D.row t 0 = 10);
   (* Flash: the caller's time and the direction. *)
@@ -397,7 +415,7 @@ let windowed () =
   done;
   let asked = Queue.create () in
   let src = Source.windowed ~nums:1 ~texts:1 ~cache:64 ~length:1000 ~request:(fun ~lo ~hi -> Queue.add (lo, hi) asked) () in
-  let t = D.create D.[| column "v" (Number { decimals = 0 }) (Num 0); column "s" Text (Str 0) |] src in
+  let t = D.create Schema.[| column "v" (Number { decimals = 0 }) (Num 0); column "s" Text (Str 0) |] src in
   D.set_viewport t ~top:500 ~height:10;
   check "asked once" (Queue.length asked = 1 && Queue.peek asked = (490, 520));
   check "not yet" ((not (Source.present src 500)) && String.equal (D.cell_text t 500 1) "");
@@ -409,13 +427,34 @@ let windowed () =
   check "served" (D.rows t = 1000 && D.row t 500 = 500 && String.equal (D.cell_text t 505 1) "r505" && Source.num src 0 505 = 1010.);
   check "version moved" (D.version t 500 <> v0);
   (* A view change drops the cache and asks again. *)
-  D.set_sort t [ (0, D.Desc) ];
-  check "requery" (Queue.length asked = 1 && not (Source.present src 500))
+  D.set_sort t [ (0, Schema.Desc) ];
+  check "requery" (Queue.length asked = 1 && not (Source.present src 500));
+  (* The server reads the query back. *)
+  D.set_search t "r5";
+  D.set_group t [ 1 ];
+  check "query readable" (D.search t = "r5" && D.groups t = [ 1 ] && D.sort t = [ (0, Schema.Desc) ])
+
+(* A caller-owned source grows: reserve and write the columns, swap in a
+   longer text array, set the length, then [appended]. *)
+let owned_growth () =
+  let px = Column.create () in
+  Column.reserve px 2;
+  Column.set px 0 2.;
+  Column.set px 1 1.;
+  let src = Source.of_columns ~nums:[| px |] ~texts:[| [| "a"; "b" |] |] ~length:2 in
+  let t = D.create Schema.[| column "s" Text (Str 0); column "px" (Number { decimals = 0 }) (Num 0) |] src in
+  D.set_sort t [ (1, Schema.Asc) ];
+  Column.reserve px 3;
+  Column.set px 2 0.;
+  Source.set_texts src 0 [| "a"; "b"; "c" |];
+  Source.set_length src 3;
+  D.appended t;
+  check "owned growth" (List.init (D.rows t) (D.row t) = [ 2; 1; 0 ] && String.equal (D.cell_text t 2 0) "c")
 
 let () =
   List.iter
     (fun (name, f) ->
       try f (); Printf.printf "ok   %s\n%!" name
       with e -> Printf.printf "FAIL %s: %s\n%!" name (Printexc.to_string e); exit 1)
-    [ ("saved view", saved_view); ("export", export); ("follow tail", follow_tail); ("windowed", windowed) ];
+    [ ("saved view", saved_view); ("export", export); ("follow tail", follow_tail); ("windowed", windowed); ("owned growth", owned_growth) ];
   QCheck_base_runner.run_tests_main [ random_streams ]
