@@ -178,7 +178,9 @@ Charting is the first of a set of OxCaml trading fundamentals that don't
 exist in OCaml yet. A search of the opam index (November 2026) found no ITCH,
 SBE or FIX decoders, no backtester, and no options or vol library. The next
 three come in this order, each feeding the next. Charting comes first and is
-the current focus.
+the current focus. The [full roadmap](docs/roadmap.md) has the technical
+detail, including the widget kit and the premade terminal tools (in Bonsai
+and `Bonsai_term`) that come first.
 
 Each library is held to the same bar as the chart: as fast as the hardware
 allows, with `[@zero_alloc]` checks and a published benchmark. Each is also as
@@ -262,6 +264,7 @@ How it stays that fast, and every benchmark: [docs/performance.md](docs/performa
 | [Building](docs/building.md) | The OxCaml switch, cool builds, macOS toolchain notes |
 | [Known gaps](docs/known-gaps.md) | What's missing or approximate |
 | [Scope](docs/scope.md) | What we build and what we don't: fundamentals over a catalogue |
+| [Roadmap](docs/roadmap.md) | What comes next and how: market data model, widget kit (sparklines, tables, ladder), workspace, then `feed`, `sim`, `vol` |
 | [Bonsai component](bonsai/README.md) | Using tradecaml from Bonsai |
 
 Market data in the demo is synthetic: fictional agrichem symbols from a
