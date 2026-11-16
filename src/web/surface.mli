@@ -27,11 +27,16 @@ val dpr : t -> float
 
 val layout : t -> bool
 (** Read the root's size and the device pixel ratio and size every layer
-    to match. [true] when the ratio changed, so anything built for it (font
-    strings, line widths) is stale. *)
+    to match: exactly the root's device pixels where the browser reports
+    them, else its CSS size times the ratio, rounded. [true] when the ratio
+    changed, so anything built for it (font strings, line widths) is
+    stale. *)
 
 val on_resize : t -> (unit -> unit) -> unit
-(** Call [f] whenever the root changes size. *)
+(** Call [f] whenever the root changes size, or (where the browser can
+    tell) its device pixels do at the same CSS size, as when the window
+    moves to a monitor with another ratio. A second call replaces the
+    first. *)
 
 val new_layer : unit -> Jsx.t
 (** A canvas styled for stacking, not yet on the page: see {!replace}. *)
