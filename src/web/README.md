@@ -7,9 +7,16 @@ The browser layer: canvases, WebGPU and input. js_of_ocaml only.
 | Module | What it is |
 |---|---|
 | [`Chart`](chart.mli) | The public widget: data, styles, indicators, drawings, feeds and input. It keeps a source model and a displayed model, which hold bricks for price-only styles. |
+| [`Spark`](spark.mli) | A minimal sparkline: a series through `Lod` into one small canvas, no axes. The smallest widget on the plumbing below. |
+| [`Frame`](frame.mli) | On-demand `requestAnimationFrame`: one loop for the page, each widget queued at most once, with its dirty bits and drivers. |
+| [`Surface`](surface.mli) | A widget's root element and stacked canvases, sized in device pixels, following resizes and the device pixel ratio. |
+| [`Paint`](paint.mli) | The per-theme style: colours, fonts, dashes as ready JS values, built once per theme or DPR change. |
+| [`Pointer`](pointer.mli) | Pointer position and hover, flick inertia, wheel deltas and keydowns. The drags themselves stay with each widget. |
+| [`Pane`](pane.mli) | A band of a plot with its own y scale, ticks and labels; stacking by weight, separators, grid. |
 | [`Jsx`](jsx.mli) | A minimal FFI on js_of_ocaml runtime primitives. The `Js_of_ocaml` library isn't linked, which saves its Printf-heavy exception printers. |
-| `Gpu` | WebGPU: instanced quads for rectangles, analytic capsule lines, a fragment-shader heatmap over a texture ring. |
+| `Gpu` | WebGPU: instanced quads for rectangles, analytic capsule lines, a fragment-shader heatmap over a texture ring. One device and one set of pipelines per page; a context and buffers per canvas. |
 | `C2d` | Canvas 2D fallback, with cached colour and font strings. |
+| `Style_c2d` | The bar styles drawn in Canvas 2D for both renderers: footprint, Kagi, point & figure, and the Canvas 2D heatmap. |
 
 ## OxCaml here
 

@@ -13,7 +13,12 @@
    Moving the mouse only repaints the ui layer. Frames are scheduled on
    demand, so an idle chart costs nothing. Every colour and font string is
    built once per theme/DPR change, so frames do no string formatting
-   beyond the labels themselves. *)
+   beyond the labels themselves.
+
+   The plumbing other widgets share lives in its own modules: Surface (the
+   root and the three layers), Frame (scheduling and dirty layers), Paint
+   (the per-theme style), Pointer (position, inertia, wheel, keys) and Pane
+   (each pane's y scale and grid). *)
 
 open Tradecaml
 
