@@ -2,12 +2,13 @@
     canvas, scaled to its own range, with a dot on the last value. No axes,
     no input.
 
-    It is the smallest widget on the kit's plumbing, and [spark.ml] is the
-    pattern to copy: a {!Surface} with one layer, a {!Frame} client in the
-    page's shared animation loop, {!Paint} rebuilt when the pixel ratio
-    changes, and {!Tradecaml.Lod} to reduce the series to the canvas's
-    width. A page of them repaints in one animation frame, and an idle one
-    costs nothing.
+    {!draw} paints one into a rect of any canvas, so a table cell and the
+    standalone widget share it. {!create} makes that widget, the smallest
+    on the kit's plumbing, and [spark.ml] is the pattern to copy: a
+    {!Surface} with one layer, a {!Frame} client in the page's shared
+    animation loop, {!Paint} rebuilt when the pixel ratio changes, and
+    {!Tradecaml.Lod} to reduce the series to the canvas's width. A page of
+    them repaints in one animation frame, and an idle one costs nothing.
 
     {[
       let s = Spark.create ~parent series in
@@ -16,6 +17,15 @@
     ]} *)
 
 open Tradecaml
+
+val draw : Canvas.t -> Paint.t -> dpr:float -> width:float -> View.rect -> Series.t -> unit
+(** [draw c paint ~dpr ~width r series] draws a sparkline filling [r]
+    (device px) of any canvas, as a table cell would: the line [width]
+    device px wide in [paint.line], clipped to [r], with the dot inset so
+    it stays inside. Nothing for fewer than two points; [r] is not
+    cleared first. *)
+
+(** {2 The widget} *)
 
 type t
 
