@@ -16,3 +16,9 @@
  (foreign_stubs (language c) (names md_clock))
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries md colstore unix))
+
+(executable
+ (name keys_bench)
+ (modules keys_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.keys unix))

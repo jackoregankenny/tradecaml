@@ -1,0 +1,5 @@
+; Headless keymaps, a fuzzy matcher and a command registry for palettes and command lines.
+(library
+ (name keys)
+ (public_name tradecaml.keys)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70)))
