@@ -1,53 +1,46 @@
 (** Fuzzy matching for palettes and symbol search.
 
-    A query matches a candidate when its characters appear in the candidate
-    in order, ignoring ASCII case. Among the ways to place them, the score
-    is that of the best one: every matched character earns points, more at
-    the start of a word (after a space, [_ - . / :] and the like, at a
-    lower-to-upper case change, or where digits begin), more again when it
-    follows the previous match directly, and gaps cost. A candidate that
-    starts with the whole query gets a further bonus, so it always outranks
-    one where the query is scattered.
+    {b The rule.} A query matches a candidate when its characters appear in
+    the candidate in order, ignoring ASCII case. A placement of them scores:
+    - 16 per matched character,
+    - +8 for a matched character that starts a word or directly follows the
+      previous match,
+    - −(g + 2) for each gap of g unmatched characters between two matches,
+    and the candidate's score is its best placement's, +32 if it starts
+    with the query. A word starts at position 0, after a character that
+    isn't a letter or digit, and at a lower-to-upper case change.
 
-    {!score} is [[@zero_alloc]] (checked in release builds): a compiled
-    query carries its own scratch, a dynamic programme over the stretch of
-    the candidate a greedy forward and backward scan leaves possible. A
-    candidate longer than any before it grows the scratch once, in an
-    assumed slow path.
+    Each character earns at most 24, and a prefix match at least 24m + 32
+    for a query of length m. So an exact prefix always outranks a scattered
+    match.
+
+    {!score} is [[@zero_alloc]] (checked in release builds). It uses scratch
+    kept in the compiled query, and the scratch grows once, in an assumed
+    slow path, for a candidate longer than any seen before.
 
     {[
       let q = Fuzzy.create () in
       Fuzzy.set_query q "btc";
-      Fuzzy.score q "BTCUSDT" > Fuzzy.score q "BATCH";   (* prefix beats scattered *)
+      Fuzzy.score q "BTCUSDT" > Fuzzy.score q "BATCH";   (* true *)
       Fuzzy.top q ~k:20 symbols                           (* indices, best first *)
     ]} *)
 
 type t
-(** A compiled query and its scratch. Not shared between threads. *)
+(** A compiled query and its scratch. *)
 
 val create : unit -> t
 
 val set_query : t -> string -> unit
-(** Compile a query (allocates; once per keystroke, not per candidate). *)
-
-val query : t -> string
+(** Allocates: once per keystroke, not per candidate. *)
 
 val score : t -> string -> int [@@zero_alloc]
-(** [0] when the query isn't a subsequence of the candidate, otherwise a
-    positive score (higher is better). The empty query matches everything
-    with score [1]. On a match, the matched positions are kept for
-    {!pos}. *)
-
-val pos : t -> int -> int [@@zero_alloc]
-(** [pos q i]: byte offset in the last matched candidate of the query's
-    [i]th character, increasing in [i]. Valid after {!score} returned a
-    positive score, for [0 <= i < String.length (query q)]. *)
+(** [0] for no match, otherwise positive (higher is better). The empty
+    query matches everything with [1]. *)
 
 val positions : t -> int array
-(** All of {!pos}, copied: for highlighting. *)
+(** The byte offsets the last positive {!score} matched, increasing: for
+    highlighting. *)
 
-val top : t -> ?n:int -> k:int -> string array -> int array
-(** The indices of the [k] best matches among the first [n] (default all)
-    entries of a table, best first; ties go to the shorter candidate, then
-    the lower index. Scanning the table allocates nothing; only the result
-    does. *)
+val top : t -> k:int -> string array -> int array
+(** Indices of the [k] best matches, best first; ties go to the shorter
+    candidate, then the lower index. Only the result allocates. *)
