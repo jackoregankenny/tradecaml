@@ -31,6 +31,17 @@ let clip c = ignore (Jsx.meth c "clip" [||])
 let fill_text c s x y =
   ignore (Jsx.call c "fillText" [| Jsx.str s; Jsx.num x; Jsx.num y |])
 
+(* Text outlined in [halo] (the background), then filled: legible over
+   candles and lines. *)
+let halo_text c ~(halo : Jsx.t) ~width s x y =
+  ignore (Jsx.call c "save" [||]);
+  Jsx.set c "strokeStyle" halo;
+  Jsx.set c "lineWidth" (Jsx.num width);
+  Jsx.set c "lineJoin" (Jsx.str "round");
+  ignore (Jsx.call c "strokeText" [| Jsx.str s; Jsx.num x; Jsx.num y |]);
+  ignore (Jsx.call c "restore" [||]);
+  fill_text c s x y
+
 let round_rect c x y w h r =
   begin_path c;
   ignore (Jsx.call c "roundRect" [| Jsx.num x; Jsx.num y; Jsx.num w; Jsx.num h; Jsx.num r |]);

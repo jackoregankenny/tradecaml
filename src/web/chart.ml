@@ -1217,6 +1217,7 @@ and draw_bg t =
 and draw_footprint t =
   match Model.data t.model with
   | Model.Line _ -> ()
+  | Model.Bars b when Bars.length b = 0 -> ()  (* a feed's first page hasn't arrived *)
   | Model.Bars b ->
       let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr and fp = t.footprint in
       let v = Model.view m and pr = Model.plot m in
@@ -1451,7 +1452,7 @@ and draw_drawings t =
 (* Draw [text] at x in the current font and return the x after it plus [gap]. *)
 and legend_text t ~slot ~gap x y text =
   let c = t.ui_ctx in
-  C2d.fill_text c text x y;
+  C2d.halo_text c ~halo:t.style.s_bg ~width:(4.5 *. t.dpr) text x y;
   x +. measure t.ui_measure c slot text +. gap
 
 (* "NAME  v1  v2 ..." for a study at bar [i], each value in its line colour. *)

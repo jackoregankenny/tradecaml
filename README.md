@@ -205,7 +205,7 @@ scripts/build.sh @demo
 python3 -m http.server 8765 --directory _build/default
 ```
 
-Then open <http://localhost:8765/demo/index.html>. Try `?style=footprint`,
+Then open <http://localhost:8765/demo/index.html>, or <http://localhost:8765/demo/gallery.html> for a tour of the libraries on live BTC/USDT from Binance's public market data (no key needed). Try `?style=footprint`,
 `?style=kagi` or `?style=heatmap`, and `&theme=light`. `?mm=1` adds a toy market maker's fills, inventory and P&L as tracks. The OxCaml switch is
 project-local; [docs/building.md](docs/building.md) has the one-time setup.
 
