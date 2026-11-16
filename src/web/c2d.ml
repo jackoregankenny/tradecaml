@@ -86,7 +86,7 @@ external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 (* Colour of depth byte [b] on [stops] (the theme's heat ramp), as one
    little-endian RGBA word; 0 is transparent. *)
 let heat_color (stops : Tradecaml.Theme.rgba array) b =
-  let at = [| 0.; 0.1; 0.32; 0.58; 0.82; 1. |] in
+  let at = Ramp.heat_at in
   let v = float_of_int b /. 255. in
   let s = ref 1 in
   while !s < 5 && v > at.(!s) do incr s done;
