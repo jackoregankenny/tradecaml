@@ -9,3 +9,9 @@
  (modules lob_bench)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml unix))
+
+(executable
+ (name table_bench)
+ (modules table_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.table tradecaml.colstore unix))
