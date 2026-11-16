@@ -38,53 +38,6 @@ type drag =
       sy : float;
     }
 
-(* Font slots for the measure cache. *)
-let f_axis = 0
-let f_axis_bold = 1
-let f_tag = 2
-let f_name = 3
-let f_value = 4
-
-type style = {
-  s_bg : Jsx.t;
-  s_grid : Jsx.t;
-  s_grid_strong : Jsx.t;
-  s_border : Jsx.t;
-  s_text : Jsx.t;
-  s_text_strong : Jsx.t;
-  s_crosshair : Jsx.t;
-  s_label_bg : Jsx.t;
-  s_label_text : Jsx.t;
-  s_line : Jsx.t;
-  s_line_dim : Jsx.t;
-  s_white : Jsx.t;
-  s_up : Jsx.t;
-  s_down : Jsx.t;
-  fonts : Jsx.t array;  (* indexed by font slot *)
-  dash_cross : Jsx.t;
-  dash_last : Jsx.t;
-  dash_none : Jsx.t;
-  left : Jsx.t;
-  right : Jsx.t;
-  center : Jsx.t;
-  middle : Jsx.t;
-  series : C2d.series_style;
-  kinds : Jsx.t array;  (* candle colours by Candles kind *)
-  kind_rgba : Theme.rgba array;
-  palette : Jsx.t array;  (* indicator line colours *)
-  s_draw_fill : Jsx.t;  (* rectangles *)
-  (* baseline style: strong away from the base, faint near it *)
-  s_up_strong : Jsx.t;
-  s_up_faint : Jsx.t;
-  s_down_strong : Jsx.t;
-  s_down_faint : Jsx.t;
-  bands : Jsx.t array;  (* the same, faint, for level bands *)
-  s_level : Jsx.t;
-  dash_level : Jsx.t;
-  fp_up : Jsx.t array;  (* footprint cells by delta, faint to strong *)
-  fp_down : Jsx.t array;
-}
-
 (* A horizontal band of the plot with its own y scale. The price pane uses
    the model's view and rect; the volume pane the model's volume rect. *)
 type pane = {
@@ -132,7 +85,7 @@ type t = {
   mutable bricks : Bricks.t option;
   mutable brick_src : Bars.t;  (* the source bars the shown bricks come from *)
   mutable theme : Theme.t;
-  mutable style : style;
+  mutable style : Paint.t;
   mutable name : string;
   mutable on_hover : int -> unit;  (* index under the crosshair, -1 for none *)
   mutable last_hover : int;
@@ -204,63 +157,6 @@ type t = {
   mutable session : Feed.session option;
   mutable on_feed : Feed.event -> unit;
 }
-
-(* Up, down, volume up, volume down. *)
-(* Rectangle colours by kind: candles, volume (Candles), then the volume
-   profile's value area, the rest of it, and its POC line (Profile). *)
-let kind_colors (th : Theme.t) =
-  let a = Theme.with_alpha and none = Theme.rgb ~a:0. 0 in
-  [| th.up; th.down; a th.up 0.45; a th.down 0.45; a th.up 0.38; a th.down 0.38; a th.up 0.13;
-     a th.down 0.13; a th.text_strong 0.5; a th.up 0.2; a th.down 0.2; th.background; th.grid_strong;
-     th.ramp.(0); th.ramp.(1); th.ramp.(2); th.line; none; none; none |]
-
-(* Gradient kinds (see Profile.kind_ramp): 32 levels along the theme's ramp
-   in four families of opacity, kind = 100 * family + level. *)
-let ramp_alpha = [| 0.85; 0.32; 0.42; 0.15 |]
-
-let ramp_color (th : Theme.t) ~family level =
-  let t = float_of_int level /. 31. in
-  let mix (x : Theme.rgba) (y : Theme.rgba) u =
-    { Theme.r = x.r +. ((y.r -. x.r) *. u); g = x.g +. ((y.g -. x.g) *. u); b = x.b +. ((y.b -. x.b) *. u);
-      a = 1. }
-  in
-  let c = if t < 0.5 then mix th.ramp.(0) th.ramp.(1) (2. *. t) else mix th.ramp.(1) th.ramp.(2) ((2. *. t) -. 1.) in
-  Theme.with_alpha c ramp_alpha.(family - 1)
-
-let make_style (th : Theme.t) dpr =
-  let c x = Jsx.str (Theme.css x) in
-  let font weight size =
-    Jsx.str (string_of_int weight ^ " " ^ Text.fixed 1 (size *. dpr) ^ "px " ^ th.font)
-  in
-  let dash a b = Jsx.arr [| Jsx.num (a *. dpr); Jsx.num (b *. dpr) |] in
-  {
-    s_bg = c th.background; s_grid = c th.grid; s_grid_strong = c th.grid_strong;
-    s_border = c th.border; s_text = c th.text; s_text_strong = c th.text_strong;
-    s_crosshair = c th.crosshair; s_label_bg = c th.label_bg; s_label_text = c th.label_text;
-    s_line = c th.line; s_line_dim = c (Theme.with_alpha th.line 0.55);
-    s_white = Jsx.str "#fff"; s_up = c th.up; s_down = c th.down;
-    fonts = [| font 400 11.5; font 600 11.5; font 500 11.5; font 600 13.; font 500 13. |];
-    dash_cross = dash 4. 4.; dash_last = dash 1. 2.; dash_none = Jsx.arr [||];
-    left = Jsx.str "left"; right = Jsx.str "right"; center = Jsx.str "center"; middle = Jsx.str "middle";
-    series =
-      { C2d.line = c th.line; fill_top = c th.fill_top; fill_bottom = c th.fill_bottom;
-        filled = th.fill_top.a > 0.; width = th.line_width *. dpr };
-    kinds =
-      Array.init 432 (fun k ->
-          if k < 20 then c (kind_colors th).(k)
-          else if k >= 100 && k mod 100 < 32 then c (ramp_color th ~family:(k / 100) (k mod 100))
-          else Jsx.str "transparent");
-    kind_rgba = kind_colors th;
-    palette = Array.map c th.palette;
-    s_draw_fill = c (Theme.with_alpha th.line 0.12);
-    s_up_strong = c (Theme.with_alpha th.up 0.28); s_up_faint = c (Theme.with_alpha th.up 0.03);
-    s_down_strong = c (Theme.with_alpha th.down 0.28); s_down_faint = c (Theme.with_alpha th.down 0.03);
-    bands = Array.map (fun p -> c (Theme.with_alpha p 0.07)) th.palette;
-    s_level = c (Theme.with_alpha th.text 0.55);
-    dash_level = dash 3. 3.;
-    fp_up = Array.init 8 (fun k -> c (Theme.with_alpha th.up (0.08 +. (0.07 *. float_of_int k))));
-    fp_down = Array.init 8 (fun k -> c (Theme.with_alpha th.down (0.08 +. (0.07 *. float_of_int k))));
-  }
 
 (* Layers of the surface, bottom to top. *)
 let layer_bg = 0
@@ -341,7 +237,7 @@ let set_font c t slot = C2d.font c t.style.fonts.(slot)
 let measure m c slot s = C2d.measure m c ~font:slot s
 
 let restyle t =
-  t.style <- make_style t.theme t.surface.dpr;
+  t.style <- Paint.make t.theme t.surface.dpr;
   C2d.clear_measures t.bg_measure;
   C2d.clear_measures t.ui_measure
 
@@ -545,34 +441,10 @@ let heat_geometry t bars ~group =
     done
   end
 
-(* Canvas 2D heatmap: the visible groups and rows as a small image, one
-   pixel each, scaled over the plot without smoothing. *)
-let heat_lut = ref ([||], ([||] : Theme.rgba array))
-
-let lut (th : Theme.t) =
-  if Array.length (fst !heat_lut) > 0 && snd !heat_lut == th.heat then fst !heat_lut
-  else begin
-    let at = [| 0.; 0.1; 0.32; 0.58; 0.82; 1. |] in
-    let l =
-      Array.init 256 (fun b ->
-          let v = float_of_int b /. 255. in
-          let s = ref 1 in
-          while !s < 5 && v > at.(!s) do incr s done;
-          let a = th.heat.(!s - 1) and c = th.heat.(!s) in
-          let u = if b = 0 then 0. else (v -. at.(!s - 1)) /. (at.(!s) -. at.(!s - 1)) in
-          let mix x y = x +. ((y -. x) *. u) in
-          let ch x = Float.round (Float.min 1. (Float.max 0. x) *. 255.) in
-          let alpha = if b = 0 then 0. else mix a.a c.a in
-          (* Little-endian RGBA in one Uint32. *)
-          ch (mix a.r c.r) +. (ch (mix a.g c.g) *. 256.) +. (ch (mix a.b c.b) *. 65536.)
-          +. (ch alpha *. 16777216.))
-    in
-    heat_lut := (l, th.heat);
-    l
-  end
-
 external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 
+(* Canvas 2D heatmap: the visible groups and rows as a small image, one
+   pixel each, scaled over the plot without smoothing. *)
 let draw_heat_c2d t ctx =
   match t.book with
   | Some bk when heat_on t && Book.length bk > Book.first bk && Book.rows bk > 0 ->
@@ -598,7 +470,7 @@ let draw_heat_c2d t ctx =
         let c2 = Jsx.call cv "getContext" [| Jsx.str "2d" |] in
         let img = Jsx.call c2 "createImageData" [| Jsx.int w; Jsx.int h |] in
         let px = Jsx.new_ (Jsx.get Jsx.global "Uint32Array") [| Jsx.get (Jsx.get img "data") "buffer" |] in
-        let l = lut t.theme in
+        let l = Paint.heat_lut t.theme in
         for x = 0 to w - 1 do
           let bytes, off = Book.column bk ~k ~j:(j0 + x) in
           for y = 0 to h - 1 do
@@ -880,10 +752,10 @@ and update_geometry t =
   (* Price labels decide the axis width, which decides the plot width. *)
   price_ticks t;
   let c = t.bg_ctx in
-  set_font c t f_axis;
+  set_font c t Paint.f_axis;
   let widest = ref 0. in
   let measure_all labels =
-    Array.iter (fun s -> widest := Float.max !widest (measure t.bg_measure c f_axis s)) labels
+    Array.iter (fun s -> widest := Float.max !widest (measure t.bg_measure c Paint.f_axis s)) labels
   in
   measure_all t.y_labels;
   List.iter (fun st -> Option.iter (fun (p : pane) -> measure_all p.labels) st.pane) t.studies;
@@ -891,7 +763,7 @@ and update_geometry t =
   if Model.has_data m then
     widest :=
       Float.max !widest
-        (measure t.bg_measure c f_axis
+        (measure t.bg_measure c Paint.f_axis
            (price_text t (Model.last_value m)));
   let want = Float.max 56. (Float.ceil ((!widest /. t.surface.dpr) +. 22.)) in
   if want > t.axis_w || want < t.axis_w -. 10. then t.axis_w <- want;
@@ -1116,7 +988,7 @@ and draw_bg t =
     C2d.begin_path c;
     Array.iter (fun y -> let y = View.py yv r y in if inside y then C2d.hline c 0. pw y) values;
     C2d.stroke c;
-    set_font c t f_axis;
+    set_font c t Paint.f_axis;
     C2d.fill_style c s.s_text;
     C2d.text_align c s.left;
     C2d.text_baseline c s.middle;
@@ -1179,7 +1051,7 @@ and draw_bg t =
       (fun k ->
         let x = View.px v pr k.Ticks.t in
         let strong = k.weight > base in
-        let slot = if strong then f_axis_bold else f_axis in
+        let slot = if strong then Paint.f_axis_bold else Paint.f_axis in
         if slot <> !current then begin
           set_font c t slot;
           C2d.fill_style c (if strong then s.s_text_strong else s.s_text);
@@ -1269,7 +1141,7 @@ and draw_footprint t =
               let imb_bid k = k + 1 < n && Footprint.bid fp k >= 3. *. Float.max 1. (Footprint.ask fp (k + 1)) in
               let imb_ask k = k > 0 && Footprint.ask fp k >= 3. *. Float.max 1. (Footprint.bid fp (k - 1)) in
               let texts bold =
-                set_font c t (if bold then f_axis_bold else f_axis);
+                set_font c t (if bold then Paint.f_axis_bold else Paint.f_axis);
                 for k = 0 to n - 1 do
                   let yt, yb = y_of k in
                   let y = (yt +. yb) /. 2. in
@@ -1370,8 +1242,8 @@ and draw_bricks t =
 (* Rounded tag centred vertically on [y]; [`Left] puts its left edge at x. *)
 and draw_label t ~x ~y ~align text ~bg ~fg =
   let c = t.ui_ctx and d = t.surface.dpr in
-  set_font c t f_tag;
-  let tw = measure t.ui_measure c f_tag text in
+  set_font c t Paint.f_tag;
+  let tw = measure t.ui_measure c Paint.f_tag text in
   let pad = 6. *. d and hh = 20. *. d in
   let w = tw +. (2. *. pad) in
   let x0 = match align with `Left -> x | `Center -> x -. (w /. 2.) in
@@ -1391,7 +1263,7 @@ and draw_drawings t =
     let n_pal = Array.length s.palette in
     C2d.clipped c pr (fun () ->
         C2d.line_width c (Float.max 1. d);
-        set_font c t f_axis;
+        set_font c t Paint.f_axis;
         C2d.text_align c s.left;
         C2d.text_baseline c s.middle;
         let seg x0 y0 x1 y1 =
@@ -1449,9 +1321,9 @@ and legend_text t ~slot ~gap x y text =
 (* "NAME  v1  v2 ..." for a study at bar [i], each value in its line colour. *)
 and study_legend t st ~x ~y ~i ~decimals =
   let c = t.ui_ctx and s = t.style and d = t.surface.dpr in
-  set_font c t f_value;
+  set_font c t Paint.f_value;
   C2d.fill_style c s.s_text;
-  let x = legend_text t ~slot:f_value ~gap:(8. *. d) x y (Indicator.name st.ind) in
+  let x = legend_text t ~slot:Paint.f_value ~gap:(8. *. d) x y (Indicator.name st.ind) in
   let styles = Indicator.styles st.ind in
   ignore
     (Array.fold_left
@@ -1461,16 +1333,16 @@ and study_legend t st ~x ~y ~i ~decimals =
          | Indicator.Line -> C2d.fill_style c s.palette.(output_color t st k)
          | Indicator.Histogram -> C2d.fill_style c (if v >= 0. then s.s_up else s.s_down));
          let text = if Float.is_nan v then "–" else Ticks.format_number ~decimals v in
-         (legend_text t ~slot:f_value ~gap:(7. *. d) x y text, k + 1))
+         (legend_text t ~slot:Paint.f_value ~gap:(7. *. d) x y text, k + 1))
        (x, 0) styles)
 
 (* "NAME  value" for a track at bar [i]: the last point up to the bar's
    end (for dots, only one inside the bar). *)
 and track_legend t k ~x ~y ~i ~decimals =
   let c = t.ui_ctx and s = t.style and d = t.surface.dpr in
-  set_font c t f_value;
+  set_font c t Paint.f_value;
   C2d.fill_style c s.s_text;
-  let x = legend_text t ~slot:f_value ~gap:(8. *. d) x y (Track.name k.tr) in
+  let x = legend_text t ~slot:Paint.f_value ~gap:(8. *. d) x y (Track.name k.tr) in
   let pts = Track.placed k.tr in
   let j = Series.upper_bound pts (Float_u.of_float (float_of_int i +. 0.5)) 0 (Series.length pts) - 1 in
   let dots = match Track.style k.tr with Track.Buys | Track.Sells -> true | Track.Line | Track.Step -> false in
@@ -1480,7 +1352,7 @@ and track_legend t k ~x ~y ~i ~decimals =
     | Track.Buys -> s.s_up
     | Track.Sells -> s.s_down
     | Track.Line | Track.Step -> s.palette.(k.tcolor mod Array.length s.palette));
-  ignore (legend_text t ~slot:f_value ~gap:0. x y (if Float.is_nan v then "–" else Ticks.format_number ~decimals v))
+  ignore (legend_text t ~slot:Paint.f_value ~gap:0. x y (if Float.is_nan v then "–" else Ticks.format_number ~decimals v))
 
 and draw_ui t =
   let c = t.ui_ctx and s = t.style and m = t.model and d = t.surface.dpr in
@@ -1524,7 +1396,7 @@ and draw_ui t =
     draw_drawings t;
     (* Scale toggles in the corner under the price axis. *)
     let cw = t.axis_w *. d /. 3. and ch = t.time_h *. d in
-    set_font c t f_axis;
+    set_font c t Paint.f_axis;
     C2d.text_align c s.center;
     C2d.text_baseline c s.middle;
     Array.iteri
@@ -1627,23 +1499,23 @@ and draw_ui t =
     let yy = 18. *. d in
     C2d.text_baseline c s.middle;
     C2d.text_align c s.left;
-    set_font c t f_name;
+    set_font c t Paint.f_name;
     C2d.fill_style c s.s_text_strong;
-    let x = legend_text t ~slot:f_name ~gap:(10. *. d) (14. *. d) yy t.name in
-    set_font c t f_value;
+    let x = legend_text t ~slot:Paint.f_name ~gap:(10. *. d) (14. *. d) yy t.name in
+    set_font c t Paint.f_value;
     let change x chg base =
       let pct = if base <> 0. then 100. *. chg /. base else 0. in
       let sign = if chg >= 0. then "+" else "" in
       C2d.fill_style c (up_down (chg >= 0.));
       ignore
-        (legend_text t ~slot:f_value ~gap:0. x yy
+        (legend_text t ~slot:Paint.f_value ~gap:0. x yy
            (sign ^ fmt chg ^ " (" ^ sign ^ Text.fixed 2 pct ^ "%)"))
     in
     match Model.data m with
     | Model.Line sr ->
         let i0 = Int.min (n - 1) (Series.lower_bound sr (Float_u.of_float v.x0) 0 n) in
         let y = Series.y sr i and y0 = Series.y sr i0 in
-        let x = legend_text t ~slot:f_value ~gap:(8. *. d) x yy (fmt y) in
+        let x = legend_text t ~slot:Paint.f_value ~gap:(8. *. d) x yy (fmt y) in
         change x (y -. y0) y0
     | Model.Bars b ->
         let first, _ = group_of i in
@@ -1652,9 +1524,9 @@ and draw_ui t =
         let col = up_down (cl >= op) in
         let field x label value =
           C2d.fill_style c s.s_text;
-          let x = legend_text t ~slot:f_value ~gap:(3. *. d) x yy label in
+          let x = legend_text t ~slot:Paint.f_value ~gap:(3. *. d) x yy label in
           C2d.fill_style c col;
-          legend_text t ~slot:f_value ~gap:(9. *. d) x yy (fmt value)
+          legend_text t ~slot:Paint.f_value ~gap:(9. *. d) x yy (fmt value)
         in
         let x = field x "O" op in
         let x = field x "H" (Candles.group_high candles i) in
@@ -1691,9 +1563,9 @@ and draw_ui t =
         if vol.height > 20. *. d then begin
           let vy = vol.top +. (12. *. d) in
           C2d.fill_style c s.s_text;
-          let x = legend_text t ~slot:f_value ~gap:(5. *. d) (14. *. d) vy "Vol" in
+          let x = legend_text t ~slot:Paint.f_value ~gap:(5. *. d) (14. *. d) vy "Vol" in
           C2d.fill_style c col;
-          ignore (legend_text t ~slot:f_value ~gap:0. x vy (Text.compact (Candles.group_volume candles i)))
+          ignore (legend_text t ~slot:Paint.f_value ~gap:0. x vy (Text.compact (Candles.group_volume candles i)))
         end
   end
 
@@ -2027,7 +1899,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       surface; bg_ctx = C2d.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer;
       ui_ctx = C2d.get (Surface.layer surface layer_ui); model; source = model; brick_model = Model.create_data (Model.Bars (Bars.create ()));
       bricks = None; brick_src = Bars.create (); theme;
-      style = make_style theme 1.; name; on_hover = ignore; last_hover = -1;
+      style = Paint.make theme 1.; name; on_hover = ignore; last_hover = -1;
       sync_time = nan; hover_time = nan; on_view = ignore; seen_x0 = nan; seen_x1 = nan; quiet_view = false;
       bg_measure = C2d.measure_cache (); ui_measure = C2d.measure_cache ();
       axis_w = 64.; time_h = 28.;
