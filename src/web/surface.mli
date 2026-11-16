@@ -25,6 +25,12 @@ val height : t -> float
 val dpr : t -> float
 (** Device px per CSS px, at least 1. *)
 
+val px_width : t -> float
+(** Every layer's width in device px, as of the last {!layout}: what to
+    clear and draw across, without reading the canvas back. *)
+
+val px_height : t -> float
+
 val layout : t -> bool
 (** Read the root's size and the device pixel ratio and size every layer
     to match: exactly the root's device pixels where the browser reports

@@ -151,10 +151,10 @@ type t = {
 let layer_bg = 0
 let layer_series = 1
 let layer_ui = 2
-let bg_layer t = Surface.layer t.surface layer_bg
-let series_layer t = Surface.layer t.surface layer_series
 let ui_layer t = Surface.layer t.surface layer_ui
 let dpr t = Surface.dpr t.surface
+let px_w t = Surface.px_width t.surface
+let px_h t = Surface.px_height t.surface
 let px_of_css t v = v *. dpr t
 let plot_right_css t = Surface.width t.surface -. t.axis_w
 let plot_bottom_css t = Surface.height t.surface -. t.time_h
@@ -862,7 +862,7 @@ let draw_gpu t g =
   Gpu.end_frame g f
 
 let draw_c2d t c =
-  Canvas.clear c (Jsx.fl (series_layer t) "width") (Jsx.fl (series_layer t) "height");
+  Canvas.clear c (px_w t) (px_h t);
   match Model.data t.model with
   | Model.Line _ ->
       let lod = Model.lod t.model in
@@ -971,7 +971,7 @@ let draw_borders t ~w ~h =
 
 let draw_bg t =
   let c = t.bg_ctx and m = t.model and d = dpr t in
-  let w = Jsx.fl (bg_layer t) "width" and h = Jsx.fl (bg_layer t) "height" in
+  let w = px_w t and h = px_h t in
   let right = (Model.plot m).width in
   Canvas.fill_style c t.paint.bg;
   Canvas.fill_rect c 0. 0. w h;
@@ -991,7 +991,7 @@ let draw_label t ~x ~y ~align text ~bg ~fg =
   set_font c t Paint.f_tag;
   let w = measure t.ui_measure c Paint.f_tag text +. (12. *. d) and hh = 20. *. d in
   let x0 = match align with `Left -> x | `Center -> x -. (w /. 2.) in
-  let x0 = Float.max 0. (Float.min x0 (Jsx.fl (ui_layer t) "width" -. w)) in
+  let x0 = Float.max 0. (Float.min x0 (px_w t -. w)) in
   Canvas.fill_style c bg;
   Canvas.round_rect c x0 (Float.round (y -. (hh /. 2.))) w hh (3. *. d);
   Canvas.fill_style c fg;
@@ -1321,7 +1321,7 @@ let notify_hover t i =
    chart's time; the legend shows that bar, or the last. *)
 let draw_ui t =
   let m = t.model in
-  Canvas.clear t.ui_ctx (Jsx.fl (ui_layer t) "width") (Jsx.fl (ui_layer t) "height");
+  Canvas.clear t.ui_ctx (px_w t) (px_h t);
   if Model.has_data m then begin
     draw_last_value t;
     draw_drawings t;

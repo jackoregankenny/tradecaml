@@ -39,6 +39,8 @@ let layer s i = s.layers.(i)
 let width s = s.css_w
 let height s = s.css_h
 let dpr s = s.dpr
+let px_width s = s.px_w
+let px_height s = s.px_h
 
 let size s cv =
   Jsx.set cv "width" (Jsx.int (int_of_float s.px_w));
