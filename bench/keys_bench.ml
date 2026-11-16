@@ -72,3 +72,38 @@ let () =
       sorted.(m * 99 / 100) sorted.(m - 1) (mean *. 1e6 /. float_of_int n) hits words
   done;
   print_endline "  * symbols matching the second query of the length, a scattered one"
+
+(* The palette: ~3k titled commands, ~300 with keys, typed one key at a
+   time. *)
+let () =
+  let st = Random.State.make [| 11 |] in
+  let pick a = a.(Random.State.int st (Array.length a)) in
+  let verbs = [| "open"; "close"; "toggle"; "show"; "hide"; "reset"; "save"; "load"; "split"; "focus"; "move"; "clear" |] in
+  let nouns = [| "chart"; "ladder"; "layout"; "grid"; "crosshair"; "volume"; "orders"; "positions"; "alerts"; "watchlist"; "depth"; "tape"; "footprint"; "drawing"; "indicator" |] in
+  let quals = [| "left"; "right"; "all"; "panel"; "window"; "settings"; "overlay"; "legend"; "scale"; "theme" |] in
+  let km = Keymap.create ~timeout:1.0 () in
+  let r = Command.create ~keymap:km () in
+  let keys = [| "a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j" |] in
+  for i = 0 to 2999 do
+    let v = pick verbs and n = pick nouns and q = pick quals in
+    let name = n ^ "." ^ v ^ "." ^ q ^ "." ^ string_of_int i in
+    let chords = if i mod 10 = 0 then [ Option.get (Keymap.parse (pick keys ^ " " ^ pick keys ^ " " ^ string_of_int (i / 10 mod 10))) ] else [] in
+    Command.register r (Command.make name ~title:(String.capitalize_ascii v ^ " " ^ n ^ " " ^ q) ~chords (fun _ -> ()))
+  done;
+  let time f =
+    let t0 = Unix.gettimeofday () in
+    for _ = 1 to 20 do f () done;
+    (Unix.gettimeofday () -. t0) *. 1e3 /. 20.
+  in
+  let typing label run line =
+    let worst = ref 0. and total = ref 0. in
+    for len = 1 to String.length line do
+      let t = time (fun () -> run (String.sub line 0 len)) in
+      total := !total +. t;
+      if t > !worst then worst := t
+    done;
+    Printf.printf "  %-8s %-22S  mean %6.2f ms/key   worst %6.2f ms\n%!" label line (!total /. float_of_int (String.length line)) !worst
+  in
+  print_endline "palette over 3000 commands (300 with keys), per keystroke";
+  List.iter (typing "complete" (fun s -> ignore (Command.complete r s))) [ "chart.open"; "layout.save.12"; "tape" ];
+  List.iter (typing "search" (fun s -> ignore (Command.search r s))) [ "open chart"; "toggle grid overlay"; "tape" ]

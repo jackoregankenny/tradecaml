@@ -8,36 +8,42 @@
     {!Fuzzy.top} over its own table.
 
     {[
+      let fz = Fuzzy.create () in
+      let symbols typed ~limit =                 (* the caller's own table *)
+        Fuzzy.set_query fz typed;
+        Array.map (fun i -> table.(i)) (Fuzzy.top fz ~k:limit table)
+      in
       let r = Command.create ~keymap ~symbols () in
       Command.register r
         (Command.make "chart" ~title:"Open chart"
            ~args:[ { name = "symbol"; kind = Symbol; default = None };
-                   { name = "interval"; kind = Interval; default = None } ]
+                   { name = "interval"; kind = interval; default = None } ]
            open_chart);
-      Command.exec r "BTCUSDT chart 5m"     (* Ok (): run with both values *)
+      Command.exec r "BTCUSDT chart 5m"          (* Ok (): run with both values *)
     ]} *)
-
-type span = Ms | S | Min | H | D | W | Mo
-
-type interval = { count : int; span : span }
-(** Written [250ms 30s 5m 1h 1d 1w 1M] ([M] is a month). *)
 
 type kind =
   | Symbol
-  | Interval
-  | Int
-  | Float
+  | Int  (** decimal digits, with an optional sign *)
+  | Float  (** decimal, finite: no [nan], [inf] or hex *)
   | Choice of string array  (** matched ignoring case *)
   | Text  (** the rest of the line, when it is the last argument *)
+  | Word of { what : string; values : string list; valid : string -> bool }
+      (** one word the caller defines, such as an interval from
+          tradecaml.market:
+          [Word { what = "an interval"; values = List.map Interval.label Interval.all;
+                  valid = (fun s -> Option.is_some (Interval.of_label s)) }].
+          [values] are offered while typing, [valid] decides what runs,
+          and [what] names it in errors. *)
 
 module Value : sig
   type t =
     | Symbol of string
-    | Interval of interval
     | Int of int
     | Float of float
     | Choice of string  (** as spelt in the choices *)
     | Text of string
+    | Word of string
 end
 
 type arg = { name : string; kind : kind; default : Value.t option }
@@ -58,7 +64,7 @@ val make :
 
 type registry
 
-val create : ?keymap:string Keymap.t -> ?symbols:(string -> limit:int -> string array) -> unit -> registry
+val create : ?keymap:Keymap.t -> ?symbols:(string -> limit:int -> string array) -> unit -> registry
 (** [keymap]'s actions are command names. [symbols typed ~limit] gives up
     to [limit] symbols for what has been typed, best first. *)
 
@@ -89,20 +95,33 @@ val parse : registry -> string -> parsed
     command's first argument is a [Symbol]: [BTCUSDT chart 5m] is
     [chart BTCUSDT 5m]. *)
 
-type candidate = {
-  text : string;  (** replaces the input from [start] *)
-  label : string;  (** what to show *)
-  hits : int array;  (** byte offsets in [label] that matched *)
-  keys : Keymap.seq list;  (** a command's keys in the active scopes *)
+type command_hit = {
+  command : t;  (** its [name] replaces the input from [start] *)
+  name_hits : int array;  (** byte offsets in the name that matched, for highlighting *)
+  title_hits : int array;  (** and in the title *)
+  keys : Keymap.seq list;  (** its keys in the active scopes *)
 }
 
-val complete : ?limit:int -> ?scope:string list -> registry -> string -> parsed * candidate array
-(** Candidates for the word being typed, best first ([limit] defaults to
-    20). Commands rank by {!Fuzzy} score against name or title, then by how
-    recently they ran, then alphabetically, so with nothing typed the most
-    recent comes first. A first word also completes as a symbol, intervals
-    and choices complete from their values, and symbols complete through
-    [symbols]. *)
+type value_hit = { text : string; hits : int array }
+(** A symbol or an argument's value: [text] replaces the input from [start]. *)
+
+type completion = { line : parsed; commands : command_hit array; values : value_hit array }
+(** Commands and values apart, each up to the limit, so neither crowds
+    out the other. *)
+
+val search : ?limit:int -> ?scope:string list -> registry -> string -> command_hit array
+(** The palette (Cmd-K): the whole input, spaces and all, matched against
+    every command's name and title. Ranked by the better {!Fuzzy} score of
+    the two, then by how recently the command ran, then by name, so with
+    nothing typed the most recent comes first. [limit] defaults to 20 and
+    [scope] (the active scope stack) chooses the [keys] shown. *)
+
+val complete : ?limit:int -> ?scope:string list -> registry -> string -> completion
+(** The command line: candidates for the word being typed, best first,
+    ranked as in {!search}. A first word completes as a command or a
+    symbol, choices and [Word]s complete from their values (ties go to
+    the one matching the case typed, so ["1M"] offers [1M] before [1m]),
+    and symbols complete through [symbols]. *)
 
 val exec : registry -> string -> (unit, string) result
 (** Parse a whole line, convert every argument (a missing one takes its

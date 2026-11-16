@@ -9,8 +9,8 @@ let check name ok =
     print_endline ("FAIL " ^ name)
   end
 
-let k s = match Keymap.parse s with Some q -> q | None -> failwith ("parse " ^ s)
-let key ?ctrl ?alt ?shift ?meta s = Option.get (Keymap.key ?ctrl ?alt ?shift ?meta s)
+let k = Keymap.parse_exn
+let key ?ctrl ?alt ?shift ?meta ?code s = Option.get (Keymap.key ?ctrl ?alt ?shift ?meta ?code s)
 
 (* ---- Chords ---- *)
 
@@ -23,17 +23,30 @@ let () =
     [ ("Mod-k", "Mod-k"); ("g c", "g c"); ("F8", "F8"); ("Shift-ArrowUp", "Shift-ArrowUp");
       ("shift-up", "Shift-ArrowUp"); ("G", "G"); ("Shift-g", "G"); ("Ctrl-K", "Ctrl-k");
       ("Ctrl-Shift-k", "Ctrl-Shift-k"); ("cmd-alt-ctrl-x", "Ctrl-Alt-Meta-x"); ("Ctrl--", "Ctrl--");
-      ("-", "-"); ("Shift-?", "?"); ("esc", "Escape"); ("  g   g  ", "g g"); ("Mod-Shift-Enter", "Mod-Shift-Enter");
+      ("-", "-"); ("esc", "Escape"); ("  g   g  ", "g g"); ("Mod-Shift-Enter", "Mod-Shift-Enter");
       ("f12", "F12"); ("Alt-é", "Alt-é") ];
   List.iter (fun s -> check ("reject " ^ s) (Option.is_none (Keymap.parse s)))
-    [ ""; "Hyper-k"; "Ctrl-"; "F0"; "F36"; "Ctrl-Nope"; "ab" ];
+    [ ""; "Hyper-k"; "Ctrl-"; "F0"; "F36"; "Ctrl-Nope"; "ab"; "Shift-1"; "Shift-?"; "Ctrl-Shift-/" ];
+  check "parse_exn raises" (try ignore (k "Hyper-k"); false with Invalid_argument _ -> true);
   check "display mac" (String.equal (Keymap.to_string ~platform:Mac (k "Mod-k")) "Cmd-k");
   check "display other" (String.equal (Keymap.to_string ~platform:Other (k "Mod-k")) "Ctrl-k");
   check "event caps lock" (Keymap.equal [ key "K" ] (k "k"));
   check "event shift letter" (Keymap.equal [ key ~shift:true "K" ] (k "Shift-k"));
   check "event shift symbol" (Keymap.equal [ key ~shift:true "?" ] (k "?"));
   check "event space" (Keymap.equal [ key " " ] (k "Space"));
-  check "event modifier alone" (Option.is_none (Keymap.key "Shift"))
+  check "event modifier alone" (Option.is_none (Keymap.key "Shift"));
+  (* Layouts: the physical key stands in for what the layout typed, with a modifier held. *)
+  check "mac option-k" (Keymap.equal [ key ~alt:true ~code:"KeyK" "\xcb\x9a" ] (k "Alt-k"));
+  check "russian ctrl-c" (Keymap.equal [ key ~ctrl:true ~code:"KeyC" "\xd1\x81" ] (k "Ctrl-c"));
+  check "dead key" (Keymap.equal [ key ~alt:true ~code:"KeyE" "Dead" ] (k "Alt-e"));
+  check "dvorak keeps its letter" (Keymap.equal [ key ~ctrl:true ~code:"KeyV" "k" ] (k "Ctrl-k"));
+  check "no modifier: as typed" (Keymap.equal [ key ~code:"KeyC" "\xd1\x81" ] [ key "\xd1\x81" ]);
+  check "ascii symbol as typed" (Keymap.equal [ key ~ctrl:true ~code:"BracketLeft" "[" ] (k "Ctrl-["));
+  (* Keycaps and text fields. *)
+  let c = List.hd (k "Mod-Shift-k") in
+  check "modifiers" (Keymap.modifiers c = [ Mod; Shift ] && String.equal (Keymap.key_name c) "k");
+  check "printable" (List.for_all (fun s -> Keymap.printable (List.hd (k s))) [ "a"; "G"; "?"; "Space"; "\xc3\xa9" ]);
+  check "not printable" (not (List.exists (fun s -> Keymap.printable (List.hd (k s))) [ "Ctrl-a"; "Mod-k"; "Alt-x"; "Enter"; "F8"; "ArrowUp" ]))
 
 (* Round trip over random chords. *)
 let gen_chord =
@@ -52,13 +65,14 @@ let round_trip =
   QCheck.Test.make ~count:2000 ~name:"keymap: parse (to_string s) = s"
     QCheck.(make ~print:(String.concat " ") Gen.(list_size (int_range 1 3) gen_chord))
     (fun parts ->
-      let s = k (String.concat " " parts) in
-      match Keymap.parse (Keymap.to_string s) with Some s' -> Keymap.equal s s' | None -> false)
+      match Keymap.parse (String.concat " " parts) with
+      | None -> QCheck.assume_fail ()  (* Shift with a character *)
+      | Some s -> ( match Keymap.parse (Keymap.to_string s) with Some s' -> Keymap.equal s s' | None -> false))
 
 (* ---- Feeding ---- *)
 
 let () =
-  let km = Keymap.create ~platform:Mac ~timeout:1.0 ~name:Fun.id () in
+  let km = Keymap.create ~platform:Mac ~timeout:1.0 () in
   Keymap.bind km (k "Mod-k") "palette";
   Keymap.bind km (k "g c") "goto.chart";
   Keymap.bind km (k "g l") "goto.ladder";
@@ -72,9 +86,10 @@ let () =
   check "mod is cmd on mac" (fired "palette" (feed 0. (key ~meta:true "k")));
   check "ctrl-k unbound on mac" (unbound (feed 0. (key ~ctrl:true "k")));
   check "seq: g pending" (pending (feed 1. (key "g")));
-  check "seq: pending keys" (Keymap.equal (Keymap.pending km) (k "g"));
+  check "seq: pending keys" (Keymap.equal (Keymap.pending km ~now:1.2) (k "g"));
+  check "seq: pending expires" (Keymap.pending km ~now:2.5 = []);
   check "seq: g c fires" (fired "goto.chart" (feed 1.5 (key "c")));
-  check "seq: reset after fire" (match Keymap.pending km with [] -> true | _ -> false);
+  check "seq: reset after fire" (match Keymap.pending km ~now:1.6 with [] -> true | _ -> false);
   ignore (feed 10. (key "g"));
   check "timeout: c alone after 1.5s" (unbound (feed 11.5 (key "c")));
   ignore (feed 20. (key "g"));
@@ -91,9 +106,9 @@ let () =
   Keymap.cancel km;
   check "cancel" (unbound (feed 50.1 (key "c")));
   (* Cheat sheet: the ladder's b hides the global b; g c still reaches the global binding through the ladder's g g. *)
-  let names = List.map (fun (b : string Keymap.binding) -> b.action) (Keymap.bindings km ~scope:[ "ladder" ]) in
+  let names = List.map (fun (b : Keymap.binding) -> b.action) (Keymap.bindings km ~scope:[ "ladder" ]) in
   check "bindings in ladder" (names = [ "ladder.buy"; "ladder.top"; "palette"; "goto.chart"; "goto.ladder" ]);
-  let names = List.map (fun (b : string Keymap.binding) -> b.action) (Keymap.bindings km ~scope:[]) in
+  let names = List.map (fun (b : Keymap.binding) -> b.action) (Keymap.bindings km ~scope:[]) in
   check "bindings global" (names = [ "palette"; "goto.chart"; "goto.ladder"; "global.b" ]);
   check "bindings resolve Mod" (match Keymap.bindings km ~scope:[] with b :: _ -> Keymap.equal b.keys [ key ~meta:true "k" ] | [] -> false);
   (* Conflicts. *)
@@ -116,7 +131,7 @@ let () =
 (* ---- Overrides ---- *)
 
 let () =
-  let km = Keymap.create ~name:Fun.id () in
+  let km = Keymap.create ~timeout:1.0 () in
   Keymap.bind km (k "Mod-k") "palette";
   Keymap.bind km (k "Mod-w") "close";
   Keymap.bind km ~scope:"ladder" (k "c") "center";
@@ -124,7 +139,7 @@ let () =
   Keymap.override km "close" [];
   Keymap.override km ~scope:"ladder" "center" [ k "c c" ];
   let saved = Keymap.save km in
-  let km2 = Keymap.create ~name:Fun.id () in
+  let km2 = Keymap.create ~timeout:1.0 () in
   Keymap.bind km2 (k "Mod-k") "palette";
   Keymap.bind km2 (k "Mod-w") "close";
   Keymap.bind km2 ~scope:"ladder" (k "c") "center";
@@ -140,11 +155,14 @@ let () =
   check "scoped override" (String.equal (fired km2 1.1 (key "c")) "center");
   ignore (Keymap.load km2 "");
   check "load nothing resets" (String.equal (fired km2 2. (key ~ctrl:true "k")) "palette");
-  (* An override for an action that isn't bound yet waits for it. *)
-  let km3 = Keymap.create ~name:Fun.id () in
+  (* An override works before, and without, a default binding. *)
+  let km3 = Keymap.create ~timeout:1.0 () in
   ignore (Keymap.load km3 "* later = x\n");
+  check "override with no default" (String.equal (fired km3 0. (key "x")) "later");
   Keymap.bind km3 (k "y") "later";
-  check "override before bind" (String.equal (fired km3 0. (key "x")) "later" && String.equal (fired km3 0. (key "y")) "")
+  check "override then bind" (String.equal (fired km3 0. (key "x")) "later" && String.equal (fired km3 0. (key "y")) "");
+  let origins = List.map (fun (b : Keymap.binding) -> (b.action, b.origin)) (Keymap.all km3) in
+  check "all with origins" (origins = [ ("later", Replaced); ("later", Override) ])
 
 (* ---- TTY ---- *)
 
@@ -166,10 +184,10 @@ let () =
   check "kitty cmd" (not (r Keymap.kitty Mac "Mod-k"));
   check "plain keys" (not (r vt100 Other "g c"));
   check "alt-x ok" (not (r Keymap.xterm Other "Alt-x"));
-  let km = Keymap.create ~platform:Mac ~name:Fun.id () in
+  let km = Keymap.create ~platform:Mac ~timeout:1.0 () in
   Keymap.bind km (k "Mod-k") "palette";
   Keymap.bind km (k "g c") "chart";
-  let blocked = List.filter (fun (b : string Keymap.binding) -> Option.is_some (Keymap.unreachable Keymap.xterm Other b.keys)) (Keymap.bindings km ~scope:[]) in
+  let blocked = List.filter (fun (b : Keymap.binding) -> Option.is_some (Keymap.unreachable Keymap.xterm Other b.keys)) (Keymap.bindings km ~scope:[]) in
   check "unreachable over bindings" (match blocked with [ b ] -> String.equal b.action "palette" | _ -> false)
 
 (* ---- Fuzzy ---- *)
@@ -248,10 +266,93 @@ let () =
   check "top order" (Fuzzy.top f ~k:3 t = [| 2; 3; 1 |]);
   check "top k = 0" (Fuzzy.top f ~k:0 t = [||])
 
-(* ---- Commands ---- *)
+(* The rule in fuzzy.mli: a placement's score, and the best by brute force. *)
+let cls ch = if ch >= 'a' && ch <= 'z' then 1 else if ch >= 'A' && ch <= 'Z' then 2 else if ch >= '0' && ch <= '9' then 3 else 0
+let word_start c j = j = 0 || (cls c.[j] <> 0 && cls c.[j - 1] = 0) || (cls c.[j] = 2 && cls c.[j - 1] = 1)
+
+let placement c ps =
+  let score i j =
+    let gap = if i = 0 then 0 else j - ps.(i - 1) - 1 in
+    let bonus = if (i > 0 && gap = 0) || word_start c j then 8 else 0 in
+    16 + bonus - if gap = 0 then 0 else Int.min (gap + 2) 6
+  in
+  Array.fold_left ( + ) 0 (Array.mapi score ps)
+
+let rec placements q c i from =
+  if i = String.length q then [ [] ]
+  else
+    List.concat_map
+      (fun j -> if Char.lowercase_ascii c.[j] = Char.lowercase_ascii q.[i] then List.map (List.cons j) (placements q c (i + 1) (j + 1)) else [])
+      (List.init (Int.max 0 (String.length c - from)) (fun d -> from + d))
+
+let prefix q c = String.length c >= String.length q && String.equal (String.lowercase_ascii (String.sub c 0 (String.length q))) (String.lowercase_ascii q)
+
+let reference q c =
+  if String.equal q "" then 1
+  else
+    match List.map (fun p -> placement c (Array.of_list p)) (placements q c 0 0) with
+    | [] -> 0
+    | l -> Int.max 1 (List.fold_left Int.max min_int l + if prefix q c then 32 else 0)
+
+let fz_reference =
+  QCheck.Test.make ~count:5000 ~name:"fuzzy: score and positions follow the rule (brute force)"
+    QCheck.(make ~print:(fun (a, b) -> a ^ " / " ^ b) Gen.(pair (gen_str 4) (gen_str 16)))
+    (fun (q, c) ->
+      let f = Fuzzy.create () in
+      Fuzzy.set_query f q;
+      let s = Fuzzy.score f c in
+      s = reference q c && (s <= 1 || placement c (Fuzzy.positions f) + (if prefix q c then 32 else 0) = s))
 
 let () =
-  let km = Keymap.create ~name:Fun.id () in
+  let f = Fuzzy.create () in
+  let sc q c = Fuzzy.set_query f q; Fuzzy.score f c in
+  (* The ranking the rule is for. *)
+  check "rank oc" (sc "oc" "overview chart" > sc "oc" "focus" && sc "oc" "open chart" > sc "oc" "focus");
+  check "rank far initials" (sc "oc" "open the very long chart" = sc "oc" "overview chart");
+  check "rank prefix" (sc "ord" "orders" > sc "ord" "show orders" && sc "ord" "show orders" > sc "ord" "board");
+  check "rank close gap" (sc "ab" "axb" > sc "ab" "axxxxb")
+
+(* Feeding, against a model written from the .mli's words: keys typed
+   within the timeout pile up, the innermost scope with a binding that
+   equals or extends them decides, an exact match fires. *)
+let feed_model =
+  let open QCheck in
+  let seq = Gen.(map (String.concat " ") (list_size (int_range 1 2) (oneof_list [ "a"; "b"; "c" ]))) in
+  let binding = Gen.(pair (oneof_list [ ""; "x" ]) seq) in
+  let event = Gen.(triple (oneof_list [ [], []; [ "x" ], [ "x" ] ] |> map fst) (oneof_list [ 0.3; 0.6; 2.0 ]) (oneof_list [ "a"; "b"; "c"; "d" ])) in
+  Test.make ~count:1000 ~name:"keymap: feed agrees with a model"
+    (make Gen.(pair (list_size (int_range 0 8) binding) (list_size (int_range 1 20) event)))
+    (fun (binds, events) ->
+      let km = Keymap.create ~timeout:1.0 () in
+      List.iteri (fun i (scope, ks) -> Keymap.bind km ~scope (k ks) (string_of_int i)) binds;
+      let typed = ref [] and last = ref 0. and now = ref 0. in
+      List.for_all
+        (fun (scope, dt, c) ->
+          now := !now +. dt;
+          if !now -. !last > 1.0 then typed := [];
+          last := !now;
+          let t = !typed @ [ c ] in
+          let tk = String.concat " " t in
+          let starts ks = String.equal ks tk || String.starts_with ~prefix:(tk ^ " ") ks in
+          let here s = List.filteri (fun _ (sc, ks) -> String.equal sc s && starts ks) binds in
+          let want =
+            match List.find_opt (fun s -> here s <> []) (scope @ [ "" ]) with
+            | None -> typed := []; Keymap.Unbound
+            | Some s -> (
+                let rec first i = function [] -> None | (sc, ks) :: r -> if String.equal sc s && String.equal ks tk then Some i else first (i + 1) r in
+                match first 0 binds with Some i -> typed := []; Keymap.Fired (string_of_int i) | None -> typed := t; Keymap.Pending)
+          in
+          Keymap.feed km ~scope ~now:!now (key c) = want)
+        events)
+
+(* ---- Commands ---- *)
+
+let intervals = [ "1s"; "5s"; "1m"; "5m"; "15m"; "1h"; "4h"; "1d"; "1M" ]
+let interval = Command.Word { what = "an interval"; values = intervals; valid = (fun s -> List.mem s intervals) }
+let arg ?default name kind = { Command.name; kind; default }
+
+let () =
+  let km = Keymap.create ~timeout:1.0 () in
   let symbols = [| "BTCUSDT"; "ETHUSDT"; "BTCEUR"; "SOLUSDT" |] in
   let sf = Fuzzy.create () in
   let symbol_fn prefix ~limit =
@@ -262,29 +363,32 @@ let () =
   let last = ref [] in
   let record name vs = last := name :: List.map (function
     | Command.Value.Symbol s -> "sym:" ^ s
-    | Interval { count; span } -> "ivl:" ^ string_of_int count ^ (match span with Min -> "m" | H -> "h" | _ -> "?")
+    | Word w -> "ivl:" ^ w
     | Int i -> "int:" ^ string_of_int i
     | Float f -> "float:" ^ string_of_float f
     | Choice c -> "choice:" ^ c
     | Text t -> "text:" ^ t) vs in
   Command.register r
-    (Command.make "chart" ~title:"Open chart"
-       ~args:[ { Command.name = "symbol"; kind = Symbol; default = None }; { Command.name = "interval"; kind = Interval; default = Some (Command.Value.Interval { count = 1; span = Min }) } ]
+    (Command.make "chart" ~title:"Open chart" ~args:[ arg "symbol" Symbol; arg "interval" interval ~default:(Word "1m") ]
        ~chords:[ k "Mod-Shift-c" ] (record "chart"));
-  Command.register r
-    (Command.make "split" ~title:"Split pane" ~args:[ { Command.name = "dir"; kind = Choice [| "left"; "right"; "up"; "down" |]; default = None } ] (record "split"));
-  Command.register r (Command.make "ladder" ~title:"Open ladder" ~args:[ { Command.name = "symbol"; kind = Symbol; default = None } ] (record "ladder"));
-  Command.register r (Command.make "note" ~args:[ { Command.name = "size"; kind = Int; default = None }; { Command.name = "text"; kind = Text; default = None } ] (record "note"));
+  Command.register r (Command.make "split" ~title:"Split pane" ~args:[ arg "dir" (Choice [| "left"; "right"; "up"; "down" |]) ] (record "split"));
+  Command.register r (Command.make "ladder" ~title:"Open ladder" ~args:[ arg "symbol" Symbol ] (record "ladder"));
+  Command.register r (Command.make "note" ~args:[ arg "size" Int; arg "text" Text ] (record "note"));
+  Command.register r (Command.make "price" ~args:[ arg "p" Float ] (record "price"));
   Command.register r (Command.make "layout.save" ~title:"Save layout" ~chords:[ k "Mod-s" ] (record "save"));
+  Command.register r (Command.make "zoom" (record "zoom"));
   let ok s = match Command.exec r s with Ok () -> true | Error e -> print_endline ("  " ^ s ^ ": " ^ e); false in
   let err s = match Command.exec r s with Ok () -> false | Error _ -> true in
   check "exec subject first" (ok "BTCUSDT chart 5m" && !last = [ "chart"; "sym:BTCUSDT"; "ivl:5m" ]);
+  check "R1 exec subject, then name last" (ok "BTCUSDT chart" && !last = [ "chart"; "sym:BTCUSDT"; "ivl:1m" ]);
   check "exec name first" (ok "chart ETHUSDT 1h" && !last = [ "chart"; "sym:ETHUSDT"; "ivl:1h" ]);
   check "exec default" (ok "chart SOLUSDT" && !last = [ "chart"; "sym:SOLUSDT"; "ivl:1m" ]);
   check "exec choice" (ok "split right" && !last = [ "split"; "choice:right" ]);
   check "exec choice case" (ok "split LEFT" && !last = [ "split"; "choice:left" ]);
   check "exec text" (ok "note 3 buy the  dip  " && !last = [ "note"; "int:3"; "text:buy the  dip" ]);
-  check "exec bad interval" (err "chart BTCUSDT 5x");
+  check "exec numbers" (ok "price -1.5e3" && ok "price +2" && ok "note -7 x");
+  check "R11 exec rejects nan, inf, hex, underscores" (List.for_all err [ "price nan"; "price inf"; "price 1e999"; "price 0x1p3"; "note 0x10 x"; "note 1_000 x"; "note - x" ]);
+  check "exec bad word" (err "chart BTCUSDT 5x");
   check "exec missing" (err "split");
   check "exec bad choice" (err "split r");
   check "exec extra" (err "split left now");
@@ -293,7 +397,7 @@ let () =
   (* Parsing. *)
   let p = Command.parse r "BTCUSDT chart 5" in
   check "parse completing interval"
-    (match p.completing with Arg (1, { kind = Interval; _ }) -> p.start = 14 && String.equal p.prefix "5" | _ -> false);
+    (match p.completing with Arg (1, { kind = Word _; _ }) -> p.start = 14 && String.equal p.prefix "5" | _ -> false);
   let p = Command.parse r "split " in
   check "parse after space" (match p.completing with Arg (0, { kind = Choice _; _ }) -> p.start = 6 && String.equal p.prefix "" | _ -> false);
   let p = Command.parse r "BTCUSDT ch" in
@@ -307,28 +411,53 @@ let () =
   let p = Command.parse r "" in
   check "parse empty" (match p.completing with Name None -> p.start = 0 | _ -> false);
   (* Completion. *)
-  let labels s = Array.to_list (Array.map (fun (c : Command.candidate) -> c.text) (snd (Command.complete r s))) in
-  check "complete intervals" (match labels "chart BTCUSDT 1" with "1s" :: _ -> true | _ -> false);
-  check "complete choices" (labels "split " = [ "left"; "right"; "up"; "down" ]);
-  check "complete choice fuzzy" (labels "split ri" = [ "right" ]);
-  check "complete symbol arg" (match labels "ladder btc" with "BTCEUR" :: "BTCUSDT" :: _ -> true | l -> List.iter print_endline l; false);
-  check "complete after subject: symbol-first only" (labels "BTCUSDT " = [ "chart"; "ladder" ]);
-  check "complete name + symbols" (let l = labels "btc" in List.mem "BTCUSDT" l);
-  check "complete int: none" (labels "note " = []);
-  (* Recency: ran "note" last among these, so it ranks first with nothing typed. *)
-  check "recency" (match labels "" with "note" :: "split" :: "chart" :: _ -> true | l -> print_endline (String.concat "," l); false);
+  let complete ?limit s = Command.complete ?limit r s in
+  let names (c : Command.completion) = Array.to_list (Array.map (fun (h : Command.command_hit) -> h.command.name) c.commands) in
+  let values (c : Command.completion) = Array.to_list (Array.map (fun (h : Command.value_hit) -> h.text) c.values) in
+  check "complete words" (match values (complete "chart BTCUSDT 1") with "1s" :: _ -> true | _ -> false);
+  check "R10 complete prefers the case typed" (match values (complete "chart BTCUSDT 1M") with "1M" :: "1m" :: _ -> true | _ -> false);
+  check "complete choices" (values (complete "split ") = [ "left"; "right"; "up"; "down" ]);
+  check "complete choice fuzzy" (values (complete "split ri") = [ "right" ]);
+  check "complete symbol arg" (match values (complete "ladder btc") with "BTCEUR" :: "BTCUSDT" :: _ -> true | _ -> false);
+  check "complete after subject: symbol-first only" (names (complete "BTCUSDT ") = [ "chart"; "ladder" ]);
+  check "complete name + symbols" (List.mem "BTCUSDT" (values (complete "btc")));
+  check "complete int: none" (let c = complete "note " in c.commands = [||] && c.values = [||]);
+  let c = complete ~limit:3 "t" in
+  check "R12 complete: commands and symbols apart" (Array.length c.commands = 3 && Array.length c.values = 3);
+  (* Recency: "note" ran last, then "price", so they rank first with nothing typed. *)
+  check "recency" (match names (complete "") with "note" :: "price" :: "split" :: "chart" :: _ -> true | _ -> false);
   ignore (Command.invoke r "layout.save");
-  check "invoke + recency" (match labels "" with "layout.save" :: _ -> true | _ -> false);
+  check "invoke + recency" (match names (complete "") with "layout.save" :: _ -> true | _ -> false);
+  Command.register r (Command.make "layout.save" ~title:"Save layout" ~chords:[ k "Mod-s" ] (record "save"));
+  check "R15 recency kept on re-register" (match names (complete "") with "layout.save" :: _ -> true | _ -> false);
   check "invoke missing arg" (Result.is_error (Command.invoke r "split"));
-  let _, cs = Command.complete r "save" in
-  check "keys shown" (Array.exists (fun (c : Command.candidate) -> String.equal c.text "layout.save" && List.length c.keys = 1) cs);
-  check "hits" (Array.exists (fun (c : Command.candidate) -> String.equal c.label "Save layout" && c.hits = [| 0; 1; 2; 3 |]) cs);
+  (* The palette. *)
+  let search s = Array.to_list (Array.map (fun (h : Command.command_hit) -> h.command.name) (Command.search r s)) in
+  check "R2 search multi-word titles" (match search "save layout" with "layout.save" :: _ -> true | _ -> false);
+  check "search three words" (match search "open chart  " with "chart" :: _ -> true | _ -> false);
+  let h = (Command.search r "save").(0) in
+  check "search hits both" (String.equal h.command.name "layout.save" && h.title_hits = [| 0; 1; 2; 3 |] && h.name_hits = [| 7; 8; 9; 10 |]);
+  check "search keys" (List.length h.keys = 1);
   (* Keymap integration. *)
   check "chords bound" (match Keymap.feed km ~scope:[] ~now:0. (key ~ctrl:true "s") with Fired "layout.save" -> true | _ -> false);
+  Keymap.override km "zoom" [ k "z" ];
+  check "R3 override a command with no chord" (match Keymap.feed km ~scope:[] ~now:0. (key "z") with Fired "zoom" -> true | _ -> false);
+  check "R3 its keys shown" (match Command.search r "zoom" with [| { keys = [ _ ]; _ } |] -> true | _ -> false);
   Command.unregister r "layout.save";
   check "unregister unbinds" (match Keymap.feed km ~scope:[] ~now:0. (key ~ctrl:true "s") with Unbound -> true | _ -> false);
-  check "unregister" (Result.is_error (Command.invoke r "layout.save") && List.length (labels "") = 4)
+  check "unregister" (Result.is_error (Command.invoke r "layout.save") && List.length (names (complete "")) = 6)
+
+(* ---- Review regressions without a home above ---- *)
 
 let () =
-  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top ] in
+  check "R5 top k=0 on a fresh query" (Fuzzy.top (Fuzzy.create ()) ~k:0 [| "a" |] = [||]);
+  check "R6 Shift-1 rejected" (Option.is_none (Keymap.parse "Shift-1"));
+  check "R7 Mac Option-k is Alt-k" (Keymap.equal [ key ~alt:true ~code:"KeyK" "\xcb\x9a" ] (k "Alt-k"));
+  let f = Fuzzy.create () in
+  Fuzzy.set_query f "oc";
+  let a = Fuzzy.score f "overview chart" in
+  check "R13 oc: overview chart over focus" (a > Fuzzy.score f "focus")
+
+let () =
+  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
