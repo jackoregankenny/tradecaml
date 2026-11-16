@@ -38,15 +38,9 @@ type drag =
       sy : float;
     }
 
-(* A horizontal band of the plot with its own y scale. The price pane uses
-   the model's view and rect; the volume pane the model's volume rect. *)
-type pane = {
-  rect : View.rect;  (* device px *)
-  yv : View.t;  (* x copied from the model's view each frame *)
-  mutable weight : float;  (* share of the plot height *)
-  mutable ticks : Ticks.numeric;
-  mutable labels : string array;
-}
+(* Panes: the price pane uses the model's view and rect, the volume pane
+   the model's volume rect. *)
+type pane = Pane.t
 
 (* An indicator on the chart. *)
 type study = {
@@ -161,9 +155,6 @@ let ui_layer t = Surface.layer t.surface layer_ui
 let px_of_css t v = v *. t.surface.dpr
 let is_bars t = match Model.data t.model with Model.Bars _ -> true | Model.Line _ -> false
 
-let new_pane ?(rect = View.rect ()) ?(yv = View.create ()) weight =
-  { rect; yv; weight; ticks = { Ticks.step = nan; decimals = 0; values = [||] }; labels = [||] }
-
 (* Top to bottom. *)
 let panes t =
   let rest = List.filter_map (fun s -> s.pane) t.studies @ List.filter_map (fun k -> k.tpane) t.tracks in
@@ -179,30 +170,13 @@ let visible_bars t =
   (Int.max 0 (int_of_float (Float.ceil (v.x0 -. 0.5))),
    Int.min n (int_of_float (Float.floor (v.x1 +. 0.5)) + 1))
 
-(* Ticks and labels for a pane, rebuilt only when they change. *)
-let retick (p : pane) ~lo ~hi ~height_css =
-  let yt = Ticks.numeric ~lo ~hi ~count:(Int.max 2 (int_of_float (height_css /. 30.))) in
-  let old = p.ticks in
-  if not
-       (yt.step = old.step && yt.decimals = old.decimals
-       && Array.length yt.values = Array.length old.values
-       && (Array.length yt.values = 0 || yt.values.(0) = old.values.(0)))
-  then begin
-    p.ticks <- yt;
-    p.labels <- Array.map (fun v -> Ticks.format_number ~decimals:yt.decimals v) yt.values
-  end
-
 let pane_scratch = Series.range ()
 
 (* Autoscale an indicator pane over the visible bars. *)
 let scale_pane t (s : study) (p : pane) =
-  let v = Model.view t.model in
-  p.yv.x0 <- v.x0;
-  p.yv.x1 <- v.x1;
-  (match Indicator.fixed_range s.ind with
-  | Some (lo, hi) ->
-      p.yv.y0 <- lo;
-      p.yv.y1 <- hi
+  Pane.follow p (Model.view t.model);
+  match Indicator.fixed_range s.ind with
+  | Some (lo, hi) -> Pane.set_y p ~lo ~hi ~dpr:t.surface.dpr
   | None ->
       let i0, i1 = visible_bars t in
       let lo = ref infinity and hi = ref neg_infinity in
@@ -217,11 +191,8 @@ let scale_pane t (s : study) (p : pane) =
               hi := Float.max !hi 0.
           | Indicator.Line -> ())
         (Indicator.outputs s.ind);
-      let lo, hi = if !lo <= !hi then (!lo, !hi) else (-1., 1.) in
-      let span = if hi -. lo > 1e-12 then hi -. lo else Float.max 1e-9 (Float.abs hi *. 0.02) in
-      p.yv.y0 <- lo -. (span *. 0.1);
-      p.yv.y1 <- hi +. (span *. 0.1));
-  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.surface.dpr)
+      Pane.fit p ~lo:!lo ~hi:!hi ~dpr:t.surface.dpr
+
 let plot_right_css t = t.surface.css_w -. t.axis_w
 let plot_bottom_css t = t.surface.css_h -. t.time_h
 
@@ -264,14 +235,9 @@ let track_range (k : track_view) (v : View.t) (r : Series.range) =
 
 let scale_track_pane t (k : track_view) (p : pane) =
   let v = Model.view t.model in
-  p.yv.x0 <- v.x0;
-  p.yv.x1 <- v.x1;
+  Pane.follow p v;
   track_range k v pane_scratch;
-  let lo, hi = if pane_scratch.lo <= pane_scratch.hi then (pane_scratch.lo, pane_scratch.hi) else (-1., 1.) in
-  let span = if hi -. lo > 1e-12 then hi -. lo else Float.max 1e-9 (Float.abs hi *. 0.02) in
-  p.yv.y0 <- lo -. (span *. 0.1);
-  p.yv.y1 <- hi +. (span *. 0.1);
-  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.surface.dpr)
+  Pane.fit p ~lo:pane_scratch.lo ~hi:pane_scratch.hi ~dpr:t.surface.dpr
 
 (* A track's line, or its dots appended to [bubbles]. *)
 let track_geometry t (k : track_view) =
@@ -617,8 +583,8 @@ and sync_display t =
       Model.set_scale m (Model.scale t.model);
       Model.set_autoscale m (Model.autoscale t.model);
       t.model <- m;
-      t.price_pane <- new_pane ~rect:(Model.plot m) ~yv:(Model.view m) t.price_pane.weight;
-      t.volume_pane <- new_pane ~rect:(Model.volume_plot m) t.volume_pane.weight;
+      t.price_pane <- Pane.create ~rect:(Model.plot m) ~yv:(Model.view m) t.price_pane.weight;
+      t.volume_pane <- Pane.create ~rect:(Model.volume_plot m) t.volume_pane.weight;
       true
     end
     else false
@@ -666,19 +632,7 @@ and update_geometry t =
   let v = Model.view m and plot = Model.plot m and vol = Model.volume_plot m in
   (* Stack the panes by weight, 1 px apart. *)
   let ps = panes t in
-  let total = Float.round (px_of_css t (plot_bottom_css t)) in
-  let count = List.length ps in
-  let avail = total -. float_of_int (count - 1) in
-  let wsum = List.fold_left (fun a (p : pane) -> a +. p.weight) 0. ps in
-  let top = ref 0. in
-  List.iteri
-    (fun i (p : pane) ->
-      let h = if i = count - 1 then total -. !top else Float.round (avail *. p.weight /. wsum) in
-      p.rect.left <- 0.;
-      p.rect.top <- !top;
-      p.rect.height <- Float.max 0. h;
-      top := !top +. h +. 1.)
-    ps;
+  Pane.stack ps ~total:(Float.round (px_of_css t (plot_bottom_css t)));
   if not (is_bars t) then vol.height <- 0.;
   (* Indicators first: overlays widen the price scale, and pane labels
      count towards the axis width. *)
@@ -959,8 +913,7 @@ and draw_series t =
         ~clip:(if t.track_dots then t.all_plot else plot)
 
 (* Bottom of the plotting area: the last pane's bottom. *)
-and plot_bottom_px t =
-  List.fold_left (fun a (p : pane) -> Float.max a (p.rect.top +. p.rect.height)) 0. (panes t)
+and plot_bottom_px t = Pane.bottom (panes t)
 
 and draw_bg t =
   let c = t.bg_ctx and s = t.style and m = t.model and d = t.surface.dpr in
@@ -970,24 +923,7 @@ and draw_bg t =
   C2d.fill_style c s.s_bg;
   C2d.fill_rect c 0. 0. w h;
   (* Horizontal grid + labels for a pane: [yv] maps values into [r]. *)
-  let grid (yv : View.t) (r : View.rect) values labels =
-    let inside y = y >= r.top && y <= r.top +. r.height in
-    C2d.line_width c 1.;
-    C2d.stroke_style c s.s_grid;
-    C2d.begin_path c;
-    Array.iter (fun y -> let y = View.py yv r y in if inside y then C2d.hline c 0. pw y) values;
-    C2d.stroke c;
-    set_font c t Paint.f_axis;
-    C2d.fill_style c s.s_text;
-    C2d.text_align c s.left;
-    C2d.text_baseline c s.middle;
-    Array.iteri
-      (fun i y ->
-        let y = View.py yv r y in
-        if y >= r.top +. (6. *. d) && y <= r.top +. r.height -. (6. *. d) then
-          C2d.fill_text c labels.(i) (pw +. (10. *. d)) (Float.round y))
-      values
-  in
+  let grid = Pane.draw_grid c s ~dpr:d ~right:pw in
   grid v pr t.y_pos t.y_labels;
   (* Volume scale: the visible maximum. *)
   let vtop = Candles.volume_top (Model.candles m) in
@@ -1462,11 +1398,11 @@ and draw_ui t =
           else
             match List.find_opt (fun st -> match st.pane with Some p -> within p.rect | None -> false) t.studies with
             | Some { pane = Some p; _ } ->
-                Ticks.format_number ~decimals:(Int.max 2 (p.ticks.decimals + 1)) (View.y_of_px p.yv p.rect cy)
+                Ticks.format_number ~decimals:(Pane.label_decimals p) (View.y_of_px p.yv p.rect cy)
             | _ -> (
                 match List.find_opt (fun k -> match k.tpane with Some p -> within p.rect | None -> false) t.tracks with
                 | Some { tpane = Some p; _ } ->
-                    Ticks.format_number ~decimals:(Int.max 2 (p.ticks.decimals + 1)) (View.y_of_px p.yv p.rect cy)
+                    Ticks.format_number ~decimals:(Pane.label_decimals p) (View.y_of_px p.yv p.rect cy)
                 | _ -> "")
         in
         if axis_text <> "" then
@@ -1534,7 +1470,7 @@ and draw_ui t =
             | Some p ->
                 if p.rect.height > 24. *. d then
                   study_legend t st ~x:(14. *. d) ~y:(p.rect.top +. (12. *. d)) ~i
-                    ~decimals:(Int.max 2 (p.ticks.decimals + 1)))
+                    ~decimals:(Pane.label_decimals p))
           t.studies;
         if tracks_on t then
           List.iter
@@ -1547,7 +1483,7 @@ and draw_ui t =
               | Some p ->
                   if p.rect.height > 24. *. d then
                     track_legend t k ~x:(14. *. d) ~y:(p.rect.top +. (12. *. d)) ~i
-                      ~decimals:(Int.max 2 (p.ticks.decimals + 1)))
+                      ~decimals:(Pane.label_decimals p))
             t.tracks;
         if vol.height > 20. *. d then begin
           let vy = vol.top +. (12. *. d) in
@@ -1598,17 +1534,12 @@ let set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
    the line under each pane but the last. *)
 let region t x y =
   let d = t.surface.dpr in
-  let ps = Array.of_list (panes t) in
-  let sep = ref (-1) in
-  for k = 0 to Array.length ps - 2 do
-    let r = ps.(k).rect in
-    if Float.abs (y -. ((r.top +. r.height +. 0.5) /. d)) <= 3. then sep := k
-  done;
+  let sep = Pane.separator_at (Array.of_list (panes t)) ~y ~dpr:d in
   let pr = Model.plot t.model in
   if y > plot_bottom_css t && x > plot_right_css t then
     `Corner (Int.max 0 (Int.min 2 (int_of_float ((x -. plot_right_css t) /. (t.axis_w /. 3.)))))
   else if y > plot_bottom_css t then `Time_axis
-  else if !sep >= 0 then `Separator !sep
+  else if sep >= 0 then `Separator sep
   else if x > plot_right_css t then
     if y *. d <= pr.top +. pr.height then `Price_axis else `Other_axis
   else `Plot
@@ -1627,18 +1558,7 @@ let toggle_corner t k =
 (* Move the separator under pane [above] by [dy] device px, keeping both
    neighbours at least 24 CSS px tall. *)
 let resize_panes t ~above dy =
-  let ps = Array.of_list (panes t) in
-  if above + 1 < Array.length ps then begin
-    let a = ps.(above) and b = ps.(above + 1) in
-    let min_h = 24. *. t.surface.dpr in
-    let dy = Float.max (min_h -. a.rect.height) (Float.min (b.rect.height -. min_h) dy) in
-    let h = a.rect.height +. b.rect.height in
-    if h > 0. then begin
-      let dw = dy /. h *. (a.weight +. b.weight) in
-      a.weight <- a.weight +. dw;
-      b.weight <- b.weight -. dw
-    end
-  end
+  Pane.resize (Array.of_list (panes t)) ~above dy ~min_h:(24. *. t.surface.dpr)
 
 let set_cursor t c = Jsx.style (ui_layer t) "cursor" c
 
@@ -1860,8 +1780,8 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       stats = { work = mk (); geom = mk (); series = mk (); axes = mk (); overlay = mk ();
                 interval = mk () };
       prev_frame = 0.; default_bars;
-      price_pane = new_pane ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
-      volume_pane = new_pane ~rect:(Model.volume_plot model) 0.22;
+      price_pane = Pane.create ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
+      volume_pane = Pane.create ~rect:(Model.volume_plot model) 0.22;
       studies = []; tracks = []; all_plot = View.rect (); track_dots = false; next_color = 0;
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity;
@@ -2012,7 +1932,7 @@ let add_indicator t spec =
   let st =
     { ind; color = t.next_color; lods = Array.init n_out (fun _ -> Lod.out ());
       hist = Histogram.out ();
-      pane = (if Indicator.overlay ind then None else Some (new_pane 0.3)) }
+      pane = (if Indicator.overlay ind then None else Some (Pane.create 0.3)) }
   in
   t.next_color <- t.next_color + n_out;
   t.studies <- t.studies @ [ st ];
@@ -2032,7 +1952,7 @@ let indicators t = List.map (fun st -> st.ind) t.studies
 let add_track t tr =
   if not (is_bars t) then invalid_arg "Chart.add_track: tracks need a candle chart";
   if not (List.exists (fun k -> k.tr == tr) t.tracks) then begin
-    let k = { tr; tcolor = t.next_color; tpane = (if Track.overlay tr then None else Some (new_pane 0.3)) } in
+    let k = { tr; tcolor = t.next_color; tpane = (if Track.overlay tr then None else Some (Pane.create 0.3)) } in
     t.next_color <- t.next_color + 1;
     t.tracks <- t.tracks @ [ k ];
     Frame.mark t.fr dirty_ui;
