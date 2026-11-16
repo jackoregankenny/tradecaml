@@ -31,9 +31,8 @@ let fit t =
 
 (* Device px rects for the canvas and, a dot's radius in, the line. *)
 let place t =
-  let d = Surface.dpr t.surface in
-  let w = Float.round (Surface.width t.surface *. d) and h = Float.round (Surface.height t.surface *. d) in
-  let r = Float.round (3. *. d) in
+  let w = Surface.px_width t.surface and h = Surface.px_height t.surface in
+  let r = Float.round (3. *. Surface.dpr t.surface) in
   t.clip.width <- w;
   t.clip.height <- h;
   t.plot.left <- r;
