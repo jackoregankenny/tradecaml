@@ -13,5 +13,6 @@
 (executable
  (name md_bench)
  (modules md_bench)
+ (foreign_stubs (language c) (names md_clock))
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries md colstore unix))

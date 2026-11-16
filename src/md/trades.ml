@@ -23,19 +23,24 @@ let version t = t.version
 let[@inline] encode = function Buy -> 1. | Sell -> -1. | Unknown -> 0.
 let[@inline] decode x = if x > 0. then Buy else if x < 0. then Sell else Unknown
 
-let check t i = if i < 0 || i >= t.len then invalid_arg "Trades: index out of bounds"
+let[@zero_alloc] [@inline] check t i = if i < 0 || i >= t.len then invalid_arg "Trades: index out of bounds"
+(* Not [@zero_alloc]: out of line, a float result is boxed. Inlined, as in
+   a loop over the tape, the box goes away. *)
 let[@inline] time t i = check t i; Column.get t.time i
 let[@inline] price t i = check t i; Column.get t.price i
 let[@inline] size t i = check t i; Column.get t.size i
-let[@inline] side t i = check t i; decode (Column.get t.side i)
+let[@zero_alloc] [@inline] side t i = check t i; decode (Column.get t.side i)
 
 let[@zero_alloc] [@inline] push c n x =
   Column.reserve c (n + 1);
   Column.set c n x
 
+(* Written [not (time >= last)] so a NaN time is rejected too: it would
+   break the order lower_bound relies on. *)
 let[@zero_alloc] [@inline] append t ~time ~price ~size ~side =
   let n = t.len in
-  if n > 0 && time < Column.get t.time (n - 1) then invalid_arg "Trades.append: time went backwards";
+  let last = if n > 0 then Column.get t.time (n - 1) else Float.neg_infinity in
+  if not (time >= last) then invalid_arg "Trades.append: time is NaN or went backwards";
   push t.time n time;
   push t.price n price;
   push t.size n size;
@@ -51,6 +56,7 @@ let push_front dst src k =
 
 let prepend t older =
   let k = older.len in
+  if older == t then invalid_arg "Trades.prepend: a tape can't be prepended to itself";
   if k > 0 && t.len > 0 && Column.get older.time (k - 1) > Column.get t.time 0 then
     invalid_arg "Trades.prepend: trades must end at or before the first trade";
   if k > 0 then begin
