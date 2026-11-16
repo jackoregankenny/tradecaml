@@ -338,98 +338,156 @@ let ensure_stream t (st : stream) floats =
                    o [| ("binding", i 1); ("resource", o [| ("buffer", st.sbuf) |]) |] |]) |] |]
   end
 
+(* ---- The page's device ----
+
+   One adapter and device for every WebGPU canvas on the page, with the
+   shaders and pipelines built once: browsers limit how many devices a page
+   may hold, and pipelines are the slow part to create. Each canvas gets its
+   own context, buffers and heatmap texture (see [create]). *)
+
+type device = {
+  dev : Jsx.t;
+  dqueue : Jsx.t;
+  format : Jsx.t;
+  dlayout : Jsx.t;
+  dheat_layout : Jsx.t;
+  dline_pipe : Jsx.t;
+  dfill_pipe : Jsx.t;
+  drect_pipe : Jsx.t;
+  dbubble_pipe : Jsx.t;
+  dheat_pipe : Jsx.t;
+}
+
+let build_device gpu device =
+  let format = Jsx.call gpu "getPreferredCanvasFormat" [||] in
+  let module_ code = Jsx.call device "createShaderModule" [| o [| ("code", s code) |] |] in
+  let lines_module = module_ shader and rect_module = module_ rect_shader in
+  let heat_module = module_ heat_shader and bubble_module = module_ bubble_shader in
+  let layout =
+    Jsx.call device "createBindGroupLayout"
+      [| o [| ("entries", Jsx.arr [|
+         o [| ("binding", i 0); ("visibility", i 3);
+              ("buffer", o [| ("type", s "uniform") |]) |];
+         o [| ("binding", i 1); ("visibility", i 1);
+              ("buffer", o [| ("type", s "read-only-storage") |]) |] |]) |] |]
+  in
+  let playout =
+    Jsx.call device "createPipelineLayout"
+      [| o [| ("bindGroupLayouts", Jsx.arr [| layout |]) |] |]
+  in
+  let comp src dst op =
+    o [| ("srcFactor", s src); ("dstFactor", s dst); ("operation", s op) |]
+  in
+  let pipeline modul vs fs topology blend =
+    Jsx.call device "createRenderPipeline"
+      [| o [| ("layout", playout);
+              ("vertex", o [| ("module", modul); ("entryPoint", s vs) |]);
+              ("fragment", o [|
+                 ("module", modul); ("entryPoint", s fs);
+                 ("targets", Jsx.arr [| o [| ("format", format); ("blend", blend) |] |]) |]);
+              ("primitive", o [| ("topology", s topology) |]) |] |]
+  in
+  let blend c a = o [| ("color", c); ("alpha", a) |] in
+  let max_blend = blend (comp "one" "one" "max") (comp "one" "one" "max") in
+  let under =
+    blend (comp "one-minus-dst-alpha" "one" "add") (comp "one-minus-dst-alpha" "one" "add")
+  in
+  let over =
+    blend (comp "one" "one-minus-src-alpha" "add") (comp "one" "one-minus-src-alpha" "add")
+  in
+  let heat_layout =
+    Jsx.call device "createBindGroupLayout"
+      [| o [| ("entries", Jsx.arr [|
+         o [| ("binding", i 0); ("visibility", i 3);
+              ("buffer", o [| ("type", s "uniform") |]) |];
+         o [| ("binding", i 1); ("visibility", i 2);
+              ("texture", o [| ("sampleType", s "float") |]) |] |]) |] |]
+  in
+  let heat_pipe =
+    Jsx.call device "createRenderPipeline"
+      [| o [| ("layout", Jsx.call device "createPipelineLayout"
+                           [| o [| ("bindGroupLayouts", Jsx.arr [| heat_layout |]) |] |]);
+              ("vertex", o [| ("module", heat_module); ("entryPoint", s "vs_heat") |]);
+              ("fragment", o [|
+                 ("module", heat_module); ("entryPoint", s "fs_heat");
+                 ("targets", Jsx.arr [| o [| ("format", format); ("blend", over) |] |]) |]);
+              ("primitive", o [| ("topology", s "triangle-list") |]) |] |]
+  in
+  { dev = device; dqueue = Jsx.get device "queue"; format; dlayout = layout; dheat_layout = heat_layout;
+    dbubble_pipe = pipeline bubble_module "vs_bubble" "fs_bubble" "triangle-list" over;
+    dheat_pipe = heat_pipe;
+    dline_pipe = pipeline lines_module "vs_line" "fs_line" "triangle-list" max_blend;
+    dfill_pipe = pipeline lines_module "vs_fill" "fs_fill" "triangle-strip" under;
+    drect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over }
+
+type shared = Idle | Requesting of ((device, string) result -> unit) list | Ready of device
+
+let shared = ref Idle
+
+(* The device, once: callers while it is being requested wait for the same
+   one. A failure is reported to them all and the next call tries again; a
+   lost device is forgotten, so later canvases get a new one. *)
+let with_device (k : (device, string) result -> unit) =
+  match !shared with
+  | Ready d ->
+      (* Stay asynchronous, as when the device had to be requested. *)
+      ignore (Jsx.call Jsx.global "queueMicrotask" [| Jsx.fn0 (fun () -> k (Ok d)) |])
+  | Requesting ks -> shared := Requesting (k :: ks)
+  | Idle ->
+      shared := Requesting [ k ];
+      let finish r =
+        let ks = match !shared with Requesting ks -> ks | Idle | Ready _ -> [] in
+        shared := (match r with Ok d -> Ready d | Error _ -> Idle);
+        List.iter (fun k -> k r) (List.rev ks)
+      in
+      if not (available ()) then finish (Error "navigator.gpu is not available")
+      else begin
+        let gpu = Jsx.get (Jsx.get Jsx.global "navigator") "gpu" in
+        let fail e = finish (Error (Jsx.to_string (Jsx.call e "toString" [||]))) in
+        let then_ p f = ignore (Jsx.call p "then" [| Jsx.fn1 f; Jsx.fn1 fail |]) in
+        then_
+          (Jsx.call gpu "requestAdapter" [| o [| ("powerPreference", s "high-performance") |] |])
+          (fun adapter ->
+            if Jsx.is_nullish adapter then finish (Error "no WebGPU adapter")
+            else
+              then_ (Jsx.call adapter "requestDevice" [||]) (fun device ->
+                  let d = build_device gpu device in
+                  ignore
+                    (Jsx.call (Jsx.get device "lost") "then"
+                       [| Jsx.fn1 (fun _ ->
+                              match !shared with
+                              | Ready d' when d'.dev == device -> shared := Idle
+                              | _ -> ()) |]);
+                  finish (Ok d)))
+      end
+
 let create canvas (k : (t, string) result -> unit) =
-  if not (available ()) then k (Error "navigator.gpu is not available")
-  else begin
-    let gpu = Jsx.get (Jsx.get Jsx.global "navigator") "gpu" in
-    let fail e = k (Error (Jsx.to_string (Jsx.call e "toString" [||]))) in
-    let then_ p f = ignore (Jsx.call p "then" [| Jsx.fn1 f; Jsx.fn1 fail |]) in
-    then_
-      (Jsx.call gpu "requestAdapter" [| o [| ("powerPreference", s "high-performance") |] |])
-      (fun adapter ->
-        if Jsx.is_nullish adapter then k (Error "no WebGPU adapter")
-        else
-          then_ (Jsx.call adapter "requestDevice" [||]) (fun device ->
-              let ctx = Jsx.call canvas "getContext" [| s "webgpu" |] in
-              let format = Jsx.call gpu "getPreferredCanvasFormat" [||] in
-              ignore
-                (Jsx.call ctx "configure"
-                   [| o [| ("device", device); ("format", format);
-                           ("alphaMode", s "premultiplied") |] |]);
-              let module_ code = Jsx.call device "createShaderModule" [| o [| ("code", s code) |] |] in
-              let lines_module = module_ shader and rect_module = module_ rect_shader in
-              let heat_module = module_ heat_shader and bubble_module = module_ bubble_shader in
-              let layout =
-                Jsx.call device "createBindGroupLayout"
-                  [| o [| ("entries", Jsx.arr [|
-                     o [| ("binding", i 0); ("visibility", i 3);
-                          ("buffer", o [| ("type", s "uniform") |]) |];
-                     o [| ("binding", i 1); ("visibility", i 1);
-                          ("buffer", o [| ("type", s "read-only-storage") |]) |] |]) |] |]
-              in
-              let playout =
-                Jsx.call device "createPipelineLayout"
-                  [| o [| ("bindGroupLayouts", Jsx.arr [| layout |]) |] |]
-              in
-              let comp src dst op =
-                o [| ("srcFactor", s src); ("dstFactor", s dst); ("operation", s op) |]
-              in
-              let pipeline modul vs fs topology blend =
-                Jsx.call device "createRenderPipeline"
-                  [| o [| ("layout", playout);
-                          ("vertex", o [| ("module", modul); ("entryPoint", s vs) |]);
-                          ("fragment", o [|
-                             ("module", modul); ("entryPoint", s fs);
-                             ("targets", Jsx.arr [| o [| ("format", format); ("blend", blend) |] |]) |]);
-                          ("primitive", o [| ("topology", s topology) |]) |] |]
-              in
-              let blend c a = o [| ("color", c); ("alpha", a) |] in
-              let max_blend = blend (comp "one" "one" "max") (comp "one" "one" "max") in
-              let under =
-                blend (comp "one-minus-dst-alpha" "one" "add") (comp "one-minus-dst-alpha" "one" "add")
-              in
-              let over =
-                blend (comp "one" "one-minus-src-alpha" "add") (comp "one" "one-minus-src-alpha" "add")
-              in
-              let heat_layout =
-                Jsx.call device "createBindGroupLayout"
-                  [| o [| ("entries", Jsx.arr [|
-                     o [| ("binding", i 0); ("visibility", i 3);
-                          ("buffer", o [| ("type", s "uniform") |]) |];
-                     o [| ("binding", i 1); ("visibility", i 2);
-                          ("texture", o [| ("sampleType", s "float") |]) |] |]) |] |]
-              in
-              let heat_pipe =
-                Jsx.call device "createRenderPipeline"
-                  [| o [| ("layout", Jsx.call device "createPipelineLayout"
-                                       [| o [| ("bindGroupLayouts", Jsx.arr [| heat_layout |]) |] |]);
-                          ("vertex", o [| ("module", heat_module); ("entryPoint", s "vs_heat") |]);
-                          ("fragment", o [|
-                             ("module", heat_module); ("entryPoint", s "fs_heat");
-                             ("targets", Jsx.arr [| o [| ("format", format); ("blend", over) |] |]) |]);
-                          ("primitive", o [| ("topology", s "triangle-list") |]) |] |]
-              in
-              let t =
-                {
-                  canvas; device; queue = Jsx.get device "queue"; ctx;
-                  bubbles = new_stream device;
-                  bubble_pipe = pipeline bubble_module "vs_bubble" "fs_bubble" "triangle-list" over;
-                  heat_pipe; heat_layout;
-                  heat_ubuf =
-                    Jsx.call device "createBuffer"
-                      [| o [| ("size", i 176); ("usage", i (0x40 lor 0x8)) |] |];
-                  heat_uni = Jsx.float32_array 44; heat_tex = Jsx.null; heat_bind = Jsx.null;
-                  heat_rows = 0; heat_slot = Array.make heat_slots min_int; heat_level = -1;
-                  heat_epoch = -1; heat_stage = Jsx.uint8_array 0;
-                  line_pipe = pipeline lines_module "vs_line" "fs_line" "triangle-list" max_blend;
-                  fill_pipe = pipeline lines_module "vs_fill" "fs_fill" "triangle-strip" under;
-                  rect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over;
-                  layout; lines = [||]; rects = new_stream device; rects_top = new_stream device;
-                }
-              in
-              ensure_stream t t.rects 4096;
-              k (Ok t)))
-  end
+  with_device (function
+    | Error e -> k (Error e)
+    | Ok d ->
+        let device = d.dev in
+        let ctx = Jsx.call canvas "getContext" [| s "webgpu" |] in
+        ignore
+          (Jsx.call ctx "configure"
+             [| o [| ("device", device); ("format", d.format); ("alphaMode", s "premultiplied") |] |]);
+        let t =
+          {
+            canvas; device; queue = d.dqueue; ctx;
+            bubbles = new_stream device;
+            bubble_pipe = d.dbubble_pipe;
+            heat_pipe = d.dheat_pipe; heat_layout = d.dheat_layout;
+            heat_ubuf =
+              Jsx.call device "createBuffer"
+                [| o [| ("size", i 176); ("usage", i (0x40 lor 0x8)) |] |];
+            heat_uni = Jsx.float32_array 44; heat_tex = Jsx.null; heat_bind = Jsx.null;
+            heat_rows = 0; heat_slot = Array.make heat_slots min_int; heat_level = -1;
+            heat_epoch = -1; heat_stage = Jsx.uint8_array 0;
+            line_pipe = d.dline_pipe; fill_pipe = d.dfill_pipe; rect_pipe = d.drect_pipe;
+            layout = d.dlayout; lines = [||]; rects = new_stream device; rects_top = new_stream device;
+          }
+        in
+        ensure_stream t t.rects 4096;
+        k (Ok t))
 
 external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 
@@ -687,4 +745,13 @@ let bubbles t f ~(colors : Tradecaml.Theme.rgba array) bs ~count ~(clip : Tradec
     end
   end
 
-let destroy t = ignore (Jsx.call t.device "destroy" [||])
+(* Free this canvas's buffers and texture; the shared device stays. *)
+let destroy t =
+  let free (st : stream) =
+    ignore (Jsx.call st.ubuf "destroy" [||]);
+    if st.scap > 0 then ignore (Jsx.call st.sbuf "destroy" [||])
+  in
+  List.iter free (t.rects :: t.rects_top :: t.bubbles :: Array.to_list t.lines);
+  ignore (Jsx.call t.heat_ubuf "destroy" [||]);
+  if t.heat_rows > 0 then ignore (Jsx.call t.heat_tex "destroy" [||]);
+  ignore (Jsx.call t.ctx "unconfigure" [||])
