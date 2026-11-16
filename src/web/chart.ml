@@ -25,7 +25,19 @@ type renderer_kind = Webgpu | Canvas2d
 
 let renderer_name = function Webgpu -> "WebGPU" | Canvas2d -> "Canvas 2D"
 
-type backend = Gpu of Gpu.t | C2d of Canvas.t | Pending
+(* One series frame on either renderer: the same sequence of draws, each
+   backend supplying its own colours. *)
+type pass = {
+  heatmap : Book.t -> unit;
+  rects : top:bool -> Gpu.batches -> unit;
+  main : part:[ `Line | `Price | `Area | `Up | `Down ] -> base:float -> clip:View.rect -> unit;
+  study : int -> View.rect -> Lod.out -> unit;  (* palette index, clip, line *)
+  bubbles : View.rect -> unit;
+}
+
+(* Each with its pass, built once when installed: the pass reads the
+   theme and paint as it draws, so it needs no rebuilding per frame. *)
+type backend = Gpu of Gpu.t * pass | C2d of Canvas.t * pass | Pending
 
 type drag =
   | No_drag
@@ -716,16 +728,6 @@ let update_geometry t =
 
 (* ---- Series layer ---- *)
 
-(* One series frame on either renderer: the same sequence of draws, each
-   backend supplying its own colours. *)
-type pass = {
-  heatmap : Book.t -> unit;
-  rects : top:bool -> Gpu.batches -> unit;
-  main : part:[ `Line | `Price | `Area | `Up | `Down ] -> base:float -> clip:View.rect -> unit;
-  study : int -> View.rect -> Lod.out -> unit;  (* palette index, clip, line *)
-  bubbles : View.rect -> unit;
-}
-
 (* The close line of line styles: a plain line, a line filled to the
    pane's bottom, or the two sides of a baseline in the middle of the pane,
    each filled towards it. *)
@@ -791,66 +793,71 @@ let draw_bars t pass =
 
 let study_width t = Float.max 1. (1.25 *. dpr t)
 
-let gpu_pass t g f =
-  let th = t.theme and w = t.theme.line_width *. dpr t and rgba = t.cpaint.kind_rgba and a = Theme.with_alpha in
+let main_width t = t.theme.line_width *. dpr t
+
+let gpu_pass t g =
+  let a = Theme.with_alpha in
+  let main ~part ~base ~clip =
+    let th = t.theme in
+    let color, fill =
+      match part with
+      | `Line -> (th.line, None)
+      | `Price -> (th.text_strong, None)
+      | `Area -> (th.line, Some (th.fill_top, th.fill_bottom))
+      | `Up -> (th.up, Some (a th.up 0.28, a th.up 0.03))
+      | `Down -> (th.down, Some (a th.down 0.03, a th.down 0.28))
+    in
+    Gpu.line g ~color ~width:(main_width t) ?fill ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod)
+  in
   {
-    heatmap = (fun bk -> Gpu.heatmap g f bk (Model.view t.model) (Model.plot t.model) ~k:t.heat_level ~log:(is_log t) ~stops:th.heat);
-    rects = (fun ~top batches -> Gpu.rects ~top g f ~colors:rgba batches);
-    main =
-      (fun ~part ~base ~clip ->
-        let color, fill =
-          match part with
-          | `Line -> (th.line, None)
-          | `Price -> (th.text_strong, None)
-          | `Area -> (th.line, Some (th.fill_top, th.fill_bottom))
-          | `Up -> (th.up, Some (a th.up 0.28, a th.up 0.03))
-          | `Down -> (th.down, Some (a th.down 0.03, a th.down 0.28))
-        in
-        Gpu.line g f ~color ~width:w ?fill ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod));
-    study = (fun color clip lod -> Gpu.line g f ~color:th.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
-    bubbles = (fun clip -> Gpu.bubbles g f ~colors:rgba t.bubbles ~count:t.n_bubbles ~clip);
+    heatmap = (fun bk -> Gpu.heatmap g bk (Model.view t.model) (Model.plot t.model) ~k:t.heat_level ~log:(is_log t) ~stops:t.theme.heat);
+    rects = (fun ~top batches -> Gpu.rects ~top g ~colors:t.cpaint.kind_rgba batches);
+    main;
+    study = (fun color clip lod -> Gpu.line g ~color:t.theme.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
+    bubbles = (fun clip -> Gpu.bubbles g ~colors:t.cpaint.kind_rgba t.bubbles ~count:t.n_bubbles ~clip);
   }
 
 let c2d_pass t c =
-  let p = t.paint and cp = t.cpaint and w = t.theme.line_width *. dpr t in
-  let line color clip = Canvas.draw_line c ~color ~width:w ~clip (Lod.points t.main_lod) (Lod.length t.main_lod) in
+  let line color clip = Canvas.draw_line c ~color ~width:(main_width t) ~clip (Lod.points t.main_lod) (Lod.length t.main_lod) in
   let area line top bottom base clip =
-    Canvas.draw_area c ~line ~width:w ~fill_top:top ~fill_bottom:bottom ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod)
+    Canvas.draw_area c ~line ~width:(main_width t) ~fill_top:top ~fill_bottom:bottom ~base ~clip (Lod.points t.main_lod) (Lod.length t.main_lod)
+  in
+  let main ~part ~base ~clip =
+    let p = t.paint and cp = t.cpaint in
+    match part with
+    | `Line -> line p.line clip
+    | `Price -> line p.text_strong clip
+    | `Area -> area p.line cp.series.fill_top cp.series.fill_bottom base clip
+    | `Up -> area p.up cp.up_strong cp.up_faint base clip
+    | `Down -> area p.down cp.down_faint cp.down_strong base clip
   in
   {
     heatmap = (fun bk -> C2d.heatmap c ~image:t.heat_image bk (Model.view t.model) (Model.plot t.model) ~k:t.heat_level ~log:(is_log t) ~stops:t.theme.heat);
-    rects = (fun ~top:_ batches -> batches (fun rs first count clip -> C2d.draw_rects c ~colors:cp.kinds ~clip rs ~first ~count));
-    main =
-      (fun ~part ~base ~clip ->
-        match part with
-        | `Line -> line p.line clip
-        | `Price -> line p.text_strong clip
-        | `Area -> area p.line cp.series.fill_top cp.series.fill_bottom base clip
-        | `Up -> area p.up cp.up_strong cp.up_faint base clip
-        | `Down -> area p.down cp.down_faint cp.down_strong base clip);
-    study = (fun color clip lod -> Canvas.draw_line c ~color:p.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
-    bubbles = (fun clip -> C2d.draw_bubbles c ~colors:cp.kinds t.bubbles ~count:t.n_bubbles ~clip);
+    rects = (fun ~top:_ batches -> batches (fun rs first count clip -> C2d.draw_rects c ~colors:t.cpaint.kinds ~clip rs ~first ~count));
+    main;
+    study = (fun color clip lod -> Canvas.draw_line c ~color:t.paint.palette.(color) ~width:(study_width t) ~clip (Lod.points lod) (Lod.length lod));
+    bubbles = (fun clip -> C2d.draw_bubbles c ~colors:t.cpaint.kinds t.bubbles ~count:t.n_bubbles ~clip);
   }
 
-let draw_gpu t g =
-  let f = Gpu.begin_frame g in
+let draw_gpu t g pass =
+  Gpu.begin_frame g;
   (match Model.data t.model with
   | Model.Line _ ->
       let th = t.theme and lod = Model.lod t.model in
-      Gpu.line g f ~color:th.line ~width:(th.line_width *. dpr t) ~fill:(th.fill_top, th.fill_bottom)
+      Gpu.line g ~color:th.line ~width:(main_width t) ~fill:(th.fill_top, th.fill_bottom)
         ~clip:(Model.plot t.model) (Lod.points lod) (Lod.length lod)
-  | Model.Bars _ -> draw_bars t (gpu_pass t g f));
-  Gpu.end_frame g f
+  | Model.Bars _ -> draw_bars t pass);
+  Gpu.end_frame g
 
-let draw_c2d t c =
+let draw_c2d t c pass =
   Canvas.clear c (px_w t) (px_h t);
   match Model.data t.model with
   | Model.Line _ ->
       let lod = Model.lod t.model in
       C2d.draw_series c t.cpaint.series ~plot:(Model.plot t.model) (Lod.points lod) (Lod.length lod)
-  | Model.Bars _ -> draw_bars t (c2d_pass t c)
+  | Model.Bars _ -> draw_bars t pass
 
-let draw_series t = match t.backend with Pending -> () | Gpu g -> draw_gpu t g | C2d c -> draw_c2d t c
+let draw_series t = match t.backend with Pending -> () | Gpu (g, p) -> draw_gpu t g p | C2d (c, p) -> draw_c2d t c p
 
 (* ---- Background layer: grids, axes, and the styles drawn in Canvas 2D ---- *)
 
@@ -1381,11 +1388,11 @@ let reset_stats t =
    it falls back to Canvas 2D when unavailable. A device that is lost
    later (driver reset, GPU unplugged) is requested again the same way. *)
 let rec install t cv backend kind ~on_ready =
-  (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
+  (match t.backend with Gpu (g, _) -> Gpu.destroy g | _ -> ());
   Surface.replace t.surface layer_series cv;
   t.backend <- backend;
   t.kind <- kind;
-  (match backend with Gpu g -> Gpu.on_lost g (fun () -> set_renderer ~on_ready t Webgpu) | _ -> ());
+  (match backend with Gpu (g, _) -> Gpu.on_lost g (fun () -> set_renderer ~on_ready t Webgpu) | _ -> ());
   reset_stats t;
   invalidate t;
   on_ready kind
@@ -1397,7 +1404,7 @@ and set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
   let gen = t.renderer_gen in
   let cv = Surface.new_layer () in
   Jsx.style cv "pointerEvents" "none";
-  let canvas2d () = install t cv (C2d (Canvas.get cv)) Canvas2d ~on_ready in
+  let canvas2d () = let c = Canvas.get cv in install t cv (C2d (c, c2d_pass t c)) Canvas2d ~on_ready in
   match kind with
   | Canvas2d -> canvas2d ()
   | Webgpu ->
@@ -1405,7 +1412,7 @@ and set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
           match r with
           | Ok g when gen <> t.renderer_gen -> Gpu.destroy g
           | Error _ when gen <> t.renderer_gen -> ()
-          | Ok g -> install t cv (Gpu g) Webgpu ~on_ready
+          | Ok g -> install t cv (Gpu (g, gpu_pass t g)) Webgpu ~on_ready
           | Error e ->
               Jsx.log (Jsx.str ("tradecaml: WebGPU unavailable (" ^ e ^ "), using Canvas 2D"));
               canvas2d ())
@@ -1688,7 +1695,7 @@ let create_candles ?theme ?renderer ?name ?on_ready ?(visible_bars = 150) ~paren
 
 let destroy t =
   t.renderer_gen <- t.renderer_gen + 1;
-  (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
+  (match t.backend with Gpu (g, _) -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
   Frame.cancel t.fr;
   Surface.destroy t.surface
