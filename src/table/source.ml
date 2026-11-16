@@ -1,0 +1,38 @@
+type t = { owned : bool; ncols : Column.t array; tcols : string array array; mutable length : int }
+
+let of_columns ~nums ~texts ~length = { owned = false; ncols = nums; tcols = texts; length }
+
+let log ~nums ~texts () =
+  { owned = true; ncols = Array.init nums (fun _ -> Column.create ()); tcols = Array.make texts [||]; length = 0 }
+
+let length s = s.length
+let set_length s n = s.length <- n
+let nums s = Array.length s.ncols
+let texts s = Array.length s.tcols
+let set_texts s f a = s.tcols.(f) <- a
+
+let[@inline always] num s f r = Column.get (Array.unsafe_get s.ncols f) r
+let[@inline always] text s f r = Array.unsafe_get (Array.unsafe_get s.tcols f) r
+let[@zero_alloc] [@inline] set_num s ~row ~field v = Column.set (Array.unsafe_get s.ncols field) row v
+let[@zero_alloc] set_text s ~row ~field v = Array.unsafe_set (Array.unsafe_get s.tcols field) row v
+
+let[@zero_alloc] [@inline never] grow_texts s n =
+  for f = 0 to texts s - 1 do
+    let a = Array.unsafe_get s.tcols f in
+    Array.unsafe_set s.tcols f (Grow.strings_keep a (Grow.next ~have:(Array.length a) ~need:n))
+  done
+
+let[@zero_alloc] add_row s =
+  if not s.owned then invalid_arg "Source.add_row: not a log";
+  let r = s.length in
+  if texts s > 0 && r >= Array.length (Array.unsafe_get s.tcols 0) then grow_texts s (r + 1);
+  for f = 0 to nums s - 1 do
+    let c = Array.unsafe_get s.ncols f in
+    Column.reserve c (r + 1);
+    Column.set c r Float.nan
+  done;
+  for f = 0 to texts s - 1 do
+    set_text s ~row:r ~field:f ""
+  done;
+  s.length <- r + 1;
+  r
