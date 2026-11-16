@@ -157,10 +157,7 @@ type t = {
   mutable y_labels : string array;
   mutable y_base : float;  (* percent / indexed base the labels were made for *)
   mutable price_dec : int;  (* decimals for prices in legends and tags *)
-  (* scheduling *)
-  mutable dirty_geom : bool;
-  mutable dirty_ui : bool;
-  mutable scheduled : bool;
+  fr : Frame.t;  (* scheduling: dirty layers and drivers *)
   mutable animating : bool;
   (* pointer *)
   mutable mx : float;  (* CSS px *)
@@ -174,7 +171,6 @@ type t = {
   mutable last_ts : float;
   stats : stats;
   mutable prev_frame : float;
-  mutable drivers : (t -> float -> bool) list;  (* true to keep running *)
   mutable observer : Jsx.t;
   default_bars : int;  (* bars shown by [reset] *)
   mutable price_pane : pane;  (* on [model]'s plot and view *)
@@ -695,31 +691,26 @@ let price_ticks t =
         plain
   | _ -> relabel ~base:nan (Ticks.numeric ~lo ~hi ~count) Fun.id plain
 
-let rec request t =
-  if not t.scheduled then begin
-    t.scheduled <- true;
-    Jsx.raf (fun ts -> frame t ts)
-  end
+(* Dirty bits: [dirty_geom] redraws every layer (geometry, series, axes),
+   [dirty_ui] only the overlay. *)
+let dirty_geom = 1
+let dirty_ui = 2
+let request t = Frame.request t.fr
+let invalidate t = Frame.invalidate t.fr dirty_geom
 
-and invalidate t =
-  t.dirty_geom <- true;
-  request t
-
-and frame t ts =
-  t.scheduled <- false;
+let rec frame t ts =
   let start = Jsx.now () in
-  let keep = ref false in
-  t.drivers <- List.filter (fun d -> let k = d t ts in keep := !keep || k; k) t.drivers;
+  let keep = ref (Frame.run_drivers t.fr ts) in
   if t.vel <> 0. then begin
     let dt = Float.min 50. (ts -. t.last_ts) in
     Model.pan_px t.model (t.vel *. dt *. t.dpr);
     t.vel <- t.vel *. exp (-.dt /. 325.);
     if Float.abs t.vel < 0.01 then t.vel <- 0.;
-    t.dirty_geom <- true;
+    Frame.mark t.fr dirty_geom;
     keep := true
   end;
   t.last_ts <- ts;
-  let geom = t.dirty_geom and ui = t.dirty_ui in
+  let geom = Frame.is_dirty t.fr dirty_geom and ui = Frame.is_dirty t.fr dirty_ui in
   let st = t.stats in
   if geom then begin
     let g0 = Jsx.now () in
@@ -737,8 +728,7 @@ and frame t ts =
     draw_ui t;
     Stats.add st.overlay (Jsx.now () -. u0)
   end;
-  t.dirty_geom <- false;
-  t.dirty_ui <- false;
+  Frame.clear t.fr;
   if geom then begin
     let v = Model.view t.model in
     if v.x0 <> t.seen_x0 || v.x1 <> t.seen_x1 then begin
@@ -755,7 +745,7 @@ and frame t ts =
     t.prev_frame <- ts
   end;
   t.animating <- !keep;
-  if !keep then request t
+  !keep
 
 (* Point [model] at what the style draws: the source, or bricks made from
    it, kept in step with it. The panes follow [model]'s plot and view. *)
@@ -1725,7 +1715,7 @@ let layout t =
   size_canvas t t.bg;
   size_canvas t t.series_canvas;
   size_canvas t t.ui;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let new_layer () =
@@ -1793,7 +1783,7 @@ let toggle_corner t k =
   | 0 -> Model.set_scale m (match Model.scale m with Model.Percent -> Model.Linear | _ -> Model.Percent)
   | 1 -> Model.set_scale m (match Model.scale m with Model.Log -> Model.Linear | _ -> Model.Log)
   | _ -> Model.set_autoscale m (not (Model.autoscale m)));
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 (* Move the separator under pane [above] by [dy] device px, keeping both
@@ -1914,7 +1904,7 @@ let install_input t =
       | `Corner k -> toggle_corner t k
       | `Separator k -> t.drag <- Resize { above = k; ly = y }
       | `Time_axis -> t.drag <- Scale_x { lx = x });
-      t.dirty_ui <- true;
+      Frame.mark t.fr dirty_ui;
       request t);
   Jsx.listen ui "pointermove" (fun e ->
       let x, y = pos e in
@@ -1945,23 +1935,23 @@ let install_input t =
       | Resize r ->
           resize_panes t ~above:r.above ((y -. r.ly) *. t.dpr);
           r.ly <- y;
-          t.dirty_geom <- true
+          Frame.mark t.fr dirty_geom
       | Pan p ->
           record_sample t (Jsx.now ()) x;
           Model.pan_px t.model ((x -. p.lx) *. t.dpr);
           if not (Model.autoscale t.model) then Model.pan_y_px t.model ((y -. p.ly) *. t.dpr);
           p.lx <- x;
           p.ly <- y;
-          t.dirty_geom <- true
+          Frame.mark t.fr dirty_geom
       | Scale_y s ->
           Model.zoom_y_at t.model ~py:(plot.height /. 2.) ~factor:(exp ((y -. s.ly) *. 0.006));
           s.ly <- y;
-          t.dirty_geom <- true
+          Frame.mark t.fr dirty_geom
       | Scale_x s ->
           Model.zoom_x_at t.model ~px:plot.width ~factor:(exp (-.(x -. s.lx) *. 0.005));
           s.lx <- x;
-          t.dirty_geom <- true);
-      t.dirty_ui <- true;
+          Frame.mark t.fr dirty_geom);
+      Frame.mark t.fr dirty_ui;
       request t);
   let up e =
     (match t.drag with
@@ -1977,7 +1967,7 @@ let install_input t =
     let x, y = pos e in
     t.hover <- in_plot (region t x y);
     set_cursor t (if t.hover then "crosshair" else "default");
-    t.dirty_ui <- true;
+    Frame.mark t.fr dirty_ui;
     request t
   in
   Jsx.listen ui "pointerup" up;
@@ -1985,7 +1975,7 @@ let install_input t =
   Jsx.listen ui "pointerleave" (fun _ ->
       if (match t.drag with No_drag -> true | _ -> false) then begin
         t.hover <- false;
-        t.dirty_ui <- true;
+        Frame.mark t.fr dirty_ui;
         request t
       end);
   Jsx.listen ~passive:false ui "wheel" (fun e ->
@@ -1998,7 +1988,7 @@ let install_input t =
         Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.012))
       else if Float.abs dx > Float.abs dy then Model.pan_px t.model (-.dx *. t.dpr)
       else Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.0022));
-      t.dirty_ui <- true;
+      Frame.mark t.fr dirty_ui;
       invalidate t);
   Jsx.listen ui "dblclick" (fun e ->
       let x, y = pos e in
@@ -2020,12 +2010,12 @@ let install_input t =
         | "ArrowDown" | "-" -> Model.zoom_x_at t.model ~px:w ~factor:1.25; true
         | "Home" | "0" -> reset_view t; true
         | "Delete" | "Backspace" -> (
-            match t.selected with Some d -> remove_drawing t d; t.dirty_ui <- true; true | None -> false)
+            match t.selected with Some d -> remove_drawing t d; Frame.mark t.fr dirty_ui; true | None -> false)
         | "Escape" ->
             (match t.placing with Some d -> remove_drawing t d | None -> ());
             if Option.is_some t.tool then end_tool t;
             t.selected <- None;
-            t.dirty_ui <- true;
+            Frame.mark t.fr dirty_ui;
             true
         | _ -> false
       in
@@ -2075,13 +2065,13 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       css_w = 0.; css_h = 0.; dpr = 1.; axis_w = 64.; time_h = 28.;
       y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
       y_pos = [||]; y_base = nan; price_dec = 2;
-      dirty_geom = true; dirty_ui = true; scheduled = false; animating = false;
+      fr = Frame.create (); animating = false;
       mx = 0.; my = 0.; hover = false; drag = No_drag;
       samples_t = Array.make 8 0.; samples_x = Array.make 8 0.; sample_i = 0; vel = 0.;
       last_ts = 0.;
       stats = { work = mk (); geom = mk (); series = mk (); axes = mk (); overlay = mk ();
                 interval = mk () };
-      prev_frame = 0.; drivers = []; observer = Jsx.null; default_bars;
+      prev_frame = 0.; observer = Jsx.null; default_bars;
       price_pane = new_pane ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
       volume_pane = new_pane ~rect:(Model.volume_plot model) 0.22;
       studies = []; tracks = []; all_plot = View.rect (); track_dots = false; next_color = 0;
@@ -2094,6 +2084,8 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       heat_level = 0; heat_canvas = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }
   in
+  Frame.mark t.fr (dirty_geom lor dirty_ui);
+  Frame.set_draw t.fr (fun ts -> frame t ts);
   layout t;
   reset_view t;
   install_input t;
@@ -2111,7 +2103,7 @@ let destroy t =
   ignore (Jsx.call t.observer "disconnect" [||]);
   (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
-  t.drivers <- [];
+  Frame.clear_drivers t.fr;
   Jsx.remove t.root
 
 let model t = t.model
@@ -2123,12 +2115,12 @@ let stats t = t.stats
 let set_theme t th =
   t.theme <- th;
   restyle t;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let set_name t name =
   t.name <- name;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   request t
 
 let set_on_hover t f = t.on_hover <- f
@@ -2153,18 +2145,18 @@ let set_time_range t ~from ~until =
 let set_sync_time t time =
   if not (Float.equal time t.sync_time) then begin
     t.sync_time <- time;
-    t.dirty_ui <- true;
+    Frame.mark t.fr dirty_ui;
     request t
   end
 
 let data_changed t ~prev_last_x =
   Model.follow_from t.source ~prev_last_x;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let set_series t s =
   Model.set_series t.source s;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let disconnect t =
@@ -2176,17 +2168,17 @@ let set_bars t b =
   Model.set_data t.source (Model.Bars b);
   reset_view t;
   warm_later t;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let append_bar t ~time ~open_ ~high ~low ~close ~volume =
   Model.append_bar t.source ~time ~open_ ~high ~low ~close ~volume;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let tick t ~price ~volume =
   Model.tick t.source ~price ~volume;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let reset t =
@@ -2208,7 +2200,7 @@ let connect t feed ~symbol ~interval =
           reset_view t;
           warm_later t
       | Feed.Prepended _ | Feed.Live -> ());
-      t.dirty_ui <- true;
+      Frame.mark t.fr dirty_ui;
       invalidate t;
       t.on_feed ev);
   t.session <- Some s;
@@ -2237,13 +2229,13 @@ let add_indicator t spec =
   in
   t.next_color <- t.next_color + n_out;
   t.studies <- t.studies @ [ st ];
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t;
   ind
 
 let remove_indicator t ind =
   t.studies <- List.filter (fun st -> st.ind != ind) t.studies;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let indicators t = List.map (fun st -> st.ind) t.studies
@@ -2256,13 +2248,13 @@ let add_track t tr =
     let k = { tr; tcolor = t.next_color; tpane = (if Track.overlay tr then None else Some (new_pane 0.3)) } in
     t.next_color <- t.next_color + 1;
     t.tracks <- t.tracks @ [ k ];
-    t.dirty_ui <- true;
+    Frame.mark t.fr dirty_ui;
     invalidate t
   end
 
 let remove_track t tr =
   t.tracks <- List.filter (fun k -> k.tr != tr) t.tracks;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let tracks t = List.map (fun k -> k.tr) t.tracks
@@ -2274,7 +2266,7 @@ let set_tool t k =
   t.placing <- None;
   t.tool <- k;
   t.selected <- None;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   request t
 
 let tool t = t.tool
@@ -2286,7 +2278,7 @@ let set_drawings t ds =
   t.drawings <- ds;
   t.selected <- None;
   t.placing <- None;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   request t
 
 let set_on_tool t f = t.on_tool <- f
@@ -2300,7 +2292,7 @@ let set_chart_style t s =
   if not (is_bars t) then invalid_arg "Chart.set_chart_style: styles are for candle charts";
   t.chart_style <- s;
   Model.set_autoscale t.model true;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 (* ---- Price scale ---- *)
@@ -2316,34 +2308,31 @@ let scale t = Model.scale t.model
 
 let set_scale t s =
   Model.set_scale t.model s;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let append t x y =
   Model.append t.source x y;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let set_last t y =
   Model.set_last t.source y;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   invalidate t
 
 let fit t =
   Model.fit t.model;
   invalidate t
 
-let add_driver t f =
-  t.drivers <- f :: t.drivers;
-  request t
-
-let render_now t = frame t (Jsx.now ())
+let add_driver t f = Frame.add_driver t.fr (fun ts -> f t ts)
+let render_now t = Frame.draw_now t.fr (Jsx.now ())
 
 let set_pointer t ~x ~y ~hover =
   t.mx <- x;
   t.my <- y;
   t.hover <- hover;
-  t.dirty_ui <- true;
+  Frame.mark t.fr dirty_ui;
   request t
 
 let plot_size_css t = (plot_right_css t, plot_bottom_css t)
