@@ -278,6 +278,7 @@ type stream = {
 type t = {
   canvas : Jsx.t;
   device : Jsx.t;
+  mutable on_lost : unit -> unit;
   queue : Jsx.t;
   ctx : Jsx.t;
   line_pipe : Jsx.t;
@@ -300,6 +301,21 @@ type t = {
   mutable heat_level : int;
   mutable heat_epoch : int;
   mutable heat_stage : Jsx.t;  (* Uint8Array staging for uploads *)
+  home : device;
+}
+
+and device = {
+  dev : Jsx.t;
+  dqueue : Jsx.t;
+  format : Jsx.t;
+  dlayout : Jsx.t;
+  dheat_layout : Jsx.t;
+  dline_pipe : Jsx.t;
+  dfill_pipe : Jsx.t;
+  drect_pipe : Jsx.t;
+  dbubble_pipe : Jsx.t;
+  dheat_pipe : Jsx.t;
+  mutable users : t list;  (* canvases to tell when the device is lost *)
 }
 
 type frame = { enc : Jsx.t; pass : Jsx.t; w : float; h : float; mutable next_line : int }
@@ -344,19 +360,6 @@ let ensure_stream t (st : stream) floats =
    shaders and pipelines built once: browsers limit how many devices a page
    may hold, and pipelines are the slow part to create. Each canvas gets its
    own context, buffers and heatmap texture (see [create]). *)
-
-type device = {
-  dev : Jsx.t;
-  dqueue : Jsx.t;
-  format : Jsx.t;
-  dlayout : Jsx.t;
-  dheat_layout : Jsx.t;
-  dline_pipe : Jsx.t;
-  dfill_pipe : Jsx.t;
-  drect_pipe : Jsx.t;
-  dbubble_pipe : Jsx.t;
-  dheat_pipe : Jsx.t;
-}
 
 let build_device gpu device =
   let format = Jsx.call gpu "getPreferredCanvasFormat" [||] in
@@ -418,15 +421,55 @@ let build_device gpu device =
     dheat_pipe = heat_pipe;
     dline_pipe = pipeline lines_module "vs_line" "fs_line" "triangle-list" max_blend;
     dfill_pipe = pipeline lines_module "vs_fill" "fs_fill" "triangle-strip" under;
-    drect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over }
+    drect_pipe = pipeline rect_module "vs_rect" "fs_rect" "triangle-list" over; users = [] }
 
 type shared = Idle | Requesting of ((device, string) result -> unit) list | Ready of device
 
 let shared = ref Idle
 
+(* Run [f] on each of [xs]; one that raises doesn't stop the rest, and the
+   first exception is re-raised after them. *)
+let each f xs =
+  let failed = ref None in
+  List.iter (fun x -> try f x with e -> if Option.is_none !failed then failed := Some e) xs;
+  Option.iter raise !failed
+
+(* The device is forgotten, so the next [create] requests a new one, and
+   every canvas on it is told: their buffers and context died with it. *)
+let lose d =
+  (match !shared with Ready d' when d' == d -> shared := Idle | _ -> ());
+  let users = d.users in
+  d.users <- [];
+  each (fun t -> t.on_lost ()) users
+
+let finish r =
+  let ks = match !shared with Requesting ks -> List.rev ks | Idle | Ready _ -> [] in
+  shared := (match r with Ok d -> Ready d | Error _ -> Idle);
+  each (fun k -> k r) ks
+
+(* Pipelines built, or the device given back: a throw while building
+   would otherwise leave every waiting canvas hanging. *)
+let ready gpu device =
+  match build_device gpu device with
+  | exception _ ->
+      ignore (Jsx.call device "destroy" [||]);
+      finish (Error "could not build the WebGPU pipelines")
+  | d ->
+      ignore (Jsx.call (Jsx.get device "lost") "then" [| Jsx.fn1 (fun _ -> lose d) |]);
+      finish (Ok d)
+
+let request () =
+  let gpu = Jsx.get (Jsx.get Jsx.global "navigator") "gpu" in
+  let fail e = finish (Error (Jsx.to_string (Jsx.call e "toString" [||]))) in
+  let then_ p f = ignore (Jsx.call p "then" [| Jsx.fn1 f; Jsx.fn1 fail |]) in
+  then_
+    (Jsx.call gpu "requestAdapter" [| o [| ("powerPreference", s "high-performance") |] |])
+    (fun adapter ->
+      if Jsx.is_nullish adapter then finish (Error "no WebGPU adapter")
+      else then_ (Jsx.call adapter "requestDevice" [||]) (ready gpu))
+
 (* The device, once: callers while it is being requested wait for the same
-   one. A failure is reported to them all and the next call tries again; a
-   lost device is forgotten, so later canvases get a new one. *)
+   one. A failure is reported to them all and the next call tries again. *)
 let with_device (k : (device, string) result -> unit) =
   match !shared with
   | Ready d ->
@@ -435,31 +478,7 @@ let with_device (k : (device, string) result -> unit) =
   | Requesting ks -> shared := Requesting (k :: ks)
   | Idle ->
       shared := Requesting [ k ];
-      let finish r =
-        let ks = match !shared with Requesting ks -> ks | Idle | Ready _ -> [] in
-        shared := (match r with Ok d -> Ready d | Error _ -> Idle);
-        List.iter (fun k -> k r) (List.rev ks)
-      in
-      if not (available ()) then finish (Error "navigator.gpu is not available")
-      else begin
-        let gpu = Jsx.get (Jsx.get Jsx.global "navigator") "gpu" in
-        let fail e = finish (Error (Jsx.to_string (Jsx.call e "toString" [||]))) in
-        let then_ p f = ignore (Jsx.call p "then" [| Jsx.fn1 f; Jsx.fn1 fail |]) in
-        then_
-          (Jsx.call gpu "requestAdapter" [| o [| ("powerPreference", s "high-performance") |] |])
-          (fun adapter ->
-            if Jsx.is_nullish adapter then finish (Error "no WebGPU adapter")
-            else
-              then_ (Jsx.call adapter "requestDevice" [||]) (fun device ->
-                  let d = build_device gpu device in
-                  ignore
-                    (Jsx.call (Jsx.get device "lost") "then"
-                       [| Jsx.fn1 (fun _ ->
-                              match !shared with
-                              | Ready d' when d'.dev == device -> shared := Idle
-                              | _ -> ()) |]);
-                  finish (Ok d)))
-      end
+      if available () then request () else finish (Error "navigator.gpu is not available")
 
 let create canvas (k : (t, string) result -> unit) =
   with_device (function
@@ -472,7 +491,7 @@ let create canvas (k : (t, string) result -> unit) =
              [| o [| ("device", device); ("format", d.format); ("alphaMode", s "premultiplied") |] |]);
         let t =
           {
-            canvas; device; queue = d.dqueue; ctx;
+            canvas; device; queue = d.dqueue; ctx; on_lost = ignore; home = d;
             bubbles = new_stream device;
             bubble_pipe = d.dbubble_pipe;
             heat_pipe = d.dheat_pipe; heat_layout = d.dheat_layout;
@@ -487,7 +506,10 @@ let create canvas (k : (t, string) result -> unit) =
           }
         in
         ensure_stream t t.rects 4096;
+        d.users <- t :: d.users;
         k (Ok t))
+
+let on_lost t f = t.on_lost <- f
 
 external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 
@@ -755,6 +777,7 @@ let bubbles t f ~(colors : Tradecaml.Theme.rgba array) bs ~count ~(clip : Tradec
 
 (* Free this canvas's buffers and texture; the shared device stays. *)
 let destroy t =
+  t.home.users <- List.filter (fun u -> u != t) t.home.users;
   let free (st : stream) =
     ignore (Jsx.call st.ubuf "destroy" [||]);
     if st.scap > 0 then ignore (Jsx.call st.sbuf "destroy" [||])

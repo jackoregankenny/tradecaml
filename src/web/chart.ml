@@ -72,6 +72,7 @@ type t = {
   bg_ctx : C2d.t;
   mutable backend : backend;
   mutable kind : renderer_kind;
+  mutable renderer_gen : int;  (* bumped by each [set_renderer] and by [destroy] *)
   ui_ctx : C2d.t;
   mutable model : Model.t;  (* what's drawn: [source], or its bricks *)
   source : Model.t;  (* the data, which the API and the feed change *)
@@ -1400,28 +1401,37 @@ let reset_stats t =
   List.iter Stats.clear [ s.work; s.geom; s.series; s.axes; s.overlay; s.interval ]
 
 (* WebGPU starts asynchronously, on a fresh canvas swapped in when ready;
-   it falls back to Canvas 2D when unavailable. *)
-let install t cv backend kind ~on_ready =
+   it falls back to Canvas 2D when unavailable. A device that is lost
+   later (driver reset, GPU unplugged) is requested again the same way. *)
+let rec install t cv backend kind ~on_ready =
   (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
   Surface.replace t.surface layer_series cv;
   t.backend <- backend;
   t.kind <- kind;
+  (match backend with Gpu g -> Gpu.on_lost g (fun () -> set_renderer ~on_ready t Webgpu) | _ -> ());
   reset_stats t;
   invalidate t;
   on_ready kind
 
-let set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
+(* Only the latest call installs: an earlier one still waiting for its
+   device, or one that resolves after [destroy], frees what it made. *)
+and set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
+  t.renderer_gen <- t.renderer_gen + 1;
+  let gen = t.renderer_gen in
   let cv = Surface.new_layer () in
   Jsx.style cv "pointerEvents" "none";
   let canvas2d () = install t cv (C2d (C2d.get cv)) Canvas2d ~on_ready in
   match kind with
   | Canvas2d -> canvas2d ()
   | Webgpu ->
-      Gpu.create cv (function
-        | Ok g -> install t cv (Gpu g) Webgpu ~on_ready
-        | Error e ->
-            Jsx.log (Jsx.str ("tradecaml: WebGPU unavailable (" ^ e ^ "), using Canvas 2D"));
-            canvas2d ())
+      Gpu.create cv (fun r ->
+          match r with
+          | Ok g when gen <> t.renderer_gen -> Gpu.destroy g
+          | Error _ when gen <> t.renderer_gen -> ()
+          | Ok g -> install t cv (Gpu g) Webgpu ~on_ready
+          | Error e ->
+              Jsx.log (Jsx.str ("tradecaml: WebGPU unavailable (" ^ e ^ "), using Canvas 2D"));
+              canvas2d ())
 
 (* ---- Drawing tools ---- *)
 
@@ -1663,7 +1673,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
   let model = Model.create_data data in
   let t =
     {
-      surface; bg_ctx = C2d.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer;
+      surface; bg_ctx = C2d.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer; renderer_gen = 0;
       ui_ctx = C2d.get (Surface.layer surface layer_ui); model; source = model;
       brick_model = Model.create_data (Model.Bars (Bars.create ())); bricks = None; brick_src = Bars.create ();
       theme; paint = Paint.make theme 1.; cpaint = Chart_paint.make theme 1.; name; on_hover = ignore;
@@ -1700,6 +1710,7 @@ let create_candles ?theme ?renderer ?name ?on_ready ?(visible_bars = 150) ~paren
   make ?theme ?renderer ?name ?on_ready ~default_bars:visible_bars ~parent (Model.Bars bars)
 
 let destroy t =
+  t.renderer_gen <- t.renderer_gen + 1;
   (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
   Frame.clear_drivers t.fr;
