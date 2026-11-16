@@ -121,13 +121,10 @@ type stats = {
 }
 
 type t = {
-  root : Jsx.t;
-  bg : Jsx.t;
+  surface : Surface.t;  (* layers: bg, series, ui *)
   bg_ctx : C2d.t;
-  mutable series_canvas : Jsx.t;
   mutable backend : backend;
   mutable kind : renderer_kind;
-  ui : Jsx.t;
   ui_ctx : C2d.t;
   mutable model : Model.t;  (* what's drawn: [source], or its bricks *)
   source : Model.t;  (* the data, which the API and the feed change *)
@@ -147,9 +144,6 @@ type t = {
   mutable quiet_view : bool;  (* the next range change came from [set_time_range] *)
   bg_measure : C2d.measure;
   ui_measure : C2d.measure;
-  mutable css_w : float;
-  mutable css_h : float;
-  mutable dpr : float;
   mutable axis_w : float;  (* price axis, CSS px *)
   time_h : float;  (* time axis, CSS px *)
   mutable y_ticks : Ticks.numeric;  (* in label units (price, % or index) *)
@@ -171,7 +165,6 @@ type t = {
   mutable last_ts : float;
   stats : stats;
   mutable prev_frame : float;
-  mutable observer : Jsx.t;
   default_bars : int;  (* bars shown by [reset] *)
   mutable price_pane : pane;  (* on [model]'s plot and view *)
   mutable volume_pane : pane;
@@ -269,7 +262,15 @@ let make_style (th : Theme.t) dpr =
     fp_down = Array.init 8 (fun k -> c (Theme.with_alpha th.down (0.08 +. (0.07 *. float_of_int k))));
   }
 
-let px_of_css t v = v *. t.dpr
+(* Layers of the surface, bottom to top. *)
+let layer_bg = 0
+let layer_series = 1
+let layer_ui = 2
+let bg_layer t = Surface.layer t.surface layer_bg
+let series_layer t = Surface.layer t.surface layer_series
+let ui_layer t = Surface.layer t.surface layer_ui
+
+let px_of_css t v = v *. t.surface.dpr
 let is_bars t = match Model.data t.model with Model.Bars _ -> true | Model.Line _ -> false
 
 let new_pane ?(rect = View.rect ()) ?(yv = View.create ()) weight =
@@ -332,15 +333,15 @@ let scale_pane t (s : study) (p : pane) =
       let span = if hi -. lo > 1e-12 then hi -. lo else Float.max 1e-9 (Float.abs hi *. 0.02) in
       p.yv.y0 <- lo -. (span *. 0.1);
       p.yv.y1 <- hi +. (span *. 0.1));
-  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.dpr)
-let plot_right_css t = t.css_w -. t.axis_w
-let plot_bottom_css t = t.css_h -. t.time_h
+  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.surface.dpr)
+let plot_right_css t = t.surface.css_w -. t.axis_w
+let plot_bottom_css t = t.surface.css_h -. t.time_h
 
 let set_font c t slot = C2d.font c t.style.fonts.(slot)
 let measure m c slot s = C2d.measure m c ~font:slot s
 
 let restyle t =
-  t.style <- make_style t.theme t.dpr;
+  t.style <- make_style t.theme t.surface.dpr;
   C2d.clear_measures t.bg_measure;
   C2d.clear_measures t.ui_measure
 
@@ -382,7 +383,7 @@ let scale_track_pane t (k : track_view) (p : pane) =
   let span = if hi -. lo > 1e-12 then hi -. lo else Float.max 1e-9 (Float.abs hi *. 0.02) in
   p.yv.y0 <- lo -. (span *. 0.1);
   p.yv.y1 <- hi +. (span *. 0.1);
-  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.dpr)
+  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. t.surface.dpr)
 
 (* A track's line, or its dots appended to [bubbles]. *)
 let track_geometry t (k : track_view) =
@@ -409,7 +410,7 @@ let track_geometry t (k : track_view) =
           let p = 4 * t.n_bubbles in
           Float.Array.set t.bubbles p x;
           Float.Array.set t.bubbles (p + 1) (Float.Array.get pts ((2 * j) + 1));
-          Float.Array.set t.bubbles (p + 2) (3.5 *. t.dpr);
+          Float.Array.set t.bubbles (p + 2) (3.5 *. t.surface.dpr);
           Float.Array.set t.bubbles (p + 3) kind;
           t.n_bubbles <- t.n_bubbles + 1
         end
@@ -443,14 +444,14 @@ let markers t ~group =
   let v = Model.view m and pr = Model.plot m in
   let px_per_bar = pr.width /. (v.x1 -. v.x0) in
   match t.chart_style with
-  | Style.Markers when group = 1 && px_per_bar >= 3.5 *. t.dpr ->
+  | Style.Markers when group = 1 && px_per_bar >= 3.5 *. t.surface.dpr ->
       let lod = t.main_lod in
       let n = Lod.length lod and pts = Lod.points lod in
       let need = 2 * n * Candles.stride in
       if need > Float.Array.length t.markers then t.markers <- Float.Array.create (need + (need / 2));
       let a = t.markers in
       (* Odd sizes centre on the line; about twice its width. *)
-      let h = Float.floor (Float.max 1. (Float.min (2. *. t.dpr) (px_per_bar *. 0.3))) in
+      let h = Float.floor (Float.max 1. (Float.min (2. *. t.surface.dpr) (px_per_bar *. 0.3))) in
       for i = 0 to n - 1 do
         let x = Float.Array.get pts (2 * i) and y = Float.Array.get pts ((2 * i) + 1) in
         if x < Lod.break then begin
@@ -498,7 +499,7 @@ let heat_geometry t bars ~group =
         biggest := Float.max !biggest (Book.trade_size bk i q)
       done
     done;
-    let rmax = Float.min (14. *. t.dpr) (Float.max (3. *. t.dpr) (sx *. 1.4)) in
+    let rmax = Float.min (14. *. t.surface.dpr) (Float.max (3. *. t.surface.dpr) (sx *. 1.4)) in
     let need = 4 * (i1 - i0 + 1) * Book.trades_per in
     if need > Float.Array.length t.bubbles then t.bubbles <- Float.Array.create (need + (need / 2));
     if !biggest > 0. then
@@ -506,7 +507,7 @@ let heat_geometry t bars ~group =
         for q = 0 to Book.trades_per - 1 do
           let size = Book.trade_size bk i q in
           let r = rmax *. sqrt (size /. !biggest) in
-          if r >= 2. *. t.dpr then begin
+          if r >= 2. *. t.surface.dpr then begin
             let p = 4 * t.n_bubbles in
             Float.Array.set t.bubbles p (pr.left +. ((float_of_int i -. v.x0) *. sx));
             Float.Array.set t.bubbles (p + 1) (py (Book.trade_price bk i q));
@@ -656,7 +657,7 @@ let price_text t price =
 let price_ticks t =
   let m = t.model in
   let v = Model.view m and plot = Model.plot m in
-  let count = Int.max 2 (int_of_float (plot.height /. t.dpr /. 46.)) in
+  let count = Int.max 2 (int_of_float (plot.height /. t.surface.dpr /. 46.)) in
   let base = Model.scale_base m in
   let lo = Model.of_y m v.y0 and hi = Model.of_y m v.y1 in
   (* Prices in tags and legends: a decimal more than a linear axis would use. *)
@@ -703,7 +704,7 @@ let rec frame t ts =
   let keep = ref (Frame.run_drivers t.fr ts) in
   if t.vel <> 0. then begin
     let dt = Float.min 50. (ts -. t.last_ts) in
-    Model.pan_px t.model (t.vel *. dt *. t.dpr);
+    Model.pan_px t.model (t.vel *. dt *. t.surface.dpr);
     t.vel <- t.vel *. exp (-.dt /. 325.);
     if Float.abs t.vel < 0.01 then t.vel <- 0.;
     Frame.mark t.fr dirty_geom;
@@ -892,7 +893,7 @@ and update_geometry t =
       Float.max !widest
         (measure t.bg_measure c f_axis
            (price_text t (Model.last_value m)));
-  let want = Float.max 56. (Float.ceil ((!widest /. t.dpr) +. 22.)) in
+  let want = Float.max 56. (Float.ceil ((!widest /. t.surface.dpr) +. 22.)) in
   if want > t.axis_w || want < t.axis_w -. 10. then t.axis_w <- want;
   let width = Float.round (px_of_css t (plot_right_css t)) in
   List.iter (fun (p : pane) -> p.rect.width <- width) ps;
@@ -904,29 +905,29 @@ and update_geometry t =
       (match t.chart_style with
       | Style.Footprint ->
           Footprint.sync t.footprint b;
-          t.fp_on <- plot.width /. (v.x1 -. v.x0) >= 52. *. t.dpr
+          t.fp_on <- plot.width /. (v.x1 -. v.x0) >= 52. *. t.surface.dpr
       | _ -> ());
       Candles.set_layout candles (if t.fp_on then Candles.Hidden else Style.layout t.chart_style);
       let shown = match t.chart_style with Style.Heikin_ashi -> Style.heikin_ashi t.derived b | _ -> b in
-      Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
-        ~wick:(Float.max 1. (Float.floor t.dpr)) candles;
+      Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.surface.dpr))
+        ~wick:(Float.max 1. (Float.floor t.surface.dpr)) candles;
       let group = Candles.group candles and origin = Candles.origin candles in
       (match session_mode t with
       | Some mode ->
           let tpo = match mode with Sessions.Tpo -> true | Sessions.Volume -> false in
           Sessions.compute b v plot ~mode ~log:(is_log t)
-            ~row_px:(Float.round ((if tpo then 7. else 5.) *. t.dpr))
-            ~min_px:((if tpo then 48. else 36.) *. t.dpr) ~line:(Float.max 1. (Float.floor t.dpr)) t.sessions;
+            ~row_px:(Float.round ((if tpo then 7. else 5.) *. t.surface.dpr))
+            ~min_px:((if tpo then 48. else 36.) *. t.surface.dpr) ~line:(Float.max 1. (Float.floor t.surface.dpr)) t.sessions;
           (* Zoomed out too far for TPO blocks: show the candles instead. *)
           if tpo && not (Sessions.active t.sessions) then begin
             Candles.set_layout candles Candles.Body;
-            Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.dpr))
-              ~wick:(Float.max 1. (Float.floor t.dpr)) candles
+            Candles.compute shown v ~price:plot ~volume:vol ~min_px:(Float.max 3. (2.5 *. t.surface.dpr))
+              ~wick:(Float.max 1. (Float.floor t.surface.dpr)) candles
           end
       | None -> ());
       if t.vp then
-        Profile.compute b v plot ~log:(is_log t) ~row_px:(Float.round (5. *. t.dpr))
-          ~width:(Float.round (plot.width *. 0.22)) ~line:(Float.max 1. (Float.floor t.dpr)) t.profile;
+        Profile.compute b v plot ~log:(is_log t) ~row_px:(Float.round (5. *. t.surface.dpr))
+          ~width:(Float.round (plot.width *. 0.22)) ~line:(Float.max 1. (Float.floor t.surface.dpr)) t.profile;
       if line_style t then begin
         Lod.set_log t.main_lod (is_log t);
         Lod.compute_grouped (Style.closes t.derived b) v plot ~group ~origin t.main_lod;
@@ -997,9 +998,9 @@ and study_lines t f =
 
 and draw_series t =
   let m = t.model in
-  let w = Jsx.fl t.series_canvas "width" and h = Jsx.fl t.series_canvas "height" in
+  let w = Jsx.fl (series_layer t) "width" and h = Jsx.fl (series_layer t) "height" in
   let plot = Model.plot m and vol = Model.volume_plot m in
-  let line_w = Float.max 1. (1.25 *. t.dpr) in
+  let line_w = Float.max 1. (1.25 *. t.surface.dpr) in
   let histos =
     List.filter_map
       (fun st ->
@@ -1012,7 +1013,7 @@ and draw_series t =
   | _, Pending -> ()
   | Model.Line _, Gpu g ->
       let f = Gpu.begin_frame g and lod = Model.lod m in
-      Gpu.line g f ~color:t.theme.line ~width:(t.theme.line_width *. t.dpr)
+      Gpu.line g f ~color:t.theme.line ~width:(t.theme.line_width *. t.surface.dpr)
         ~fill:(t.theme.fill_top, t.theme.fill_bottom) ~clip:plot (Lod.points lod) (Lod.length lod);
       Gpu.end_frame g f
   | Model.Line _, C2d c ->
@@ -1047,7 +1048,7 @@ and draw_series t =
             | `Up -> (th.up, Some (Theme.with_alpha th.up 0.28, Theme.with_alpha th.up 0.03))
             | `Down -> (th.down, Some (Theme.with_alpha th.down 0.03, Theme.with_alpha th.down 0.28))
           in
-          Gpu.line g f ~color ~width:(th.line_width *. t.dpr) ?fill ~base ~clip
+          Gpu.line g f ~color ~width:(th.line_width *. t.surface.dpr) ?fill ~base ~clip
             (Lod.points t.main_lod) (Lod.length t.main_lod));
       study_lines t (fun color clip lod ->
           Gpu.line g f ~color:t.theme.palette.(color) ~width:line_w ~clip (Lod.points lod)
@@ -1079,7 +1080,7 @@ and draw_series t =
       let s = t.style in
       main_line t ~area:(fun ~part ~base ~clip ->
           let pts = Lod.points t.main_lod and n = Lod.length t.main_lod in
-          let width = t.theme.line_width *. t.dpr in
+          let width = t.theme.line_width *. t.surface.dpr in
           let area line fill_top fill_bottom =
             C2d.draw_area c ~line ~width ~fill_top ~fill_bottom ~base ~clip pts n
           in
@@ -1101,9 +1102,9 @@ and plot_bottom_px t =
   List.fold_left (fun a (p : pane) -> Float.max a (p.rect.top +. p.rect.height)) 0. (panes t)
 
 and draw_bg t =
-  let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr in
+  let c = t.bg_ctx and s = t.style and m = t.model and d = t.surface.dpr in
   let v = Model.view m and pr = Model.plot m and vol = Model.volume_plot m in
-  let w = Jsx.fl t.bg "width" and h = Jsx.fl t.bg "height" in
+  let w = Jsx.fl (bg_layer t) "width" and h = Jsx.fl (bg_layer t) "height" in
   let pw = pr.width and pb = plot_bottom_px t in
   C2d.fill_style c s.s_bg;
   C2d.fill_rect c 0. 0. w h;
@@ -1209,7 +1210,7 @@ and draw_footprint t =
   | Model.Line _ -> ()
   | Model.Bars b when Bars.length b = 0 -> ()  (* a feed's first page hasn't arrived *)
   | Model.Bars b ->
-      let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr and fp = t.footprint in
+      let c = t.bg_ctx and s = t.style and m = t.model and d = t.surface.dpr and fp = t.footprint in
       let v = Model.view m and pr = Model.plot m in
       let py p = View.py v pr (Model.to_y m p) in
       let sx = pr.width /. (v.x1 -. v.x0) and tick = Footprint.tick fp in
@@ -1302,7 +1303,7 @@ and draw_footprint t =
 and draw_bricks t =
   match (t.bricks, t.chart_style, Model.data t.model) with
   | Some bk, (Style.Kagi | Style.Point_figure), Model.Bars b when b == Bricks.bars bk ->
-      let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr in
+      let c = t.bg_ctx and s = t.style and m = t.model and d = t.surface.dpr in
       let v = Model.view m and pr = Model.plot m in
       let py p = View.py v pr (Model.to_y m p) and px i = Float.round (View.px v pr (float_of_int i)) in
       let i0, i1 = visible_bars t in
@@ -1368,13 +1369,13 @@ and draw_bricks t =
 
 (* Rounded tag centred vertically on [y]; [`Left] puts its left edge at x. *)
 and draw_label t ~x ~y ~align text ~bg ~fg =
-  let c = t.ui_ctx and d = t.dpr in
+  let c = t.ui_ctx and d = t.surface.dpr in
   set_font c t f_tag;
   let tw = measure t.ui_measure c f_tag text in
   let pad = 6. *. d and hh = 20. *. d in
   let w = tw +. (2. *. pad) in
   let x0 = match align with `Left -> x | `Center -> x -. (w /. 2.) in
-  let x0 = Float.max 0. (Float.min x0 (Jsx.fl t.ui "width" -. w)) in
+  let x0 = Float.max 0. (Float.min x0 (Jsx.fl (ui_layer t) "width" -. w)) in
   C2d.fill_style c bg;
   C2d.round_rect c x0 (Float.round (y -. (hh /. 2.))) w hh (3. *. d);
   C2d.fill_style c fg;
@@ -1385,7 +1386,7 @@ and draw_label t ~x ~y ~align text ~bg ~fg =
 (* Drawings, clipped to the price pane; handles on the selected one. *)
 and draw_drawings t =
   if match t.drawings with [] -> false | _ -> true then begin
-    let c = t.ui_ctx and s = t.style and m = t.model and d = t.dpr in
+    let c = t.ui_ctx and s = t.style and m = t.model and d = t.surface.dpr in
     let pr = Model.plot m in
     let n_pal = Array.length s.palette in
     C2d.clipped c pr (fun () ->
@@ -1442,12 +1443,12 @@ and draw_drawings t =
 (* Draw [text] at x in the current font and return the x after it plus [gap]. *)
 and legend_text t ~slot ~gap x y text =
   let c = t.ui_ctx in
-  C2d.halo_text c ~halo:t.style.s_bg ~width:(4.5 *. t.dpr) text x y;
+  C2d.halo_text c ~halo:t.style.s_bg ~width:(4.5 *. t.surface.dpr) text x y;
   x +. measure t.ui_measure c slot text +. gap
 
 (* "NAME  v1  v2 ..." for a study at bar [i], each value in its line colour. *)
 and study_legend t st ~x ~y ~i ~decimals =
-  let c = t.ui_ctx and s = t.style and d = t.dpr in
+  let c = t.ui_ctx and s = t.style and d = t.surface.dpr in
   set_font c t f_value;
   C2d.fill_style c s.s_text;
   let x = legend_text t ~slot:f_value ~gap:(8. *. d) x y (Indicator.name st.ind) in
@@ -1466,7 +1467,7 @@ and study_legend t st ~x ~y ~i ~decimals =
 (* "NAME  value" for a track at bar [i]: the last point up to the bar's
    end (for dots, only one inside the bar). *)
 and track_legend t k ~x ~y ~i ~decimals =
-  let c = t.ui_ctx and s = t.style and d = t.dpr in
+  let c = t.ui_ctx and s = t.style and d = t.surface.dpr in
   set_font c t f_value;
   C2d.fill_style c s.s_text;
   let x = legend_text t ~slot:f_value ~gap:(8. *. d) x y (Track.name k.tr) in
@@ -1482,8 +1483,8 @@ and track_legend t k ~x ~y ~i ~decimals =
   ignore (legend_text t ~slot:f_value ~gap:0. x y (if Float.is_nan v then "–" else Ticks.format_number ~decimals v))
 
 and draw_ui t =
-  let c = t.ui_ctx and s = t.style and m = t.model and d = t.dpr in
-  C2d.clear c (Jsx.fl t.ui "width") (Jsx.fl t.ui "height");
+  let c = t.ui_ctx and s = t.style and m = t.model and d = t.surface.dpr in
+  C2d.clear c (Jsx.fl (ui_layer t) "width") (Jsx.fl (ui_layer t) "height");
   if Model.has_data m then begin
     let v = Model.view m and pr = Model.plot m and vol = Model.volume_plot m in
     let pw = pr.width and ph = pr.height and pb = plot_bottom_px t in
@@ -1698,31 +1699,10 @@ and draw_ui t =
 
 (* ---- Layout ---- *)
 
-let size_canvas t cv =
-  Jsx.set cv "width" (Jsx.int (int_of_float (Float.round (t.css_w *. t.dpr))));
-  Jsx.set cv "height" (Jsx.int (int_of_float (Float.round (t.css_h *. t.dpr))));
-  Jsx.style cv "width" (Text.fixed 2 t.css_w ^ "px");
-  Jsx.style cv "height" (Text.fixed 2 t.css_h ^ "px")
-
 let layout t =
-  t.css_w <- Float.max 50. (Jsx.fl t.root "clientWidth");
-  t.css_h <- Float.max 50. (Jsx.fl t.root "clientHeight");
-  let dpr = Float.max 1. (Jsx.fl Jsx.window "devicePixelRatio") in
-  if dpr <> t.dpr then begin
-    t.dpr <- dpr;
-    restyle t
-  end;
-  size_canvas t t.bg;
-  size_canvas t t.series_canvas;
-  size_canvas t t.ui;
+  if Surface.layout t.surface then restyle t;
   Frame.mark t.fr dirty_ui;
   invalidate t
-
-let new_layer () =
-  let cv = Jsx.el "canvas" in
-  List.iter (fun (k, v) -> Jsx.style cv k v)
-    [ ("position", "absolute"); ("left", "0"); ("top", "0"); ("display", "block") ];
-  cv
 
 (* ---- Renderer selection ---- *)
 
@@ -1731,16 +1711,13 @@ let reset_stats t =
   List.iter Stats.clear [ s.work; s.geom; s.series; s.axes; s.overlay; s.interval ]
 
 let set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
-  let cv = new_layer () in
+  let cv = Surface.new_layer () in
   Jsx.style cv "pointerEvents" "none";
   let install backend kind =
     (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
-    ignore (Jsx.call t.root "insertBefore" [| cv; t.ui |]);
-    Jsx.remove t.series_canvas;
-    t.series_canvas <- cv;
+    Surface.replace t.surface layer_series cv;
     t.backend <- backend;
     t.kind <- kind;
-    size_canvas t cv;
     reset_stats t;
     invalidate t;
     on_ready kind
@@ -1759,7 +1736,7 @@ let set_renderer ?(on_ready = fun (_ : renderer_kind) -> ()) t kind =
 (* What the pointer (CSS px) is over. Separators are 3 px either side of
    the line under each pane but the last. *)
 let region t x y =
-  let d = t.dpr in
+  let d = t.surface.dpr in
   let ps = Array.of_list (panes t) in
   let sep = ref (-1) in
   for k = 0 to Array.length ps - 2 do
@@ -1792,7 +1769,7 @@ let resize_panes t ~above dy =
   let ps = Array.of_list (panes t) in
   if above + 1 < Array.length ps then begin
     let a = ps.(above) and b = ps.(above + 1) in
-    let min_h = 24. *. t.dpr in
+    let min_h = 24. *. t.surface.dpr in
     let dy = Float.max (min_h -. a.rect.height) (Float.min (b.rect.height -. min_h) dy) in
     let h = a.rect.height +. b.rect.height in
     if h > 0. then begin
@@ -1802,7 +1779,7 @@ let resize_panes t ~above dy =
     end
   end
 
-let set_cursor t c = Jsx.style t.ui "cursor" c
+let set_cursor t c = Jsx.style (ui_layer t) "cursor" c
 
 let record_sample t ts x =
   let k = t.sample_i land 7 in
@@ -1832,11 +1809,11 @@ let release_velocity t now =
 
 let in_price t y_css =
   let pr = Model.plot t.model in
-  let y = y_css *. t.dpr in
+  let y = y_css *. t.surface.dpr in
   y >= pr.top && y <= pr.top +. pr.height
 
 let drawing_hit t x y =
-  Drawing.hit t.model t.drawings ~x:(px_of_css t x) ~y:(px_of_css t y) ~tol:(5. *. t.dpr)
+  Drawing.hit t.model t.drawings ~x:(px_of_css t x) ~y:(px_of_css t y) ~tol:(5. *. t.surface.dpr)
 
 let point_at t x y = Drawing.point t.model ~x:(px_of_css t x) ~y:(px_of_css t y) ~magnet:t.magnet
 
@@ -1871,7 +1848,7 @@ let remove_drawing t d =
 let reset_view t = Model.show_last t.model t.default_bars
 
 let install_input t =
-  let ui = t.ui in
+  let ui = ui_layer t in
   let pos e =
     let r = Jsx.call ui "getBoundingClientRect" [||] in
     (Jsx.fl e "clientX" -. Jsx.fl r "left", Jsx.fl e "clientY" -. Jsx.fl r "top")
@@ -1933,13 +1910,13 @@ let install_input t =
               ~dy:(View.y_of_px v plot y1 -. View.y_of_px v plot mv.sy)
           end
       | Resize r ->
-          resize_panes t ~above:r.above ((y -. r.ly) *. t.dpr);
+          resize_panes t ~above:r.above ((y -. r.ly) *. t.surface.dpr);
           r.ly <- y;
           Frame.mark t.fr dirty_geom
       | Pan p ->
           record_sample t (Jsx.now ()) x;
-          Model.pan_px t.model ((x -. p.lx) *. t.dpr);
-          if not (Model.autoscale t.model) then Model.pan_y_px t.model ((y -. p.ly) *. t.dpr);
+          Model.pan_px t.model ((x -. p.lx) *. t.surface.dpr);
+          if not (Model.autoscale t.model) then Model.pan_y_px t.model ((y -. p.ly) *. t.surface.dpr);
           p.lx <- x;
           p.ly <- y;
           Frame.mark t.fr dirty_geom
@@ -1981,13 +1958,13 @@ let install_input t =
   Jsx.listen ~passive:false ui "wheel" (fun e ->
       ignore (Jsx.call e "preventDefault" [||]);
       let x, _ = pos e in
-      let scale = match Jsx.to_int (Jsx.get e "deltaMode") with 1 -> 16. | 2 -> t.css_h | _ -> 1. in
+      let scale = match Jsx.to_int (Jsx.get e "deltaMode") with 1 -> 16. | 2 -> t.surface.css_h | _ -> 1. in
       let dx = Jsx.fl e "deltaX" *. scale and dy = Jsx.fl e "deltaY" *. scale in
       t.vel <- 0.;
       if Jsx.to_bool (Jsx.get e "ctrlKey") then
-        Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.012))
-      else if Float.abs dx > Float.abs dy then Model.pan_px t.model (-.dx *. t.dpr)
-      else Model.zoom_x_at t.model ~px:(x *. t.dpr) ~factor:(exp (dy *. 0.0022));
+        Model.zoom_x_at t.model ~px:(x *. t.surface.dpr) ~factor:(exp (dy *. 0.012))
+      else if Float.abs dx > Float.abs dy then Model.pan_px t.model (-.dx *. t.surface.dpr)
+      else Model.zoom_x_at t.model ~px:(x *. t.surface.dpr) ~factor:(exp (dy *. 0.0022));
       Frame.mark t.fr dirty_ui;
       invalidate t);
   Jsx.listen ui "dblclick" (fun e ->
@@ -2000,7 +1977,7 @@ let install_input t =
       | `Corner _ -> ()
       | _ -> if not drawing then reset_view t);
       invalidate t);
-  Jsx.listen ~passive:false t.root "keydown" (fun e ->
+  Jsx.listen ~passive:false t.surface.root "keydown" (fun e ->
       let w = (Model.plot t.model).width in
       let handled =
         match Jsx.to_string (Jsx.get e "key") with
@@ -2023,9 +2000,7 @@ let install_input t =
         ignore (Jsx.call e "preventDefault" [||]);
         invalidate t
       end);
-  let ro = Jsx.new_ (Jsx.get Jsx.global "ResizeObserver") [| Jsx.fn1 (fun _ -> layout t) |] in
-  ignore (Jsx.call ro "observe" [| t.root |]);
-  t.observer <- ro
+  Surface.on_resize t.surface (fun () -> layout t)
 
 (* ---- Public API ---- *)
 
@@ -2044,25 +2019,18 @@ let warm_later t =
   | _ -> ()
 
 let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~default_bars ~parent data =
-  let root = Jsx.el "div" in
-  List.iter (fun (k, v) -> Jsx.style root k v)
-    [ ("position", "relative"); ("width", "100%"); ("height", "100%"); ("overflow", "hidden");
-      ("outline", "none"); ("touchAction", "none"); ("userSelect", "none") ];
-  Jsx.set root "tabIndex" (Jsx.int 0);
-  Jsx.append_child parent root;
-  let bg = new_layer () and sc = new_layer () and ui = new_layer () in
-  List.iter (Jsx.append_child root) [ bg; sc; ui ];
+  let surface = Surface.create ~min_css:50. ~parent 3 in
   let mk () = Stats.create 1200 in
   let model = Model.create_data data in
   let t =
     {
-      root; bg; bg_ctx = C2d.get bg; series_canvas = sc; backend = Pending; kind = renderer;
-      ui; ui_ctx = C2d.get ui; model; source = model; brick_model = Model.create_data (Model.Bars (Bars.create ()));
+      surface; bg_ctx = C2d.get (Surface.layer surface layer_bg); backend = Pending; kind = renderer;
+      ui_ctx = C2d.get (Surface.layer surface layer_ui); model; source = model; brick_model = Model.create_data (Model.Bars (Bars.create ()));
       bricks = None; brick_src = Bars.create (); theme;
       style = make_style theme 1.; name; on_hover = ignore; last_hover = -1;
       sync_time = nan; hover_time = nan; on_view = ignore; seen_x0 = nan; seen_x1 = nan; quiet_view = false;
       bg_measure = C2d.measure_cache (); ui_measure = C2d.measure_cache ();
-      css_w = 0.; css_h = 0.; dpr = 1.; axis_w = 64.; time_h = 28.;
+      axis_w = 64.; time_h = 28.;
       y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
       y_pos = [||]; y_base = nan; price_dec = 2;
       fr = Frame.create (); animating = false;
@@ -2071,7 +2039,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       last_ts = 0.;
       stats = { work = mk (); geom = mk (); series = mk (); axes = mk (); overlay = mk ();
                 interval = mk () };
-      prev_frame = 0.; observer = Jsx.null; default_bars;
+      prev_frame = 0.; default_bars;
       price_pane = new_pane ~rect:(Model.plot model) ~yv:(Model.view model) 1.;
       volume_pane = new_pane ~rect:(Model.volume_plot model) 0.22;
       studies = []; tracks = []; all_plot = View.rect (); track_dots = false; next_color = 0;
@@ -2100,11 +2068,10 @@ let create_candles ?theme ?renderer ?name ?on_ready ?(visible_bars = 150) ~paren
   make ?theme ?renderer ?name ?on_ready ~default_bars:visible_bars ~parent (Model.Bars bars)
 
 let destroy t =
-  ignore (Jsx.call t.observer "disconnect" [||]);
   (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
   Frame.clear_drivers t.fr;
-  Jsx.remove t.root
+  Surface.destroy t.surface
 
 let model t = t.model
 let source t = t.source
