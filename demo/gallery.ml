@@ -95,6 +95,23 @@ let section_sessions () =
       count (Model.length (Chart.model c)) ^ " five-minute bars · one profile per UTC day · frame work "
       ^ ms (work c) ^ " ms")
 
+(* web Spark: the smallest widget on the kit's plumbing (Surface, Frame,
+   Lod), here the same closes in 160 x 32 px under the line chart. *)
+let spark line =
+  let row = Jsx.el "div" in
+  Jsx.set row "className" (Jsx.str "stat");
+  List.iter (fun (k, v) -> Jsx.style row k v)
+    [ ("display", "flex"); ("alignItems", "center"); ("gap", "12px"); ("borderTop", "1px solid var(--border)") ];
+  let box = Jsx.el "div" in
+  List.iter (fun (k, v) -> Jsx.style box k v) [ ("width", "160px"); ("height", "32px"); ("flex", "none") ];
+  let label = Jsx.el "span" in
+  set_text label "Spark: the same closes as a sparkline, on the widget kit's Surface and Frame";
+  Jsx.append_child row box;
+  Jsx.append_child row label;
+  let section = Jsx.get (by_id "lines") "parentNode" in
+  Jsx.append_child section row;
+  ignore (Spark.create ~theme ~parent:box line)
+
 (* downsample Lod: a long line reduced to at most four vertices per pixel
    column (first, min, max, last), which draws the same as every point. *)
 let section_lines () =
@@ -105,7 +122,8 @@ let section_lines () =
       for i = 0 to Bars.length b - 1 do Series.append line (Bars.time b i) (Bars.close b i) done;
       let c = Chart.create ~theme ~name:(symbol ^ " · closes") ~parent:(by_id "lines") line in
       Chart.fit c;
-      chart := Some c);
+      chart := Some c;
+      spark line);
   stat "lines" (fun () ->
       match !chart with
       | None -> "loading 20,000 one-minute closes (20 requests)…"
