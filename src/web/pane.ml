@@ -5,33 +5,41 @@ type t = {
   yv : View.t;
   mutable weight : float;
   mutable ticks : Ticks.numeric;
+  mutable base : float;
+  mutable values : float array;
   mutable labels : string array;
 }
 
 let create ?(rect = View.rect ()) ?(yv = View.create ()) weight =
-  { rect; yv; weight; ticks = { Ticks.step = nan; decimals = 0; values = [||] }; labels = [||] }
+  { rect; yv; weight; ticks = { Ticks.step = nan; decimals = 0; values = [||] }; base = nan; values = [||];
+    labels = [||] }
 
 let follow p (v : View.t) =
   p.yv.x0 <- v.x0;
   p.yv.x1 <- v.x1
 
-(* Equal steps and first value: the same ticks, so the labels can stay. *)
-let same_ticks (a : Ticks.numeric) (b : Ticks.numeric) =
-  a.step = b.step && a.decimals = b.decimals
-  && Array.length a.values = Array.length b.values
-  && (Array.length a.values = 0 || a.values.(0) = b.values.(0))
+(* Labels are a function of the decimals, the values and the base alone. *)
+let same_ticks p (yt : Ticks.numeric) ~base =
+  yt.decimals = p.ticks.decimals
+  && Array.length yt.values = Array.length p.ticks.values
+  && Array.for_all2 Float.equal yt.values p.ticks.values
+  && Float.equal base p.base
 
-let retick p ~lo ~hi ~height_css =
-  let yt = Ticks.numeric ~lo ~hi ~count:(Int.max 2 (int_of_float (height_css /. 30.))) in
-  if not (same_ticks yt p.ticks) then begin
+let plain decimals v = Ticks.format_number ~decimals v
+
+let set_ticks ?(base = nan) ?at ?(label = plain) p (yt : Ticks.numeric) =
+  p.values <- (match at with Some f -> Array.map f yt.values | None -> yt.values);
+  if not (same_ticks p yt ~base) then begin
     p.ticks <- yt;
-    p.labels <- Array.map (fun v -> Ticks.format_number ~decimals:yt.decimals v) yt.values
+    p.base <- base;
+    p.labels <- Array.map (label yt.decimals) yt.values
   end
 
+(* About one tick per 30 CSS px. *)
 let set_y p ~lo ~hi ~dpr =
   p.yv.y0 <- lo;
   p.yv.y1 <- hi;
-  retick p ~lo:p.yv.y0 ~hi:p.yv.y1 ~height_css:(p.rect.height /. dpr)
+  set_ticks p (Ticks.numeric ~lo ~hi ~count:(Int.max 2 (int_of_float (p.rect.height /. dpr /. 30.))))
 
 let fit p ~lo ~hi ~dpr =
   let lo, hi = if lo <= hi then (lo, hi) else (-1., 1.) in
@@ -41,11 +49,11 @@ let fit p ~lo ~hi ~dpr =
 let label_decimals p = Int.max 2 (p.ticks.decimals + 1)
 
 let stack ps ~total =
-  let count = List.length ps in
+  let count = Array.length ps in
   let avail = total -. float_of_int (count - 1) in
-  let wsum = List.fold_left (fun a p -> a +. p.weight) 0. ps in
+  let wsum = Array.fold_left (fun a p -> a +. p.weight) 0. ps in
   let top = ref 0. in
-  List.iteri
+  Array.iteri
     (fun i p ->
       let h = if i = count - 1 then total -. !top else Float.round (avail *. p.weight /. wsum) in
       p.rect.left <- 0.;
@@ -54,13 +62,13 @@ let stack ps ~total =
       top := !top +. h +. 1.)
     ps
 
-let bottom ps = List.fold_left (fun a p -> Float.max a (p.rect.top +. p.rect.height)) 0. ps
+let bottom ps = Array.fold_left (fun a p -> Float.max a (p.rect.top +. p.rect.height)) 0. ps
 
-let separator_at ps ~y ~dpr =
+let separator_at ps ~y ~tol =
   let sep = ref (-1) in
   for k = 0 to Array.length ps - 2 do
     let r = ps.(k).rect in
-    if Float.abs (y -. ((r.top +. r.height +. 0.5) /. dpr)) <= 3. then sep := k
+    if Float.abs (y -. (r.top +. r.height +. 0.5)) <= tol then sep := k
   done;
   !sep
 
@@ -100,6 +108,6 @@ let grid_labels c (s : Paint.t) ~dpr:d ~right (yv : View.t) (r : View.rect) valu
         Canvas.fill_text c labels.(i) (right +. (10. *. d)) (Float.round y))
     values
 
-let draw_grid c s ~dpr ~right yv r values labels =
-  grid_lines c s ~right yv r values;
-  grid_labels c s ~dpr ~right yv r values labels
+let draw_grid c s ~dpr ~right p =
+  grid_lines c s ~right p.yv p.rect p.values;
+  grid_labels c s ~dpr ~right p.yv p.rect p.values p.labels
