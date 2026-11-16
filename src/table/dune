@@ -1,0 +1,7 @@
+; Headless data-table view state: sources, filter, sort, group, aggregates,
+; selection, export and saved views. No drawing.
+(library
+ (name table)
+ (public_name tradecaml.table)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
+ (libraries colstore scale))
