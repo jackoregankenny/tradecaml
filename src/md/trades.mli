@@ -19,21 +19,22 @@ val length : t -> int
 val version : t -> int
 (** Counts every mutation. *)
 
-val append : t -> time:float -> price:float -> size:float -> side:side -> unit
-(** [[@zero_alloc]].
-    @raise Invalid_argument if [time] is before the last trade's. *)
+val append : t -> time:float -> price:float -> size:float -> side:side -> unit [@@zero_alloc]
+(** @raise Invalid_argument if [time] is NaN or before the last trade's. *)
 
 val prepend : t -> t -> unit
 (** [prepend t older] puts [older]'s trades in front of [t]'s.
-    @raise Invalid_argument unless [older] ends at or before [t] starts. *)
+    @raise Invalid_argument if [older] is [t], or unless [older] ends at or
+    before [t] starts. *)
 
 val time : t -> int -> float
 val price : t -> int -> float
 val size : t -> int -> float
-val side : t -> int -> side
-(** By index, [0] the oldest. @raise Invalid_argument out of range. *)
+val side : t -> int -> side [@@zero_alloc]
+(** By index, [0] the oldest. @raise Invalid_argument out of range. The
+    float readers box their result unless inlined, so they don't promise
+    [[@zero_alloc]]. *)
 
-val lower_bound : t -> float# -> int
-(** The first index at or after a time, or [length]: a binary search,
-    [[@zero_alloc]]. The time is unboxed so a call that isn't inlined
-    boxes nothing. *)
+val lower_bound : t -> float# -> int [@@zero_alloc]
+(** The first index at or after a time, or [length]: a binary search. The
+    time is unboxed so a call that isn't inlined boxes nothing. *)
