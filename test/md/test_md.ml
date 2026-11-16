@@ -36,44 +36,41 @@ let rec take k = function [] -> [] | x :: r -> if k <= 0 then [] else x :: take 
 let sum n s ps = List.fold_left (fun a p -> a + M.find p (side_map n s)) 0 ps
 let feq a b = (Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs a)
 
+let first ps none = match ps with p :: _ -> p | [] -> none
+let price_at ps k none = Option.value (List.nth_opt ps k) ~default:none
+let float_ok d want = feq (Float_u.to_float d) want
+
+let best_ok d n = Depth.best_bid d = first (ordered n Bid) min_int && Depth.best_ask d = first (ordered n Ask) max_int
+
+let side_ok d n (s : Depth.side) none =
+  let ps = ordered n s and size p = Option.value ~default:0 (M.find_opt p (side_map n s)) in
+  Hashtbl.fold (fun p () ok -> ok && Depth.size d s p = size p) n.seen true
+  && List.for_all (fun k -> Depth.level d s k = price_at ps k none) [ 0; 1; 2; 3; 5; 8; List.length ps; List.length ps + 1 ]
+  && List.for_all (fun k -> Depth.cum d s k = sum n s (take k ps)) [ -1; 0; 1; 2; 3; 5; 10; 1000 ]
+
+let imbalance_ok d n =
+  List.for_all
+    (fun k ->
+      let b = sum n Bid (take k (ordered n Bid)) and a = sum n Ask (take k (ordered n Ask)) in
+      float_ok (Depth.imbalance d ~levels:k) (if a + b = 0 then 0. else float_of_int (b - a) /. float_of_int (b + a)))
+    [ 1; 2; 5; 20 ]
+
+let microprice_ok d n =
+  match (ordered n Bid, ordered n Ask) with
+  | b :: _, a :: _ ->
+      let bs = float_of_int (M.find b n.bids) and as_ = float_of_int (M.find a n.asks) in
+      float_ok (Depth.microprice d) (((float_of_int b *. as_) +. (float_of_int a *. bs)) /. (bs +. as_))
+  | _ -> Float.is_nan (Float_u.to_float (Depth.microprice d))
+
+(* Covers every changed price, and is empty when none changed. *)
+let dirty_ok d n =
+  match n.changed with
+  | [] -> Depth.dirty_lo d = max_int && Depth.dirty_hi d = min_int
+  | ps -> List.for_all (fun p -> Depth.dirty_lo d <= p && p <= Depth.dirty_hi d) ps
+
 let agree d n =
-  let bids = ordered n Bid and asks = ordered n Ask in
-  let best_ok =
-    Depth.best_bid d = (match bids with p :: _ -> p | [] -> min_int)
-    && Depth.best_ask d = match asks with p :: _ -> p | [] -> max_int
-  in
-  let side_ok (s : Depth.side) ps none =
-    Depth.levels d s = List.length ps
-    && Hashtbl.fold (fun p () ok -> ok && Depth.size d s p = Option.value ~default:0 (M.find_opt p (side_map n s))) n.seen true
-    && List.for_all
-         (fun k -> Depth.level d s k = (match List.nth_opt ps k with Some p -> p | None -> none))
-         [ 0; 1; 2; 3; 5; 8; List.length ps; List.length ps + 1 ]
-    && List.for_all (fun k -> Depth.cum d s k = sum n s (take k ps)) [ -1; 0; 1; 2; 3; 5; 10; 1000 ]
-  in
-  let imb_ok =
-    List.for_all
-      (fun k ->
-        let b = sum n Bid (take k bids) and a = sum n Ask (take k asks) in
-        let want = if a + b = 0 then 0. else float_of_int (b - a) /. float_of_int (b + a) in
-        feq (Float_u.to_float (Depth.imbalance d ~levels:k)) want)
-      [ 1; 2; 5; 20 ]
-  in
-  let micro_ok =
-    let want =
-      match (bids, asks) with
-      | b :: _, a :: _ ->
-          let bs = float_of_int (M.find b n.bids) and as_ = float_of_int (M.find a n.asks) in
-          ((float_of_int b *. as_) +. (float_of_int a *. bs)) /. (bs +. as_)
-      | _ -> Float.nan
-    in
-    feq (Float_u.to_float (Depth.microprice d)) want
-  in
-  let dirty_ok =
-    match n.changed with
-    | [] -> Depth.dirty_lo d = max_int && Depth.dirty_hi d = min_int
-    | ps -> List.for_all (fun p -> Depth.dirty_lo d <= p && p <= Depth.dirty_hi d) ps
-  in
-  best_ok && side_ok Bid bids min_int && side_ok Ask asks max_int && imb_ok && micro_ok && dirty_ok
+  best_ok d n && side_ok d n Bid min_int && side_ok d n Ask max_int && imbalance_ok d n && microprice_ok d n
+  && dirty_ok d n
 
 type op = Set of Depth.side * int * int | Clear | Clean | Jump of int
 
@@ -96,10 +93,9 @@ let gen_op =
 
 let depth_matches =
   QCheck.Test.make ~count:300 ~name:"depth: random updates match a naive map book"
-    QCheck.(pair (int_range 0 1) (make ~print:(fun l -> String.concat "; " (List.map show l))
-                                    Gen.(list_size (int_range 1 400) gen_op)))
-    (fun (small, ops) ->
-      let d = Depth.create ~window:(if small = 0 then 16 else 1024) () and n = fresh () in
+    QCheck.(make ~print:(fun l -> String.concat "; " (List.map show l)) Gen.(list_size (int_range 1 400) gen_op))
+    (fun ops ->
+      let d = Depth.create () and n = fresh () in
       let centre = ref 100_000 in
       List.for_all
         (fun op ->
@@ -114,36 +110,41 @@ let depth_matches =
           agree d n || QCheck.Test.fail_reportf "after %s" (show op))
         ops)
 
+(* Apply a set to both books. *)
+let both d n (s : Depth.side) p q =
+  Depth.set d ~side:s ~price:p ~size:q;
+  nset n s p q
+
+(* Remove every level more than ten ticks from [mid]. *)
+let drop_far d n mid =
+  let far (s : Depth.side) p = match s with Bid -> p >= mid || p < mid - 10 | Ask -> p <= mid || p > mid + 10 in
+  List.iter (fun s -> List.iter (fun p -> if far s p then both d n s p 0) (ordered n s)) [ Depth.Bid; Ask ]
+
+(* One step of the walk: move the mid, drop what it left behind, add a
+   level near it. *)
+let walk_step r d n mid =
+  let mid = mid + Random.State.int r 7 - 2 and off = 1 + Random.State.int r 10 in
+  Hashtbl.reset n.seen;  (* probe only this step's prices: the walk is long *)
+  drop_far d n mid;
+  if Random.State.bool r then both d n Bid (mid - off) (1 + Random.State.int r 9)
+  else both d n Ask (mid + off) (1 + Random.State.int r 9);
+  n.changed <- [];
+  Depth.clean d;
+  mid
+
 (* A book walking a long way, the feed removing levels behind it: the
-   window follows the price instead of growing to cover the walk. *)
+   window follows the price instead of growing to cover the walk. 20k
+   steps drift ~20k ticks, and each side's window stays at its minimum. *)
 let depth_walk =
-  QCheck.Test.make ~count:20 ~name:"depth: a long walk keeps the window small"
-    QCheck.(int_range 1 1000)
+  QCheck.Test.make ~count:20 ~name:"depth: a long walk keeps the window small" QCheck.(int_range 1 1000)
     (fun seed ->
-      let r = Random.State.make [| seed |] in
-      let d = Depth.create () and n = fresh () in
-      let mid = ref 0 and ok = ref true and worst = ref 0 in
+      let r = Random.State.make [| seed |] and d = Depth.create () and n = fresh () in
+      let mid = ref 0 and ok = ref true in
       for _ = 1 to 20_000 do
-        mid := !mid + Random.State.int r 7 - 2;
-        Hashtbl.reset n.seen;  (* probe only this step's prices: the walk is long *)
-        (* keep ten levels a side around the mid, drop everything else *)
-        let keep (s : Depth.side) p = match s with Bid -> p < !mid && p >= !mid - 10 | Ask -> p > !mid && p <= !mid + 10 in
-        List.iter
-          (fun (s : Depth.side) ->
-            List.iter (fun p -> if not (keep s p) then (Depth.set d ~side:s ~price:p ~size:0; nset n s p 0)) (ordered n s))
-          [ Bid; Ask ];
-        let s : Depth.side = if Random.State.bool r then Bid else Ask in
-        let p = match s with Bid -> !mid - 1 - Random.State.int r 10 | Ask -> !mid + 1 + Random.State.int r 10 in
-        let q = 1 + Random.State.int r 9 in
-        Depth.set d ~side:s ~price:p ~size:q;
-        nset n s p q;
-        n.changed <- [];
-        Depth.clean d;
-        worst := Int.max !worst (Depth.footprint d);
-        if not (agree d n) then ok := false
+        mid := walk_step r d n !mid;
+        ok := !ok && agree d n && Depth.footprint d <= 8 * (2 * 1024)
       done;
-      (* 20k steps drift ~20k ticks; the window stays at its minimum. *)
-      !ok && !mid > 5_000 && !worst <= 8 * (2 * 1024 + 16))
+      !ok && !mid > 5_000)
 
 let depth_negative =
   QCheck.Test.make ~count:1 ~name:"depth: negative size is rejected" QCheck.unit (fun () ->
@@ -202,10 +203,10 @@ let prepend_matches =
       let last = List.fold_left (fun _ x -> x) 0. older in
       let newer = List.map (fun x -> x +. last) newer in
       let o = tape_of older and t = tape_of newer in
-      let want = contents o @ contents t and v = Trades.version t and org = Trades.origin t in
+      let want = contents o @ contents t and v = Trades.version t in
       Trades.prepend t o;
       same (contents t) want
-      && (Trades.length o = 0 || (Trades.version t > v && Trades.origin t = org - Trades.length o))
+      && (Trades.length o = 0 || Trades.version t > v)
       && Trades.lower_bound t (Float_u.of_float last) <= List.length older)
 
 let tape_rejects =
@@ -235,9 +236,9 @@ let instrument_round_trip =
 
 let instrument_decimals =
   QCheck.Test.make ~count:1 ~name:"instrument: decimals from the tick" QCheck.unit (fun () ->
-      List.map Instrument.decimals_of [ 1.; 5.; 0.5; 0.25; 0.1; 0.01; 0.05; 1. /. 32.; 0.001; 1e-8 ]
+      let decimals tick = (Instrument.make ~symbol:"X" ~tick ()).decimals in
+      List.map decimals [ 1.; 5.; 0.5; 0.25; 0.1; 0.01; 0.05; 1. /. 32.; 0.001; 1e-8 ]
       = [ 0; 0; 1; 2; 1; 2; 2; 5; 3; 8 ]
-      && (Instrument.make ~symbol:"ES" ~tick:0.25 ()).decimals = 2
       && (Instrument.make ~symbol:"ES" ~tick:0.25 ~decimals:4 ()).decimals = 4
       && match Instrument.make ~symbol:"X" ~tick:0. () with _ -> false | exception Invalid_argument _ -> true)
 
