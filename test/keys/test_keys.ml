@@ -9,7 +9,7 @@ let check name ok =
     print_endline ("FAIL " ^ name)
   end
 
-let k s = Keymap.parse_exn s
+let k s = match Keymap.parse s with Some q -> q | None -> failwith ("parse " ^ s)
 let key ?ctrl ?alt ?shift ?meta s = Option.get (Keymap.key ?ctrl ?alt ?shift ?meta s)
 
 (* ---- Chords ---- *)
@@ -52,7 +52,7 @@ let round_trip =
   QCheck.Test.make ~count:2000 ~name:"keymap: parse (to_string s) = s"
     QCheck.(make ~print:(String.concat " ") Gen.(list_size (int_range 1 3) gen_chord))
     (fun parts ->
-      let s = Keymap.parse_exn (String.concat " " parts) in
+      let s = k (String.concat " " parts) in
       match Keymap.parse (Keymap.to_string s) with Some s' -> Keymap.equal s s' | None -> false)
 
 (* ---- Feeding ---- *)
@@ -95,7 +95,7 @@ let () =
   check "bindings in ladder" (names = [ "ladder.buy"; "ladder.top"; "palette"; "goto.chart"; "goto.ladder" ]);
   let names = List.map (fun (b : string Keymap.binding) -> b.action) (Keymap.bindings km ~scope:[]) in
   check "bindings global" (names = [ "palette"; "goto.chart"; "goto.ladder"; "global.b" ]);
-  check "keys_for" (match Keymap.keys_for km ~scope:[] "palette" with [ s ] -> Keymap.equal s (k "Mod-k") | _ -> false);
+  check "bindings resolve Mod" (match Keymap.bindings km ~scope:[] with b :: _ -> Keymap.equal b.keys [ key ~meta:true "k" ] | [] -> false);
   (* Conflicts. *)
   Keymap.bind km (k "g") "goto";
   Keymap.bind km (k "Mod-k") "other";
@@ -138,8 +138,8 @@ let () =
   check "unbound by override" (String.equal (fired km2 0. (key ~ctrl:true "w")) "");
   ignore (fired km2 1. (key "c"));
   check "scoped override" (String.equal (fired km2 1.1 (key "c")) "center");
-  Keymap.reset km2 "palette";
-  check "reset" (String.equal (fired km2 2. (key ~ctrl:true "k")) "palette");
+  ignore (Keymap.load km2 "");
+  check "load nothing resets" (String.equal (fired km2 2. (key ~ctrl:true "k")) "palette");
   (* An override for an action that isn't bound yet waits for it. *)
   let km3 = Keymap.create ~name:Fun.id () in
   ignore (Keymap.load km3 "* later = x\n");
@@ -147,6 +147,8 @@ let () =
   check "override before bind" (String.equal (fired km3 0. (key "x")) "later" && String.equal (fired km3 0. (key "y")) "")
 
 (* ---- TTY ---- *)
+
+let vt100 = { Keymap.xterm with modified_special = false; fkeys = 4 }
 
 let () =
   let r tty p s = Option.is_some (Keymap.unreachable tty p (k s)) in
@@ -158,17 +160,17 @@ let () =
   check "shift-enter" (r Keymap.xterm Other "Shift-Enter");
   check "shift-tab ok" (not (r Keymap.xterm Other "Shift-Tab"));
   check "shift-up xterm ok" (not (r Keymap.xterm Other "Shift-ArrowUp"));
-  check "shift-up vt100" (r Keymap.vt100 Other "Shift-ArrowUp");
+  check "shift-up vt100" (r vt100 Other "Shift-ArrowUp");
   check "F13 xterm" (r Keymap.xterm Other "F13");
   check "kitty ctrl-i" (not (r Keymap.kitty Other "Ctrl-i"));
   check "kitty cmd" (not (r Keymap.kitty Mac "Mod-k"));
-  check "plain keys" (not (r Keymap.vt100 Other "g c"));
+  check "plain keys" (not (r vt100 Other "g c"));
   check "alt-x ok" (not (r Keymap.xterm Other "Alt-x"));
   let km = Keymap.create ~platform:Mac ~name:Fun.id () in
   Keymap.bind km (k "Mod-k") "palette";
   Keymap.bind km (k "g c") "chart";
-  check "unreachable_bindings"
-    (match Keymap.unreachable_bindings km Keymap.xterm with [ (b, _) ] -> String.equal b.action "palette" | _ -> false)
+  let blocked = List.filter (fun (b : string Keymap.binding) -> Option.is_some (Keymap.unreachable Keymap.xterm Other b.keys)) (Keymap.bindings km ~scope:[]) in
+  check "unreachable over bindings" (match blocked with [ b ] -> String.equal b.action "palette" | _ -> false)
 
 (* ---- Fuzzy ---- *)
 
@@ -240,11 +242,11 @@ let () =
   check "fuzzy too long" (sc "abcdef" "abc" = 0);
   (* Growing past the initial scratch. *)
   let long = String.make 3000 'x' ^ "abc" in
-  check "fuzzy long" (sc "xabc" long > 0 && Fuzzy.pos f 3 = 3002);
+  check "fuzzy long" (sc "xabc" long > 0 && (Fuzzy.positions f).(3) = 3002);
   Fuzzy.set_query f "eth";
   let t = [| "SETH"; "ETHUSDT"; "ETH"; "ETHBTC"; "BTC" |] in
   check "top order" (Fuzzy.top f ~k:3 t = [| 2; 3; 1 |]);
-  check "top n" (Fuzzy.top f ~n:2 ~k:5 t = [| 1; 0 |])
+  check "top k = 0" (Fuzzy.top f ~k:0 t = [||])
 
 (* ---- Commands ---- *)
 
@@ -260,31 +262,31 @@ let () =
   let last = ref [] in
   let record name vs = last := name :: List.map (function
     | Command.Value.Symbol s -> "sym:" ^ s
-    | Interval i -> "ivl:" ^ Command.interval_to_string i
+    | Interval { count; span } -> "ivl:" ^ string_of_int count ^ (match span with Min -> "m" | H -> "h" | _ -> "?")
     | Int i -> "int:" ^ string_of_int i
     | Float f -> "float:" ^ string_of_float f
     | Choice c -> "choice:" ^ c
     | Text t -> "text:" ^ t) vs in
   Command.register r
     (Command.make "chart" ~title:"Open chart"
-       ~args:[ Command.arg "symbol" Symbol; Command.arg "interval" Interval ~default:(Command.Value.Interval { count = 1; span = Min }) ]
+       ~args:[ { Command.name = "symbol"; kind = Symbol; default = None }; { Command.name = "interval"; kind = Interval; default = Some (Command.Value.Interval { count = 1; span = Min }) } ]
        ~chords:[ k "Mod-Shift-c" ] (record "chart"));
   Command.register r
-    (Command.make "split" ~title:"Split pane" ~args:[ Command.arg "dir" (Choice [| "left"; "right"; "up"; "down" |]) ] (record "split"));
-  Command.register r (Command.make "ladder" ~title:"Open ladder" ~args:[ Command.arg "symbol" Symbol ] (record "ladder"));
-  Command.register r (Command.make "note" ~args:[ Command.arg "size" Int; Command.arg "text" Text ] (record "note"));
+    (Command.make "split" ~title:"Split pane" ~args:[ { Command.name = "dir"; kind = Choice [| "left"; "right"; "up"; "down" |]; default = None } ] (record "split"));
+  Command.register r (Command.make "ladder" ~title:"Open ladder" ~args:[ { Command.name = "symbol"; kind = Symbol; default = None } ] (record "ladder"));
+  Command.register r (Command.make "note" ~args:[ { Command.name = "size"; kind = Int; default = None }; { Command.name = "text"; kind = Text; default = None } ] (record "note"));
   Command.register r (Command.make "layout.save" ~title:"Save layout" ~chords:[ k "Mod-s" ] (record "save"));
   let ok s = match Command.exec r s with Ok () -> true | Error e -> print_endline ("  " ^ s ^ ": " ^ e); false in
   let err s = match Command.exec r s with Ok () -> false | Error _ -> true in
   check "exec subject first" (ok "BTCUSDT chart 5m" && !last = [ "chart"; "sym:BTCUSDT"; "ivl:5m" ]);
   check "exec name first" (ok "chart ETHUSDT 1h" && !last = [ "chart"; "sym:ETHUSDT"; "ivl:1h" ]);
   check "exec default" (ok "chart SOLUSDT" && !last = [ "chart"; "sym:SOLUSDT"; "ivl:1m" ]);
-  check "exec choice prefix" (ok "split r" && !last = [ "split"; "choice:right" ]);
+  check "exec choice" (ok "split right" && !last = [ "split"; "choice:right" ]);
   check "exec choice case" (ok "split LEFT" && !last = [ "split"; "choice:left" ]);
   check "exec text" (ok "note 3 buy the  dip  " && !last = [ "note"; "int:3"; "text:buy the  dip" ]);
   check "exec bad interval" (err "chart BTCUSDT 5x");
   check "exec missing" (err "split");
-  check "exec ambiguous choice" (err "split xx");
+  check "exec bad choice" (err "split r");
   check "exec extra" (err "split left now");
   check "exec unknown" (err "frobnicate");
   check "exec subject needs symbol-first" (err "BTCUSDT split left");
@@ -299,7 +301,7 @@ let () =
   let p = Command.parse r "spl" in
   check "parse name" (match p.completing with Name None -> Option.is_none p.command | _ -> false);
   let p = Command.parse r "split left " in
-  check "parse extra" (match p.completing with Extra -> true | _ -> false);
+  check "parse past the last" (match p.completing with Nothing -> true | _ -> false);
   let p = Command.parse r "note 3 some te" in
   check "parse text" (match p.completing with Arg (1, { kind = Text; _ }) -> String.equal p.prefix "some te" && p.start = 7 | _ -> false);
   let p = Command.parse r "" in
@@ -325,7 +327,7 @@ let () =
   check "chords bound" (match Keymap.feed km ~scope:[] ~now:0. (key ~ctrl:true "s") with Fired "layout.save" -> true | _ -> false);
   Command.unregister r "layout.save";
   check "unregister unbinds" (match Keymap.feed km ~scope:[] ~now:0. (key ~ctrl:true "s") with Unbound -> true | _ -> false);
-  check "unregister" (Option.is_none (Command.find r "layout.save") && List.length (Command.commands r) = 4)
+  check "unregister" (Result.is_error (Command.invoke r "layout.save") && List.length (labels "") = 4)
 
 let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top ] in

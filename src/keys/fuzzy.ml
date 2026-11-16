@@ -1,260 +1,202 @@
-(* Scores. A matched character is worth [s_match] plus its position's
-   bonus; one that directly follows the previous match gets at least
-   [b_consec] instead. A gap of g characters between two matches costs
-   [gap_open + (g - 1) * gap_ext]; characters before the first match cost
-   one each, up to [lead_cap]. *)
-let s_match = 16
-let b_first = 10
-let b_boundary = 8
-let b_camel = 7
-let b_digit = 4
-let b_consec = 8
-let gap_open = 3
-let gap_ext = 1
-let lead_cap = 8
+(* The scoring rule is stated in fuzzy.mli; these are its numbers. *)
+let per_char = 16
+let bonus = 8
+let prefix_bonus = 32
 
-(* Larger than anything else a non-prefix match can gain over a prefix one
-   (at most [b_first] on its first character, and a gap of [gap_open]). *)
-let b_prefix = 32
-let neg = -(1 lsl 28)
+(* An unplaceable cell: far below any real score, yet safe to add small
+   amounts to without overflowing a 32-bit int in JS. *)
+let none = -(1 lsl 28)
 
 type t = {
-  mutable q : Bytes.t;
-  mutable m : int;
-  mutable lo : int array;  (* earliest possible position of each query char *)
+  mutable query : Bytes.t;  (* lower case *)
+  mutable m : int;  (* its length, read per candidate: [Bytes.length] takes nine instructions *)
+  mutable lo : int array;  (* earliest position each query character can take *)
   mutable hi : int array;  (* latest *)
-  mutable pos : int array;
-  mutable sc : int array;  (* m x n: best score with query char i at j *)
-  mutable bk : int array;  (* where query char i - 1 was, for that score *)
-  mutable h_s : int array;  (* top-k heap: score, length, index *)
-  mutable h_l : int array;
-  mutable h_i : int array;
+  mutable pos : int array;  (* the best placement *)
+  mutable dp : int array;  (* row i, column j: best score with character i at j *)
+  mutable from : int array;  (* and where character i - 1 was, for it *)
+  mutable heap : int array;  (* top k: (score, length, index) triples *)
 }
 
-let create () =
-  { q = Bytes.empty; m = 0; lo = [||]; hi = [||]; pos = [||]; sc = Array.make 1024 0;
-    bk = Array.make 1024 0; h_s = [||]; h_l = [||]; h_i = [||] }
-
-let[@inline] lower c =
-  let k = Char.code c in
-  if k >= 65 && k <= 90 then Char.unsafe_chr (k + 32) else c
+let create () = { query = Bytes.empty; m = 0; lo = [||]; hi = [||]; pos = [||]; dp = [||]; from = [||]; heap = [||] }
+let[@inline] lower c = if c >= 'A' && c <= 'Z' then Char.unsafe_chr (Char.code c + 32) else c
 
 let set_query t s =
   let m = String.length s in
-  t.q <- Bytes.init m (fun i -> lower (String.unsafe_get s i));
+  t.query <- Bytes.init m (fun i -> lower s.[i]);
   t.m <- m;
-  if Array.length t.lo < m then begin
-    t.lo <- Array.make m 0;
-    t.hi <- Array.make m 0;
-    t.pos <- Array.make m 0
-  end
+  t.lo <- Array.make m 0;
+  t.hi <- Array.make m 0;
+  t.pos <- Array.make m 0
 
-let query t = Bytes.to_string t.q
+(* [q] is the query, passed in rather than read from [t] so that loops hold
+   it in a register: a mutable field is reloaded on every access. *)
+let[@inline] hits q c j i = lower (String.unsafe_get c j) = Bytes.unsafe_get q i
 
-let[@inline] is_sep c =
-  match c with
-  | ' ' | '_' | '-' | '.' | '/' | ':' | ',' | '(' | ')' | '!' | '@' | '#' | '=' | '+' | '\t' -> true
-  | _ -> false
+(* Character classes by byte, so a word-start test is two loads rather
+   than a chain of range tests: 0 other, 1 lower, 2 upper, 3 digit. *)
+let classes =
+  String.init 256 (fun i ->
+      match Char.chr i with 'a' .. 'z' -> '\001' | 'A' .. 'Z' -> '\002' | '0' .. '9' -> '\003' | _ -> '\000')
 
-let[@inline] is_upper c = let k = Char.code c in k >= 65 && k <= 90
-let[@inline] is_lower c = let k = Char.code c in k >= 97 && k <= 122
-let[@inline] is_digit c = let k = Char.code c in k >= 48 && k <= 57
-let[@inline] imax (a : int) b = if a >= b then a else b
-let[@inline] imin (a : int) b = if a <= b then a else b
+let[@inline] cls c j = Char.code (String.unsafe_get classes (Char.code (String.unsafe_get c j)))
 
-let[@zero_alloc] bonus c j =
-  if j = 0 then b_first
-  else begin
-    let p = String.unsafe_get c (j - 1) and x = String.unsafe_get c j in
-    if is_sep p then (if is_sep x then 0 else b_boundary)
-    else if is_lower p && is_upper x then b_camel
-    else if is_digit x && not (is_digit p) then b_digit
-    else 0
-  end
+let[@zero_alloc] word_start c j =
+  j = 0
+  ||
+  let p = cls c (j - 1) and x = cls c j in
+  (x <> 0 && p = 0) || (x = 2 && p = 1)
+
+let[@inline] start_bonus c j = if word_start c j then bonus else 0
+
+(* Leftmost placement into [lo]; false if there is none. This and
+   [rightmost] run on every candidate, so their writes skip the bounds
+   check: [i < m], the length of [lo]. *)
+let[@zero_alloc] [@inline] leftmost t c m n =
+  let q = t.query and lo = t.lo and i = ref 0 and j = ref 0 in
+  while !i < m && !j < n do
+    if hits q c !j !i then (Array.unsafe_set lo !i !j; incr i);
+    incr j
+  done;
+  !i = m
+
+(* Rightmost placement into [hi]. Only after [leftmost] found one. *)
+let[@zero_alloc] [@inline] rightmost t c =
+  let q = t.query and hi = t.hi in
+  let i = ref (t.m - 1) and j = ref (String.length c - 1) in
+  while !i >= 0 do
+    if hits q c !j !i then (Array.unsafe_set hi !i !j; decr i);
+    decr j
+  done
 
 let[@zero_alloc assume] [@inline never] grow t need =
-  let n = imax need (2 * Array.length t.sc) in
-  t.sc <- Array.make n 0;
-  t.bk <- Array.make n 0
+  let n = Int.max need (2 * Array.length t.dp) in
+  t.dp <- Array.make n 0;
+  t.from <- Array.make n 0
 
-let[@zero_alloc] score t c =
+(* Every character i can only sit in [lo.(i), hi.(i)], so each row fills
+   just that stretch. *)
+let[@zero_alloc] [@inline] first_row t c =
+  let q = t.query and dp = t.dp in
+  for j = t.lo.(0) to t.hi.(0) do
+    dp.(j) <- (if hits q c j 0 then per_char + start_bonus c j else none)
+  done
+
+(* Row i from row i - 1. [gap] is the best score with character i - 1 at
+   least two places back, already charged for the gap up to j: entering at
+   j - 2 costs 3 (a gap of 1), and each further step costs 1 more. Cells
+   built on [none] stay far below any real score, so they need no checks.
+   This is the inner loop, so it stays one function. *)
+let[@zero_alloc] next_row t c i =
+  let q = t.query and dp = t.dp and from = t.from and n = String.length c in
+  let row = i * n and prev = (i - 1) * n and lo = t.lo.(i) in
+  let plo = t.lo.(i - 1) and phi = t.hi.(i - 1) in
+  let gap = ref none and gap_from = ref 0 in
+  for j = plo + 1 to t.hi.(i) do
+    let k = j - 2 in
+    gap := !gap - 1;
+    if k >= plo && k <= phi && dp.(prev + k) - 3 > !gap then (gap := dp.(prev + k) - 3; gap_from := k);
+    if j >= lo then begin
+      let follow = if j - 1 <= phi then dp.(prev + j - 1) + bonus else none in
+      let jump = !gap + start_bonus c j in
+      if not (hits q c j i) then dp.(row + j) <- none
+      else if follow >= jump then (dp.(row + j) <- per_char + follow; from.(row + j) <- j - 1)
+      else (dp.(row + j) <- per_char + jump; from.(row + j) <- !gap_from)
+    end
+  done
+
+(* The best placement's score, with its positions written into [pos]. *)
+let[@zero_alloc] [@inline] trace t c =
+  let n = String.length c and m = t.m in
+  let last = (m - 1) * n and j = ref t.lo.(m - 1) in
+  let best = ref t.dp.(last + !j) in
+  for k = !j + 1 to t.hi.(m - 1) do
+    if t.dp.(last + k) > !best then (best := t.dp.(last + k); j := k)
+  done;
+  for i = m - 1 downto 0 do
+    t.pos.(i) <- !j;
+    if i > 0 then j := t.from.((i * n) + !j)
+  done;
+  !best
+
+(* Not inlined into [select]: that keeps its loop tight, measurably. *)
+let[@zero_alloc] [@inline never] score t c =
   let m = t.m and n = String.length c in
   if m = 0 then 1
-  else if m > n then 0
+  else if m > n || not (leftmost t c m n) then 0  (* [m > n]: skip the scan *)
   else begin
-    let q = t.q and lo = t.lo and hi = t.hi in
-    (* Earliest placement, left to right. *)
-    let i = ref 0 and j = ref 0 in
-    while !i < m && !j < n do
-      if lower (String.unsafe_get c !j) = Bytes.unsafe_get q !i then begin
-        Array.unsafe_set lo !i !j;
-        incr i
-      end;
-      incr j
-    done;
-    if !i < m then 0
-    else begin
-      (* Latest placement, right to left. It exists, since one does. *)
-      let i = ref (m - 1) and j = ref (n - 1) in
-      while !i >= 0 do
-        if lower (String.unsafe_get c !j) = Bytes.unsafe_get q !i then begin
-          Array.unsafe_set hi !i !j;
-          decr i
-        end;
-        decr j
-      done;
-      if m * n > Array.length t.sc then grow t (m * n);
-      let sc = t.sc and bk = t.bk in
-      for i = 0 to m - 1 do
-        let qi = Bytes.unsafe_get q i and lo_i = Array.unsafe_get lo i and hi_i = Array.unsafe_get hi i in
-        let row = i * n in
-        if i = 0 then
-          for j = lo_i to hi_i do
-            if lower (String.unsafe_get c j) = qi then begin
-              Array.unsafe_set sc (row + j) (s_match + bonus c j - imin j lead_cap);
-              Array.unsafe_set bk (row + j) (-1)
-            end
-            else Array.unsafe_set sc (row + j) neg
-          done
-        else begin
-          let prow = row - n and plo = Array.unsafe_get lo (i - 1) and phi = Array.unsafe_get hi (i - 1) in
-          (* g: best previous-row score at k <= j - 2, less the gap to j. *)
-          let g = ref neg and gk = ref (-1) in
-          for j = plo + 1 to hi_i do
-            if !g > neg then g := !g - gap_ext;
-            let k = j - 2 in
-            if k >= plo && k <= phi then begin
-              let v = Array.unsafe_get sc (prow + k) in
-              if v > neg && v - gap_open > !g then begin
-                g := v - gap_open;
-                gk := k
-              end
-            end;
-            if j >= lo_i then begin
-              if lower (String.unsafe_get c j) = qi then begin
-                let b = bonus c j in
-                let pv = if j - 1 <= phi then Array.unsafe_get sc (prow + j - 1) else neg in
-                let cons = if pv > neg then pv + imax b b_consec else neg in
-                let gp = if !g > neg then !g + b else neg in
-                if cons >= gp && cons > neg then begin
-                  Array.unsafe_set sc (row + j) (s_match + cons);
-                  Array.unsafe_set bk (row + j) (j - 1)
-                end
-                else if gp > neg then begin
-                  Array.unsafe_set sc (row + j) (s_match + gp);
-                  Array.unsafe_set bk (row + j) !gk
-                end
-                else Array.unsafe_set sc (row + j) neg
-              end
-              else Array.unsafe_set sc (row + j) neg
-            end
-          done
-        end
-      done;
-      let last = (m - 1) * n in
-      let best = ref neg and bj = ref 0 in
-      for j = Array.unsafe_get lo (m - 1) to Array.unsafe_get hi (m - 1) do
-        let v = Array.unsafe_get sc (last + j) in
-        if v > !best then begin
-          best := v;
-          bj := j
-        end
-      done;
-      let pos = t.pos and j = ref !bj in
-      for i = m - 1 downto 0 do
-        Array.unsafe_set pos i !j;
-        if i > 0 then j := Array.unsafe_get bk ((i * n) + !j)
-      done;
-      (* The leftmost placement is the first m characters iff the
-         candidate starts with the query. *)
-      let s = if Array.unsafe_get lo (m - 1) = m - 1 then !best + b_prefix else !best in
-      imax 1 s
-    end
+    rightmost t c;
+    if m * n > Array.length t.dp then grow t (m * n);
+    first_row t c;
+    for i = 1 to m - 1 do next_row t c i done;
+    (* The leftmost placement ends at m - 1 only if it is the prefix. *)
+    let s = trace t c + if t.lo.(m - 1) = m - 1 then prefix_bonus else 0 in
+    if s > 1 then s else 1
   end
 
-let[@zero_alloc] pos t i = Array.get t.pos i
-let positions t = Array.sub t.pos 0 t.m
+let positions t = Array.copy t.pos
 
-(* ---- Top k: a heap with the worst kept match at the root ---- *)
+(* ---- Top k ----
 
-let[@inline] worse (s1 : int) (l1 : int) (i1 : int) (s2 : int) (l2 : int) (i2 : int) = s1 < s2 || (s1 = s2 && (l1 > l2 || (l1 = l2 && i1 > i2)))
+   A heap of (score, length, index) triples with the worst kept match at
+   the root, so a better match replaces it in O(log k). *)
 
-let[@zero_alloc] swap t a b =
-  let hs = t.h_s and hl = t.h_l and hi = t.h_i in
-  let s = Array.unsafe_get hs a and l = Array.unsafe_get hl a and i = Array.unsafe_get hi a in
-  Array.unsafe_set hs a (Array.unsafe_get hs b);
-  Array.unsafe_set hl a (Array.unsafe_get hl b);
-  Array.unsafe_set hi a (Array.unsafe_get hi b);
-  Array.unsafe_set hs b s;
-  Array.unsafe_set hl b l;
-  Array.unsafe_set hi b i
+(* Triple [a] ranks below (s, l, i): lower score, then longer, then later. *)
+let[@inline] ranks_below (h : int array) a s l i =
+  let a = 3 * a in
+  h.(a) < s || (h.(a) = s && (h.(a + 1) > l || (h.(a + 1) = l && h.(a + 2) > i)))
 
-let[@zero_alloc] w t a b =
-  worse (Array.unsafe_get t.h_s a) (Array.unsafe_get t.h_l a) (Array.unsafe_get t.h_i a)
-    (Array.unsafe_get t.h_s b) (Array.unsafe_get t.h_l b) (Array.unsafe_get t.h_i b)
+let[@inline] worse (h : int array) a b =
+  let b = 3 * b in
+  ranks_below h a h.(b) h.(b + 1) h.(b + 2)
 
-let[@zero_alloc] sift_up t i =
-  let i = ref i in
-  while !i > 0 && w t !i ((!i - 1) / 2) do
-    let p = (!i - 1) / 2 in
-    swap t !i p;
-    i := p
-  done
+let[@inline] put (h : int array) a s l i =
+  h.(3 * a) <- s;
+  h.((3 * a) + 1) <- l;
+  h.((3 * a) + 2) <- i
 
-let[@zero_alloc] sift_down t cnt =
-  let i = ref 0 and go = ref true in
-  while !go do
-    let a = (2 * !i) + 1 in
-    if a >= cnt then go := false
-    else begin
-      let c = if a + 1 < cnt && w t (a + 1) a then a + 1 else a in
-      if w t c !i then begin
-        swap t c !i;
-        i := c
-      end
-      else go := false
-    end
-  done
+let[@inline] swap1 (h : int array) a b =
+  let x = h.(a) in
+  h.(a) <- h.(b);
+  h.(b) <- x
 
-let[@zero_alloc] select t (table : string array) n k =
-  let cnt = ref 0 in
-  for idx = 0 to n - 1 do
-    let c = Array.unsafe_get table idx in
+let[@zero_alloc] swap h a b =
+  let a = 3 * a and b = 3 * b in
+  swap1 h a b;
+  swap1 h (a + 1) (b + 1);
+  swap1 h (a + 2) (b + 2)
+
+let[@zero_alloc] rec sift_up (h : int array) i =
+  let p = (i - 1) / 2 in
+  if i > 0 && worse h i p then (swap h i p; sift_up h p)
+
+let[@zero_alloc] rec sift_down (h : int array) n i =
+  let l = (2 * i) + 1 in
+  if l < n then begin
+    let c = if l + 1 < n && worse h (l + 1) l then l + 1 else l in
+    if worse h c i then (swap h c i; sift_down h n c)
+  end
+
+let[@zero_alloc] select t table k =
+  let h = t.heap and n = ref 0 in
+  for i = 0 to Array.length table - 1 do
+    let c = Array.unsafe_get table i in  (* per candidate; [i] is in range *)
     let s = score t c in
     if s > 0 then begin
       let l = String.length c in
-      if !cnt < k then begin
-        Array.unsafe_set t.h_s !cnt s;
-        Array.unsafe_set t.h_l !cnt l;
-        Array.unsafe_set t.h_i !cnt idx;
-        sift_up t !cnt;
-        incr cnt
-      end
-      else if worse (Array.unsafe_get t.h_s 0) (Array.unsafe_get t.h_l 0) (Array.unsafe_get t.h_i 0) s l idx then begin
-        Array.unsafe_set t.h_s 0 s;
-        Array.unsafe_set t.h_l 0 l;
-        Array.unsafe_set t.h_i 0 idx;
-        sift_down t !cnt
-      end
+      if !n < k then (put h !n s l i; sift_up h !n; incr n)
+      else if ranks_below h 0 s l i then (put h 0 s l i; sift_down h k 0)
     end
   done;
-  !cnt
+  !n
 
-let top t ?n ~k table =
-  let n = match n with Some n -> imin n (Array.length table) | None -> Array.length table in
-  if k <= 0 then [||]
-  else begin
-    if Array.length t.h_s < k then begin
-      t.h_s <- Array.make k 0;
-      t.h_l <- Array.make k 0;
-      t.h_i <- Array.make k 0
-    end;
-    let cnt = select t table n k in
-    let out = Array.make cnt 0 in
-    for r = cnt - 1 downto 0 do
-      out.(r) <- t.h_i.(0);
-      swap t 0 r;
-      sift_down t r
-    done;
-    out
-  end
+let top t ~k table =
+  if 3 * k > Array.length t.heap then t.heap <- Array.make (3 * k) 0;
+  let n = select t table k in
+  let out = Array.make n 0 in
+  for r = n - 1 downto 0 do
+    out.(r) <- t.heap.(2);
+    swap t.heap 0 r;
+    sift_down t.heap r 0
+  done;
+  out
