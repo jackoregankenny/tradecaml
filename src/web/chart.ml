@@ -106,16 +106,8 @@ type t = {
   mutable price_dec : int;  (* decimals for prices in legends and tags *)
   fr : Frame.t;  (* scheduling: dirty layers and drivers *)
   mutable animating : bool;
-  (* pointer *)
-  mutable mx : float;  (* CSS px *)
-  mutable my : float;
-  mutable hover : bool;
+  ptr : Pointer.t;  (* hover is over the plot *)
   mutable drag : drag;
-  samples_t : float array;  (* recent pointer positions, for inertia *)
-  samples_x : float array;
-  mutable sample_i : int;
-  mutable vel : float;  (* CSS px / ms *)
-  mutable last_ts : float;
   stats : stats;
   mutable prev_frame : float;
   default_bars : int;  (* bars shown by [reset] *)
@@ -574,15 +566,12 @@ let invalidate t = Frame.invalidate t.fr dirty_geom
 let rec frame t ts =
   let start = Jsx.now () in
   let keep = ref (Frame.run_drivers t.fr ts) in
-  if t.vel <> 0. then begin
-    let dt = Float.min 50. (ts -. t.last_ts) in
-    Model.pan_px t.model (t.vel *. dt *. t.surface.dpr);
-    t.vel <- t.vel *. exp (-.dt /. 325.);
-    if Float.abs t.vel < 0.01 then t.vel <- 0.;
+  if Pointer.coasting t.ptr then begin
+    Model.pan_px t.model (Pointer.coast t.ptr ts *. t.surface.dpr);
     Frame.mark t.fr dirty_geom;
     keep := true
-  end;
-  t.last_ts <- ts;
+  end
+  else Pointer.idle t.ptr ts;
   let geom = Frame.is_dirty t.fr dirty_geom and ui = Frame.is_dirty t.fr dirty_ui in
   let st = t.stats in
   if geom then begin
@@ -1412,7 +1401,7 @@ and draw_ui t =
       corner_labels;
     (* Crosshair: vertical through every pane, horizontal in the pane under
        the pointer, labelled on that pane's scale. *)
-    let show = match t.drag with No_drag | Pan _ -> t.hover | _ -> false in
+    let show = match t.drag with No_drag | Pan _ -> t.ptr.hover | _ -> false in
     let synced = ref (-1) in
     let hovered =
       if not show then begin
@@ -1439,11 +1428,11 @@ and draw_ui t =
         -1
       end
       else begin
-        let i = Model.nearest m (View.x_of_px v pr (px_of_css t t.mx)) in
+        let i = Model.nearest m (View.x_of_px v pr (px_of_css t t.ptr.x)) in
         let first, last = group_of i in
         t.hover_time <- Model.time_at m first;
         let x = (Model.x_at m first +. Model.x_at m last) /. 2. in
-        let cx = View.px v pr x and cy = px_of_css t t.my in
+        let cx = View.px v pr x and cy = px_of_css t t.ptr.y in
         let cx_in = cx >= 0. && cx <= pw in
         C2d.stroke_style c s.s_crosshair;
         C2d.line_width c d;
@@ -1653,30 +1642,6 @@ let resize_panes t ~above dy =
 
 let set_cursor t c = Jsx.style (ui_layer t) "cursor" c
 
-let record_sample t ts x =
-  let k = t.sample_i land 7 in
-  t.samples_t.(k) <- ts;
-  t.samples_x.(k) <- x;
-  t.sample_i <- t.sample_i + 1
-
-(* Average velocity over the last ~80 ms of movement. *)
-let release_velocity t now =
-  let n = Int.min 8 t.sample_i in
-  if n < 2 then 0.
-  else begin
-    let last = (t.sample_i - 1) land 7 in
-    if now -. t.samples_t.(last) > 60. then 0.
-    else begin
-      let best = ref last in
-      for j = 1 to n - 1 do
-        let k = (t.sample_i - 1 - j) land 7 in
-        if t.samples_t.(last) -. t.samples_t.(k) <= 80. then best := k
-      done;
-      let dt = t.samples_t.(last) -. t.samples_t.(!best) in
-      if dt < 8. then 0. else (t.samples_x.(last) -. t.samples_x.(!best)) /. dt
-    end
-  end
-
 (* ---- Drawing interaction ---- *)
 
 let in_price t y_css =
@@ -1721,18 +1686,11 @@ let reset_view t = Model.show_last t.model t.default_bars
 
 let install_input t =
   let ui = ui_layer t in
-  let pos e =
-    let r = Jsx.call ui "getBoundingClientRect" [||] in
-    (Jsx.fl e "clientX" -. Jsx.fl r "left", Jsx.fl e "clientY" -. Jsx.fl r "top")
-  in
+  let pos e = Pointer.pos ui e in
   Jsx.listen ui "pointerdown" (fun e ->
       let x, y = pos e in
       ignore (Jsx.call ui "setPointerCapture" [| Jsx.get e "pointerId" |]);
-      t.vel <- 0.;
-      t.mx <- x;
-      t.my <- y;
-      t.sample_i <- 0;
-      record_sample t (Jsx.now ()) x;
+      Pointer.press t.ptr x y;
       (match region t x y with
       | `Plot when in_price t y && (Option.is_some t.tool || Option.is_some t.placing) -> place t x y
       | `Plot -> (
@@ -1757,13 +1715,13 @@ let install_input t =
       request t);
   Jsx.listen ui "pointermove" (fun e ->
       let x, y = pos e in
-      t.mx <- x;
-      t.my <- y;
+      t.ptr.x <- x;
+      t.ptr.y <- y;
       let plot = Model.plot t.model in
       (match t.drag with
       | No_drag ->
           let r = region t x y in
-          t.hover <- in_plot r;
+          t.ptr.hover <- in_plot r;
           (match t.placing with Some d -> Drawing.set d.b (point_at t x y) | None -> ());
           set_cursor t
             (match r with
@@ -1786,7 +1744,7 @@ let install_input t =
           r.ly <- y;
           Frame.mark t.fr dirty_geom
       | Pan p ->
-          record_sample t (Jsx.now ()) x;
+          Pointer.record t.ptr x;
           Model.pan_px t.model ((x -. p.lx) *. t.surface.dpr);
           if not (Model.autoscale t.model) then Model.pan_y_px t.model ((y -. p.ly) *. t.surface.dpr);
           p.lx <- x;
@@ -1804,18 +1762,13 @@ let install_input t =
       request t);
   let up e =
     (match t.drag with
-    | Pan _ ->
-        let v = release_velocity t (Jsx.now ()) in
-        if Float.abs v > 0.15 then begin
-          t.vel <- v;
-          t.last_ts <- Jsx.now ()
-        end
+    | Pan _ -> Pointer.release t.ptr
     | Move _ -> t.on_drawings ()
     | _ -> ());
     t.drag <- No_drag;
     let x, y = pos e in
-    t.hover <- in_plot (region t x y);
-    set_cursor t (if t.hover then "crosshair" else "default");
+    t.ptr.hover <- in_plot (region t x y);
+    set_cursor t (if t.ptr.hover then "crosshair" else "default");
     Frame.mark t.fr dirty_ui;
     request t
   in
@@ -1823,16 +1776,15 @@ let install_input t =
   Jsx.listen ui "pointercancel" up;
   Jsx.listen ui "pointerleave" (fun _ ->
       if (match t.drag with No_drag -> true | _ -> false) then begin
-        t.hover <- false;
+        t.ptr.hover <- false;
         Frame.mark t.fr dirty_ui;
         request t
       end);
   Jsx.listen ~passive:false ui "wheel" (fun e ->
       ignore (Jsx.call e "preventDefault" [||]);
       let x, _ = pos e in
-      let scale = match Jsx.to_int (Jsx.get e "deltaMode") with 1 -> 16. | 2 -> t.surface.css_h | _ -> 1. in
-      let dx = Jsx.fl e "deltaX" *. scale and dy = Jsx.fl e "deltaY" *. scale in
-      t.vel <- 0.;
+      let dx, dy = Pointer.wheel_delta e ~page:t.surface.css_h in
+      t.ptr.vel <- 0.;
       if Jsx.to_bool (Jsx.get e "ctrlKey") then
         Model.zoom_x_at t.model ~px:(x *. t.surface.dpr) ~factor:(exp (dy *. 0.012))
       else if Float.abs dx > Float.abs dy then Model.pan_px t.model (-.dx *. t.surface.dpr)
@@ -1849,10 +1801,10 @@ let install_input t =
       | `Corner _ -> ()
       | _ -> if not drawing then reset_view t);
       invalidate t);
-  Jsx.listen ~passive:false t.surface.root "keydown" (fun e ->
+  Pointer.on_key t.surface.root (fun key ->
       let w = (Model.plot t.model).width in
       let handled =
-        match Jsx.to_string (Jsx.get e "key") with
+        match key with
         | "ArrowLeft" -> Model.pan_px t.model (w *. 0.1); true
         | "ArrowRight" -> Model.pan_px t.model (-.w *. 0.1); true
         | "ArrowUp" | "+" | "=" -> Model.zoom_x_at t.model ~px:w ~factor:0.8; true
@@ -1868,10 +1820,8 @@ let install_input t =
             true
         | _ -> false
       in
-      if handled then begin
-        ignore (Jsx.call e "preventDefault" [||]);
-        invalidate t
-      end);
+      if handled then invalidate t;
+      handled);
   Surface.on_resize t.surface (fun () -> layout t)
 
 (* ---- Public API ---- *)
@@ -1906,9 +1856,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       y_ticks = { Ticks.step = nan; decimals = 0; values = [||] }; y_labels = [||];
       y_pos = [||]; y_base = nan; price_dec = 2;
       fr = Frame.create (); animating = false;
-      mx = 0.; my = 0.; hover = false; drag = No_drag;
-      samples_t = Array.make 8 0.; samples_x = Array.make 8 0.; sample_i = 0; vel = 0.;
-      last_ts = 0.;
+      ptr = Pointer.create (); drag = No_drag;
       stats = { work = mk (); geom = mk (); series = mk (); axes = mk (); overlay = mk ();
                 interval = mk () };
       prev_frame = 0.; default_bars;
@@ -2168,9 +2116,9 @@ let add_driver t f = Frame.add_driver t.fr (fun ts -> f t ts)
 let render_now t = Frame.draw_now t.fr (Jsx.now ())
 
 let set_pointer t ~x ~y ~hover =
-  t.mx <- x;
-  t.my <- y;
-  t.hover <- hover;
+  t.ptr.x <- x;
+  t.ptr.y <- y;
+  t.ptr.hover <- hover;
   Frame.mark t.fr dirty_ui;
   request t
 
