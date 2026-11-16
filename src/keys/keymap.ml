@@ -61,9 +61,25 @@ let chord mods = function
   | Char s -> { mods = mods land lnot Bit.shift; key = s }
   | Named k -> { mods; key = k }
 
-let key ?(ctrl = false) ?(alt = false) ?(shift = false) ?(meta = false) s =
+(* A physical key's letter or digit: "KeyK" -> "k", "Digit1" -> "1". *)
+let physical code =
+  let n = String.length code in
+  let tail p = if n = String.length p + 1 && String.starts_with ~prefix:p code then Some code.[n - 1] else None in
+  match (tail "Key", tail "Digit") with
+  | Some c, _ when c >= 'A' && c <= 'Z' -> Some (String.make 1 (Char.lowercase_ascii c))
+  | _, Some c when c >= '0' && c <= '9' -> Some (String.make 1 c)
+  | _ -> None
+
+(* What a layout made of a key rather than the key: a character outside
+   ASCII (Option-k is "˚" on a Mac, Ctrl-с on a Russian layout), or a
+   dead key. *)
+let layout_made s =
+  match name_of s with Some (Letter _ | Named _) -> false | Some (Char c) -> Char.code c.[0] > 127 | None -> true
+
+let key ?(ctrl = false) ?(alt = false) ?(shift = false) ?(meta = false) ?code s =
   let bit on b = if on then b else 0 in
   let mods = bit ctrl Bit.ctrl lor bit alt Bit.alt lor bit shift Bit.shift lor bit meta Bit.meta in
+  let s = if (ctrl || alt || meta) && layout_made s then Option.value (Option.bind code physical) ~default:s else s in
   Option.map (chord mods) (name_of s)
 
 (* ---- Parsing and printing ---- *)
@@ -90,6 +106,7 @@ let parse_chord p =
   let others = Bit.(ctrl lor alt lor meta lor mod_) in
   match (List.fold_left add (Some 0) mod_names, name_of k) with
   | Some m, Some (Letter (_, true) as l) when m land others = 0 -> Some (chord (m lor Bit.shift) l)
+  | Some m, Some (Char _) when has m Bit.shift -> None  (* Shift-1 is "!" on one layout, "+" on another *)
   | Some m, Some n -> Some (chord m n)
   | _ -> None
 
@@ -100,6 +117,18 @@ let words s =
 let parse s =
   let cons w acc = Option.bind acc (fun l -> Option.map (fun c -> c :: l) (parse_chord w)) in
   match words s with [] -> None | ws -> List.fold_right cons ws (Some [])
+
+let parse_exn s = match parse s with Some k -> k | None -> invalid_arg ("Keymap.parse_exn: " ^ s)
+
+type modifier = Mod | Ctrl | Alt | Shift | Meta
+
+let modifiers c =
+  let bits = Bit.[ (mod_, Mod); (ctrl, Ctrl); (alt, Alt); (shift, Shift); (meta, Meta) ] in
+  List.filter_map (fun (b, m) -> if has c.mods b then Some m else None) bits
+
+let key_name c = c.key
+let is_named k = List.exists (String.equal k) named || fkey k > 0
+let printable c = c.mods land Bit.(ctrl lor alt lor meta lor mod_) = 0 && (String.equal c.key "Space" || not (is_named c.key))
 
 let chord_to_string ?platform c =
   let shifted_letter = c.mods = Bit.shift && is_letter c.key.[0] && String.length c.key = 1 in
@@ -127,61 +156,57 @@ let equal a b = List.compare_lengths a b = 0 && starts a b
 
 (* ---- Tables ---- *)
 
-type 'a binding = { keys : seq; action : 'a; scope : string }
+type origin = Default | Override | Replaced
+type binding = { keys : seq; action : string; scope : string; origin : origin }
 
-type 'a t = {
+type t = {
   platform : platform;
   timeout : float;
-  name : 'a -> string;
-  mutable defaults : 'a binding list;
-  mutable overrides : (string * string * seq list) list;  (* scope, name, keys as written *)
-  mutable effective : 'a binding list option;  (* defaults with overrides applied; None when stale *)
+  mutable defaults : binding list;
+  mutable overrides : (string * string * seq list) list;  (* scope, action, keys as written *)
+  mutable all : binding list option;  (* defaults marked, then overrides; None when stale *)
   mutable typed : seq;
   mutable last : float;
 }
 
-let create ?(platform = Other) ?(timeout = 1.0) ~name () =
-  { platform; timeout; name; defaults = []; overrides = []; effective = None; typed = []; last = 0. }
+let create ?(platform = Other) ~timeout () =
+  { platform; timeout; defaults = []; overrides = []; all = None; typed = []; last = 0. }
 
 let check what s =
   if String.exists (fun c -> c = ' ' || c = '\t' || c = '\n') s || String.equal s "*" then
     invalid_arg ("Keymap: bad " ^ what ^ ": " ^ s)
 
-let named_as t name b = String.equal (t.name b.action) name
 let resolved t keys = List.map (resolve t.platform) keys
 
 let bind t ?(scope = "") keys action =
   check "scope" scope;
   (match keys with [] -> invalid_arg "Keymap.bind: no keys" | _ -> ());
-  t.defaults <- t.defaults @ [ { keys = resolved t keys; action; scope } ];
-  t.effective <- None
+  t.defaults <- t.defaults @ [ { keys = resolved t keys; action; scope; origin = Default } ];
+  t.all <- None
 
-let unbind t name =
-  t.defaults <- List.filter (fun b -> not (named_as t name b)) t.defaults;
-  t.effective <- None
+let unbind t action =
+  t.defaults <- List.filter (fun b -> not (String.equal b.action action)) t.defaults;
+  t.all <- None
 
-let overridden t b = List.exists (fun (s, n, _) -> String.equal s b.scope && named_as t n b) t.overrides
+let overridden t b = List.exists (fun (s, a, _) -> String.equal s b.scope && String.equal a b.action) t.overrides
+let apply t (scope, action, seqs) = List.map (fun keys -> { keys = resolved t keys; action; scope; origin = Override }) seqs
 
-(* An override's bindings; none until an action of that name is bound. *)
-let apply t (scope, name, seqs) =
-  match List.find_opt (named_as t name) t.defaults with
-  | None -> []
-  | Some b -> List.map (fun keys -> { keys = resolved t keys; action = b.action; scope }) seqs
-
-let effective t =
-  match t.effective with
+let all t =
+  match t.all with
   | Some l -> l
   | None ->
-      let l = List.filter (fun b -> not (overridden t b)) t.defaults @ List.concat_map (apply t) t.overrides in
-      t.effective <- Some l;
+      let mark b = if overridden t b then { b with origin = Replaced } else b in
+      let l = List.map mark t.defaults @ List.concat_map (apply t) t.overrides in
+      t.all <- Some l;
       l
 
-let in_scope t s = List.filter (fun b -> String.equal b.scope s) (effective t)
+let active b = match b.origin with Replaced -> false | Default | Override -> true
+let in_scope t s = List.filter (fun b -> active b && String.equal b.scope s) (all t)
 let stack scope = scope @ [ "" ]
 
 (* ---- Feeding keys ---- *)
 
-type 'a outcome = Fired of 'a | Pending | Unbound
+type outcome = Fired of string | Pending | Unbound
 
 (* The innermost scope with a binding that equals or extends [typed] decides. *)
 let decide t scope typed =
@@ -190,15 +215,15 @@ let decide t scope typed =
   | None -> Unbound
   | Some l -> ( match List.find_opt (fun b -> equal b.keys typed) l with Some b -> Fired b.action | None -> Pending)
 
+let pending t ~now = if now -. t.last <= t.timeout then t.typed else []
+
 let feed t ~scope ~now k =
-  if now -. t.last > t.timeout then t.typed <- [];
-  t.last <- now;
-  let typed = t.typed @ [ resolve t.platform k ] in
+  let typed = pending t ~now @ [ resolve t.platform k ] in
   let o = decide t scope typed in
+  t.last <- now;
   t.typed <- (match o with Pending -> typed | Fired _ | Unbound -> []);
   o
 
-let pending t = t.typed
 let cancel t = t.typed <- []
 
 let bindings t ~scope =
@@ -210,8 +235,8 @@ type conflict =
   | Same of { scope : string; keys : seq; actions : string * string }
   | Prefix of { scope : string; short : seq * string; long : seq * string }
 
-let conflict t a b =
-  let na = t.name a.action and nb = t.name b.action and scope = a.scope in
+let conflict a b =
+  let na = a.action and nb = b.action and scope = a.scope in
   if not (String.equal a.scope b.scope) then None
   else if equal a.keys b.keys then
     if String.equal na nb then None else Some (Same { scope; keys = a.keys; actions = (na, nb) })
@@ -220,8 +245,8 @@ let conflict t a b =
   else None
 
 let conflicts t =
-  let rec pairs = function [] -> [] | b :: rest -> List.filter_map (conflict t b) rest @ pairs rest in
-  pairs (effective t)
+  let rec pairs = function [] -> [] | b :: rest -> List.filter_map (conflict b) rest @ pairs rest in
+  pairs (List.filter active (all t))
 
 (* ---- Terminals ---- *)
 
@@ -256,7 +281,7 @@ let chord_unreachable tty c =
   else if fkey c.key > tty.fkeys then Some "the terminal sends no such F-key"
   else if tty.disambiguate then None
   else if has c.mods Bit.alt && not tty.alt then Some "the terminal doesn't send Alt"
-  else if List.exists (String.equal c.key) named || fkey c.key > 0 then special tty c ~ctrl ~shift
+  else if is_named c.key then special tty c ~ctrl ~shift
   else if ctrl then ctrl_char c.key ~shift
   else None
 
@@ -275,7 +300,7 @@ let override t ?(scope = "") name seqs =
   check "scope" scope;
   check "name" name;
   t.overrides <- upsert t.overrides scope name (fun _ -> seqs);
-  t.effective <- None
+  t.all <- None
 
 let lines (scope, name, seqs) =
   let lhs = (if String.equal scope "" then "*" else scope) ^ " " ^ name ^ " =" in
@@ -302,5 +327,5 @@ let load t text =
   in
   let ov, errs = List.fold_left step ([], []) (List.mapi (fun i l -> (i + 1, l)) (String.split_on_char '\n' text)) in
   t.overrides <- ov;
-  t.effective <- None;
+  t.all <- None;
   List.rev errs

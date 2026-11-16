@@ -2,14 +2,15 @@
 let per_char = 16
 let bonus = 8
 let prefix_bonus = 32
+let max_gap = 6
 
 (* An unplaceable cell: far below any real score, yet safe to add small
    amounts to without overflowing a 32-bit int in JS. *)
 let none = -(1 lsl 28)
 
 type t = {
-  mutable query : Bytes.t;  (* lower case *)
-  mutable m : int;  (* its length, read per candidate: [Bytes.length] takes nine instructions *)
+  mutable query : string;  (* lower case *)
+  mutable m : int;  (* its length, read per candidate: [String.length] takes nine instructions *)
   mutable lo : int array;  (* earliest position each query character can take *)
   mutable hi : int array;  (* latest *)
   mutable pos : int array;  (* the best placement *)
@@ -18,12 +19,12 @@ type t = {
   mutable heap : int array;  (* top k: (score, length, index) triples *)
 }
 
-let create () = { query = Bytes.empty; m = 0; lo = [||]; hi = [||]; pos = [||]; dp = [||]; from = [||]; heap = [||] }
+let create () = { query = ""; m = 0; lo = [||]; hi = [||]; pos = [||]; dp = [||]; from = [||]; heap = [||] }
 let[@inline] lower c = if c >= 'A' && c <= 'Z' then Char.unsafe_chr (Char.code c + 32) else c
 
 let set_query t s =
   let m = String.length s in
-  t.query <- Bytes.init m (fun i -> lower s.[i]);
+  t.query <- String.lowercase_ascii s;
   t.m <- m;
   t.lo <- Array.make m 0;
   t.hi <- Array.make m 0;
@@ -31,7 +32,7 @@ let set_query t s =
 
 (* [q] is the query, passed in rather than read from [t] so that loops hold
    it in a register: a mutable field is reloaded on every access. *)
-let[@inline] hits q c j i = lower (String.unsafe_get c j) = Bytes.unsafe_get q i
+let[@inline] hits q c j i = Char.equal (lower (String.unsafe_get c j)) (String.unsafe_get q i)
 
 (* Character classes by byte, so a word-start test is two loads rather
    than a chain of range tests: 0 other, 1 lower, 2 upper, 3 digit. *)
@@ -82,26 +83,33 @@ let[@zero_alloc] [@inline] first_row t c =
     dp.(j) <- (if hits q c j 0 then per_char + start_bonus c j else none)
   done
 
-(* Row i from row i - 1. [gap] is the best score with character i - 1 at
-   least two places back, already charged for the gap up to j: entering at
-   j - 2 costs 3 (a gap of 1), and each further step costs 1 more. Cells
-   built on [none] stay far below any real score, so they need no checks.
-   This is the inner loop, so it stays one function. *)
+(* Row i from row i - 1. Character i - 1 at least two places back, at k,
+   costs min(g + 2, max_gap) for the gap g = j - 1 - k, and the best such
+   entry is the better of two running maxima: [near], charged g + 2 (it
+   costs 1 more each step), and [far], the best of row i - 1 so far,
+   charged [max_gap]. Cells built on [none] stay far below any real score,
+   so they need no checks. This is the inner loop, so it stays one
+   function. *)
 let[@zero_alloc] next_row t c i =
   let q = t.query and dp = t.dp and from = t.from and n = String.length c in
   let row = i * n and prev = (i - 1) * n and lo = t.lo.(i) in
   let plo = t.lo.(i - 1) and phi = t.hi.(i - 1) in
-  let gap = ref none and gap_from = ref 0 in
+  let near = ref none and near_at = ref 0 and far = ref none and far_at = ref 0 in
   for j = plo + 1 to t.hi.(i) do
     let k = j - 2 in
-    gap := !gap - 1;
-    if k >= plo && k <= phi && dp.(prev + k) - 3 > !gap then (gap := dp.(prev + k) - 3; gap_from := k);
+    near := !near - 1;
+    if k >= plo && k <= phi then begin
+      let d = dp.(prev + k) in
+      if d - 3 > !near then (near := d - 3; near_at := k);
+      if d > !far then (far := d; far_at := k)
+    end;
     if j >= lo then begin
       let follow = if j - 1 <= phi then dp.(prev + j - 1) + bonus else none in
-      let jump = !gap + start_bonus c j in
+      let close = !near >= !far - max_gap in
+      let jump = (if close then !near else !far - max_gap) + start_bonus c j in
       if not (hits q c j i) then dp.(row + j) <- none
       else if follow >= jump then (dp.(row + j) <- per_char + follow; from.(row + j) <- j - 1)
-      else (dp.(row + j) <- per_char + jump; from.(row + j) <- !gap_from)
+      else (dp.(row + j) <- per_char + jump; from.(row + j) <- if close then !near_at else !far_at)
     end
   done
 
@@ -191,12 +199,15 @@ let[@zero_alloc] select t table k =
   !n
 
 let top t ~k table =
-  if 3 * k > Array.length t.heap then t.heap <- Array.make (3 * k) 0;
-  let n = select t table k in
-  let out = Array.make n 0 in
-  for r = n - 1 downto 0 do
-    out.(r) <- t.heap.(2);
-    swap t.heap 0 r;
-    sift_down t.heap r 0
-  done;
-  out
+  if k <= 0 then [||]
+  else begin
+    if 3 * k > Array.length t.heap then t.heap <- Array.make (3 * k) 0;
+    let n = select t table k in
+    let out = Array.make n 0 in
+    for r = n - 1 downto 0 do
+      out.(r) <- t.heap.(2);
+      swap t.heap 0 r;
+      sift_down t.heap r 0
+    done;
+    out
+  end

@@ -1,15 +1,13 @@
-type span = Ms | S | Min | H | D | W | Mo
-type interval = { count : int; span : span }
-type kind = Symbol | Interval | Int | Float | Choice of string array | Text
+type kind =
+  | Symbol
+  | Int
+  | Float
+  | Choice of string array
+  | Text
+  | Word of { what : string; values : string list; valid : string -> bool }
 
 module Value = struct
-  type t =
-    | Symbol of string
-    | Interval of interval
-    | Int of int
-    | Float of float
-    | Choice of string
-    | Text of string
+  type t = Symbol of string | Int of int | Float of float | Choice of string | Text of string | Word of string
 end
 
 type arg = { name : string; kind : kind; default : Value.t option }
@@ -26,31 +24,16 @@ type t = {
 let make ?title ?(args = []) ?(chords = []) ?(scope = "") name run =
   { name; title = Option.value title ~default:name; args; chords; scope; run }
 
-(* ---- Intervals ---- *)
-
-let spans = [ ("ms", Ms); ("s", S); ("m", Min); ("h", H); ("d", D); ("w", W); ("M", Mo) ]
-let common_intervals = [ "1s"; "5s"; "15s"; "1m"; "5m"; "15m"; "30m"; "1h"; "4h"; "1d"; "1w"; "1M" ]
-let is_digit c = c >= '0' && c <= '9'
-
-let interval_of_string s =
-  let d = ref 0 in
-  while !d < String.length s && is_digit s.[!d] do incr d done;
-  let suffix = String.sub s !d (String.length s - !d) in
-  match List.find_map (fun (u, span) -> if String.equal u suffix then Some span else None) spans with
-  | Some span when !d > 0 && !d <= 9 && int_of_string (String.sub s 0 !d) > 0 ->
-      Some { count = int_of_string (String.sub s 0 !d); span }
-  | _ -> None
-
 (* ---- The registry ---- *)
 
 type entry = { cmd : t; mutable used : int  (* the clock when it last ran *) }
 
-(* A list, oldest first: there are hundreds of commands at most, and
+(* A list, newest first: there are thousands of commands at most, and
    Hashtbl links polymorphic compare into the JS bundle. *)
 type registry = {
   mutable entries : entry list;
   mutable clock : int;
-  keymap : string Keymap.t option;
+  keymap : Keymap.t option;
   symbols : (string -> limit:int -> string array) option;
   fz : Fuzzy.t;
 }
@@ -60,13 +43,16 @@ let find r name = List.find_opt (fun e -> String.equal e.cmd.name name) r.entrie
 let is_space c = c = ' ' || c = '\t'
 
 let unregister r name =
-  r.entries <- List.filter (fun e -> not (String.equal e.cmd.name name)) r.entries;
-  Option.iter (fun km -> Keymap.unbind km name) r.keymap
+  if Option.is_some (find r name) then begin
+    r.entries <- List.filter (fun e -> not (String.equal e.cmd.name name)) r.entries;
+    Option.iter (fun km -> Keymap.unbind km name) r.keymap
+  end
 
 let register r (c : t) =
   if String.equal c.name "" || String.exists is_space c.name then invalid_arg ("Command.register: " ^ c.name);
+  let used = match find r c.name with Some e -> e.used | None -> 0 in
   unregister r c.name;
-  r.entries <- r.entries @ [ { cmd = c; used = 0 } ];
+  r.entries <- { cmd = c; used } :: r.entries;
   Option.iter (fun km -> List.iter (fun k -> Keymap.bind km ~scope:c.scope k c.name) c.chords) r.keymap
 
 (* ---- Reading a line ---- *)
@@ -125,13 +111,14 @@ let read r s =
   | None ->
       let completing = match ws with [ _ ] -> Name None | [ w; _ ] -> Name (Some w.text) | _ -> Nothing in
       { found = None; args = []; completing; typing = last ws }
-  | Some (e, ni) when List.length ws - 1 = ni ->
-      { found = Some e; args = []; completing = Name (if ni = 1 then Some (List.hd ws).text else None); typing = last ws }
   | Some (e, ni) ->
-      let args = arg_words s e.cmd ni ws in
+      let args = arg_words s e.cmd ni ws and on_name = List.length ws - 1 = ni in
       let p = List.length args - 1 in
-      let completing = match List.nth_opt e.cmd.args p with Some a -> Arg (p, a) | None -> Nothing in
-      { found = Some e; args; completing; typing = last args }
+      let completing =
+        if on_name then Name (if ni = 1 then Some (List.hd ws).text else None)
+        else match List.nth_opt e.cmd.args p with Some a -> Arg (p, a) | None -> Nothing
+      in
+      { found = Some e; args; completing; typing = last (if on_name then ws else args) }
 
 let parse r s =
   let l = read r s in
@@ -139,67 +126,93 @@ let parse r s =
 
 (* ---- Completion ---- *)
 
-type candidate = { text : string; label : string; hits : int array; keys : Keymap.seq list }
+type value_hit = { text : string; hits : int array }
+type command_hit = { command : t; name_hits : int array; title_hits : int array; keys : Keymap.seq list }
+type completion = { line : parsed; commands : command_hit array; values : value_hit array }
 
-(* Score with the current query, keeping the positions before the next. *)
-let scored fz text =
-  let s = Fuzzy.score fz text in
-  (s, { text; label = text; hits = (if s > 0 then Fuzzy.positions fz else [||]); keys = [] })
+let take n l = Array.of_list (List.filteri (fun i _ -> i < n) l)
+let hits fz text = if Fuzzy.score fz text > 0 then Fuzzy.positions fz else [||]
 
-let values fz typed vs =
+(* Matched characters in the case typed: a tie-break, so 1M beats 1m for "1M". *)
+let same_case typed text hits =
+  let n = ref 0 in
+  Array.iteri (fun i p -> if Char.equal typed.[i] text.[p] then incr n) hits;
+  !n
+
+let value_hit fz typed text =
+  match Fuzzy.score fz text with
+  | 0 -> None
+  | s ->
+      let hits = Fuzzy.positions fz in
+      Some ((s, same_case typed text hits), { text; hits })
+
+let values fz typed limit vs =
   Fuzzy.set_query fz typed;
-  let matches = List.filter (fun (s, _) -> s > 0) (List.map (scored fz) vs) in
-  List.map snd (List.stable_sort (fun (a, _) (b, _) -> Int.compare b a) matches)
+  let better ((s1, c1), _) ((s2, c2), _) = if s1 <> s2 then Int.compare s2 s1 else Int.compare c2 c1 in
+  take limit (List.map snd (List.stable_sort better (List.filter_map (value_hit fz typed) vs)))
 
 (* The caller ranks symbols; this only highlights them. *)
 let symbols r typed limit =
   match r.symbols with
-  | None -> []
+  | None -> [||]
   | Some f ->
       Fuzzy.set_query r.fz typed;
-      List.map (fun s -> snd (scored r.fz s)) (Array.to_list (f typed ~limit))
+      Array.map (fun text -> { text; hits = hits r.fz text }) (f typed ~limit)
 
-let keys_of r scope name =
-  match r.keymap with
-  | None -> []
-  | Some km ->
-      List.filter_map
-        (fun (b : string Keymap.binding) -> if String.equal b.action name then Some b.keys else None)
-        (Keymap.bindings km ~scope)
+(* Commands are scored first and only the winners decorated: positions and
+   keys cost more than a score, and the keymap is read once. *)
+let score fz e = Int.max (Fuzzy.score fz e.cmd.name) (Fuzzy.score fz e.cmd.title)
 
-(* Scored by the better of name and title, and labelled with that one. *)
-let command_candidate r scope e =
-  let sn, by_name = scored r.fz e.cmd.name in
-  let st, by_title = scored r.fz e.cmd.title in
-  let s, c = if st >= sn then (st, by_title) else (sn, by_name) in
-  (s, e.used, { c with text = e.cmd.name; keys = keys_of r scope e.cmd.name })
+let rank (s1, a) (s2, b) =
+  if s1 <> s2 then Int.compare s2 s1 else if a.used <> b.used then Int.compare b.used a.used else String.compare a.cmd.name b.cmd.name
 
-let rank (s1, u1, a) (s2, u2, b) =
-  if s1 <> s2 then Int.compare s2 s1 else if u1 <> u2 then Int.compare u2 u1 else String.compare a.label b.label
+let keys_of bound name =
+  List.filter_map (fun (b : Keymap.binding) -> if String.equal b.action name then Some b.keys else None) bound
 
-let commands r ~scope ~subject typed =
+let decorate r bound e =
+  { command = e.cmd; name_hits = hits r.fz e.cmd.name; title_hits = hits r.fz e.cmd.title; keys = keys_of bound e.cmd.name }
+
+let commands r scope ~subject limit typed =
   Fuzzy.set_query r.fz typed;
-  List.filter (fun e -> (not subject) || symbol_first e.cmd) r.entries
-  |> List.map (command_candidate r scope)
-  |> List.filter (fun (s, _, _) -> s > 0)
-  |> List.sort rank
-  |> List.map (fun (_, _, c) -> c)
+  let scored e = if subject && not (symbol_first e.cmd) then None else match score r.fz e with 0 -> None | s -> Some (s, e) in
+  let winners = take limit (List.sort rank (List.filter_map scored r.entries)) in
+  let bound = match r.keymap with Some km -> Keymap.bindings km ~scope | None -> [] in
+  Array.map (fun (_, e) -> decorate r bound e) winners
 
-let candidates r scope limit (p : parsed) =
-  match p.completing with
-  | Name None when String.equal p.prefix "" -> commands r ~scope ~subject:false ""
-  | Name None -> commands r ~scope ~subject:false p.prefix @ symbols r p.prefix limit
-  | Name (Some _) -> commands r ~scope ~subject:true p.prefix
-  | Arg (_, { kind = Symbol; _ }) -> symbols r p.prefix limit
-  | Arg (_, { kind = Interval; _ }) -> values r.fz p.prefix common_intervals
-  | Arg (_, { kind = Choice cs; _ }) -> values r.fz p.prefix (Array.to_list cs)
-  | Arg (_, { kind = Int | Float | Text; _ }) | Nothing -> []
+let search ?(limit = 20) ?(scope = []) r s = commands r scope ~subject:false limit (String.trim s)
+
+let arg_values r (a : arg) typed limit =
+  match a.kind with
+  | Symbol -> symbols r typed limit
+  | Choice cs -> values r.fz typed limit (Array.to_list cs)
+  | Word w -> values r.fz typed limit w.values
+  | Int | Float | Text -> [||]
 
 let complete ?(limit = 20) ?(scope = []) r s =
-  let p = parse r s in
-  (p, Array.of_list (List.filteri (fun i _ -> i < limit) (candidates r scope limit p)))
+  let line = parse r s in
+  let typed = line.prefix in
+  let commands, values =
+    match line.completing with
+    | Name None -> (commands r scope ~subject:false limit typed, if String.equal typed "" then [||] else symbols r typed limit)
+    | Name (Some _) -> (commands r scope ~subject:true limit typed, [||])
+    | Arg (_, a) -> ([||], arg_values r a typed limit)
+    | Nothing -> ([||], [||])
+  in
+  { line; commands; values }
 
 (* ---- Running ---- *)
+
+(* Plain decimal only: int_of_string also reads 0x10 and 1_000, and
+   float_of_string nan and inf. *)
+let plain extra w =
+  let n = String.length w in
+  let body = if n > 1 && (w.[0] = '-' || w.[0] = '+') then String.sub w 1 (n - 1) else w in
+  let digit c = c >= '0' && c <= '9' in
+  String.exists digit body && String.for_all (fun c -> digit c || String.contains extra c) body
+
+let int_of w = if plain "" w then int_of_string_opt w else None
+let finite f = if Float.is_finite f then Some f else None
+let float_of w = if plain ".eE-+" w then Option.bind (float_of_string_opt w) finite else None
 
 let convert (a : arg) w : (Value.t, string) result =
   let need what = function Some v -> Ok v | None -> Error (a.name ^ ": " ^ w ^ " is not " ^ what) in
@@ -207,10 +220,10 @@ let convert (a : arg) w : (Value.t, string) result =
   match a.kind with
   | Symbol -> Ok (Value.Symbol w)
   | Text -> Ok (Value.Text w)
-  | Interval -> need "an interval" (Option.map (fun i -> Value.Interval i) (interval_of_string w))
-  | Int -> need "an integer" (Option.map (fun i -> Value.Int i) (int_of_string_opt w))
-  | Float -> need "a number" (Option.map (fun f -> Value.Float f) (float_of_string_opt w))
+  | Int -> need "an integer" (Option.map (fun i -> Value.Int i) (int_of w))
+  | Float -> need "a number" (Option.map (fun f -> Value.Float f) (float_of w))
   | Choice cs -> need ("one of " ^ String.concat ", " (Array.to_list cs)) (Option.map (fun c -> Value.Choice c) (Array.find_opt same cs))
+  | Word k -> need k.what (if k.valid w then Some (Value.Word w) else None)
 
 (* One value per argument: from its word, or its default. *)
 let rec arguments (c : t) args ws =

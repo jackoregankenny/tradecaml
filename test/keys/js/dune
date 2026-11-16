@@ -1,0 +1,19 @@
+; keys under js_of_ocaml: what the browser runs. Build the alias
+;   dune build --root . --profile release @test/keys/js/js
+; to compile it, check the bundle links no polymorphic compare or Printf
+; runtime, and run it under Node (32-bit ints, the palette's timings).
+
+(executable
+ (name keys_js)
+ (modes js byte)
+ (libraries tradecaml.keys))
+
+(rule
+ (alias js)
+ (deps keys_js.bc-for-jsoo keys_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o keys_js.pretty.js keys_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' keys_js.pretty.js")
+   (run node keys_js.bc.js))))
