@@ -32,9 +32,15 @@ let push f =
   n_queued := n + 1
 
 let run_drivers f ts =
-  let keep = ref false in
-  f.drivers <- List.filter (fun d -> let k = d ts in keep := !keep || k; k) f.drivers;
-  !keep
+  match f.drivers with
+  | [] -> false
+  | ds ->
+      let keep = ref false in
+      f.drivers <- List.filter (fun d -> let k = d ts in keep := !keep || k; k) ds;
+      !keep
+
+(* [run], wrapped for JS once (see below) rather than every frame. *)
+let run_js = ref Jsx.null
 
 (* Drivers first, so what they change is in this frame's dirty bits; the
    bits are cleared before drawing, so a draw that marks more gets another
@@ -53,7 +59,7 @@ and request f =
     push f;
     if not !pending then begin
       pending := true;
-      Jsx.raf run
+      ignore (Jsx.meth Jsx.global "requestAnimationFrame" [| !run_js |])
     end
   end
 
@@ -74,6 +80,8 @@ and run ts =
   done;
   Option.iter raise !failed
 
+let () = run_js := Jsx.fn1 (fun ts -> run (Jsx.to_float ts))
+
 let mark f bits = f.dirty <- f.dirty lor bits
 
 let invalidate f bits =
@@ -86,7 +94,7 @@ let add_driver f d =
     request f
   end
 
-let driving f = f.drivers <> []
+let driving f = match f.drivers with [] -> false | _ :: _ -> true
 
 let cancel f =
   f.live <- false;

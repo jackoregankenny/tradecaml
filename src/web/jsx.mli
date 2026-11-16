@@ -43,7 +43,6 @@ val fn6 : (t -> t -> t -> t -> t -> t -> t) -> t
 val now : unit -> float
 (** [performance.now()] *)
 
-val raf : (float -> unit) -> unit
 val listen : ?passive:bool -> t -> string -> (t -> unit) -> unit
 val el : string -> t
 val append_child : t -> t -> unit

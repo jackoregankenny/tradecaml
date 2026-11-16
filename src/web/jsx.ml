@@ -48,7 +48,6 @@ let wrap1 (f : t -> unit) = wrap f
 let fn6 (f : t -> t -> t -> t -> t -> t -> t) = wrap_strict 6 f
 let document = get global "document"
 let now () = to_float (meth (get global "performance") "now" [||])
-let raf f = ignore (meth global "requestAnimationFrame" [| fn1 (fun t -> f (to_float t)) |])
 
 let listen ?(passive = true) target ev f =
   ignore (meth target "addEventListener" [| jstr ev; fn1 f; obj [| ("passive", jbool passive) |] |])

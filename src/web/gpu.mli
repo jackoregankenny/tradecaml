@@ -24,14 +24,15 @@ val on_lost : t -> (unit -> unit) -> unit
 val destroy : t -> unit
 (** Free the canvas's buffers and unconfigure it; the device stays. *)
 
-(** {2 Frames} *)
+(** {2 Frames}
 
-type frame
+    The draws below go into the canvas's current frame, between
+    {!begin_frame} and {!end_frame}. *)
 
-val begin_frame : t -> frame
+val begin_frame : t -> unit
 (** Start a frame's single render pass, clearing the canvas. *)
 
-val end_frame : t -> frame -> unit
+val end_frame : t -> unit
 (** End the pass and submit it. *)
 
 type batches = (Float.Array.t -> int -> int -> View.rect -> unit) -> unit
@@ -39,23 +40,23 @@ type batches = (Float.Array.t -> int -> int -> View.rect -> unit) -> unit
     [emit rects first count clip] once per batch, [rects] holding
     {!Candles} rectangles. *)
 
-val rects : ?top:bool -> t -> frame -> colors:Theme.rgba array -> batches -> unit
+val rects : ?top:bool -> t -> colors:Theme.rgba array -> batches -> unit
 (** Every batch of the frame in one buffer, each clipped to its rect,
     coloured by kind from [colors]. Call once a frame, and once more with
     [~top:true] for rectangles over the lines. *)
 
 val line :
-  t -> frame -> color:Theme.rgba -> width:float -> ?fill:Theme.rgba * Theme.rgba -> ?base:float ->
+  t -> color:Theme.rgba -> width:float -> ?fill:Theme.rgba * Theme.rgba -> ?base:float ->
   clip:View.rect -> Float.Array.t -> int -> unit
 (** A {!Lod} polyline of [n] points, [width] px wide, with an optional
     gradient fill (top and bottom colours over [clip]) down to y = [base],
     by default the bottom of [clip]. *)
 
-val bubbles : t -> frame -> colors:Theme.rgba array -> Float.Array.t -> count:int -> clip:View.rect -> unit
+val bubbles : t -> colors:Theme.rgba array -> Float.Array.t -> count:int -> clip:View.rect -> unit
 (** Trade bubbles, [x y r kind] each. *)
 
 val heatmap :
-  t -> frame -> Book.t -> View.t -> View.rect -> k:int -> log:bool -> stops:Theme.rgba array -> unit
+  t -> Book.t -> View.t -> View.rect -> k:int -> log:bool -> stops:Theme.rgba array -> unit
 (** The heatmap over the plot for the view (bars on x), from groups of
     [2^k] bars, coloured along the six [stops]. Columns already on the GPU
     are kept between frames. *)

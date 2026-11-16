@@ -55,6 +55,15 @@ type heat = {
   mutable hstage : Jsx.t;  (* Uint8Array staging for uploads *)
 }
 
+(* The frame being drawn: one record per canvas, refilled each frame. *)
+type frame = {
+  mutable enc : Jsx.t;
+  mutable pass : Jsx.t;
+  mutable w : float;  (* the canvas, device px *)
+  mutable h : float;
+  mutable next_line : int;
+}
+
 (* One device and one set of pipelines for the page; a context and buffers
    per canvas. *)
 type device = {
@@ -81,9 +90,8 @@ and t = {
   rects_top : stream;  (* rectangles over the lines (markers) *)
   bubbles : stream;
   heat : heat;
+  f : frame;
 }
-
-type frame = { enc : Jsx.t; pass : Jsx.t; w : float; h : float; mutable next_line : int }
 
 let heat_slots = 2048
 
@@ -235,7 +243,8 @@ let create canvas (k : (t, string) result -> unit) =
         configure ctx d;
         let t =
           { canvas; d; ctx; on_lost = ignore; lines = [||]; rects = new_stream d; rects_top = new_stream d;
-            bubbles = new_stream d; heat = new_heat d }
+            bubbles = new_stream d; heat = new_heat d;
+            f = { enc = Jsx.null; pass = Jsx.null; w = 0.; h = 0.; next_line = 0 } }
         in
         grow d t.rects 4096;
         d.users <- t :: d.users;
@@ -293,19 +302,21 @@ let write_palette t (st : stream) f (colors : Theme.rgba array) =
 (* ---- Frames ---- *)
 
 let begin_frame t =
-  let enc = Jsx.call t.d.gpu "createCommandEncoder" [||] in
+  let f = t.f in
   let view = Jsx.call (Jsx.call t.ctx "getCurrentTexture" [||]) "createView" [||] in
-  let pass =
-    Jsx.call enc "beginRenderPass"
+  f.enc <- Jsx.call t.d.gpu "createCommandEncoder" [||];
+  f.pass <-
+    Jsx.call f.enc "beginRenderPass"
       [| o [| ("colorAttachments", Jsx.arr [|
            o [| ("view", view); ("loadOp", s "clear"); ("storeOp", s "store");
-                ("clearValue", o [| ("r", i 0); ("g", i 0); ("b", i 0); ("a", i 0) |]) |] |]) |] |]
-  in
-  { enc; pass; w = Jsx.fl t.canvas "width"; h = Jsx.fl t.canvas "height"; next_line = 0 }
+                ("clearValue", o [| ("r", i 0); ("g", i 0); ("b", i 0); ("a", i 0) |]) |] |]) |] |];
+  f.w <- Jsx.fl t.canvas "width";
+  f.h <- Jsx.fl t.canvas "height";
+  f.next_line <- 0
 
-let end_frame t f =
-  ignore (Jsx.call f.pass "end" [||]);
-  ignore (Jsx.call t.d.queue "submit" [| Jsx.arr [| Jsx.call f.enc "finish" [||] |] |])
+let end_frame t =
+  ignore (Jsx.call t.f.pass "end" [||]);
+  ignore (Jsx.call t.d.queue "submit" [| Jsx.arr [| Jsx.call t.f.enc "finish" [||] |] |])
 
 (* Restrict drawing to [r] (device px); false when it is empty on screen. *)
 let scissor f (r : View.rect) =
@@ -351,8 +362,8 @@ let draw_batches f (batches : batches) =
       if count > 0 && scissor f clip then draw f ~vertices:6 ~instances:count ~first:!first;
       first := !first + count)
 
-let rects ?(top = false) t f ~colors (batches : batches) =
-  let st = if top then t.rects_top else t.rects in
+let rects ?(top = false) t ~colors (batches : batches) =
+  let f = t.f and st = if top then t.rects_top else t.rects in
   let n = batch_total batches * Tradecaml.Candles.stride in
   if n > 0 then begin
     write_palette t st f colors;
@@ -388,8 +399,9 @@ let line_uniforms u f ~color ~width ~top ~bottom ~base (clip : View.rect) =
   fset u 18 (clip.left +. clip.width);
   fset u 19 (clip.top +. clip.height)
 
-let line t f ~color ~width ?fill ?base ~(clip : View.rect) pts n =
+let line t ~color ~width ?fill ?base ~(clip : View.rect) pts n =
   if n >= 2 then begin
+    let f = t.f in
     let st = line_stream t f in
     let top, bottom = match fill with Some (a, b) -> (a, b) | None -> (transparent, transparent) in
     let base = match base with Some b -> b | None -> clip.top +. clip.height in
@@ -408,9 +420,9 @@ let line t f ~color ~width ?fill ?base ~(clip : View.rect) pts n =
 
 (* ---- Bubbles ---- *)
 
-let bubbles t f ~colors bs ~count ~clip =
+let bubbles t ~colors bs ~count ~clip =
   if count > 0 then begin
-    let st = t.bubbles in
+    let f = t.f and st = t.bubbles in
     write_palette t st f colors;
     upload t st bs (count * 4);
     if scissor f clip then begin
@@ -507,7 +519,8 @@ let heat_uniforms u f book (v : View.t) (plot : View.rect) ~k ~log ~stops =
   set 17 (if log then 1. else 0.); int 18 heat_slots; set 19 0.;
   Array.iteri (fun m c -> set_color u (20 + (4 * m)) c) stops
 
-let heatmap t f book (v : View.t) (plot : View.rect) ~k ~log ~stops =
+let heatmap t book (v : View.t) (plot : View.rect) ~k ~log ~stops =
+  let f = t.f in
   let n = Book.length book and org = Book.origin book in
   let i0 = Int.max (Book.first book) (int_of_float (Float.floor v.x0)) in
   let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
