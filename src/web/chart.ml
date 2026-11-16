@@ -1217,6 +1217,7 @@ and draw_bg t =
 and draw_footprint t =
   match Model.data t.model with
   | Model.Line _ -> ()
+  | Model.Bars b when Bars.length b = 0 -> ()  (* a feed's first page hasn't arrived *)
   | Model.Bars b ->
       let c = t.bg_ctx and s = t.style and m = t.model and d = t.dpr and fp = t.footprint in
       let v = Model.view m and pr = Model.plot m in

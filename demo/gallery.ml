@@ -1,0 +1,129 @@
+(* The gallery: one live section per library, on real BTC/USDT from
+   Binance's public market data (see Binance). Each section's stat line
+   reads the engine as it runs. *)
+
+open Tradecaml
+open Tradecaml_web
+
+let by_id id = Jsx.call Jsx.document "getElementById" [| Jsx.str id |]
+let set_text e s = Jsx.set e "textContent" (Jsx.str s)
+let count n = Text.number ~decimals:0 (float_of_int n)
+let ms v = Text.fixed 3 v
+
+let theme =
+  let mq = Jsx.call Jsx.window "matchMedia" [| Jsx.str "(prefers-color-scheme: dark)" |] in
+  if Jsx.to_bool (Jsx.get mq "matches") then Theme.dark else Theme.light
+
+let symbol = "BTCUSDT"
+
+(* Stat lines, refreshed off the frame path. *)
+let stats = ref []
+let stat id f = stats := (by_id (id ^ "-stat"), f) :: !stats
+
+let candles ?(feed = Binance.feed ()) ?visible_bars ~interval id =
+  let c =
+    Chart.create_candles ~theme ?visible_bars ~name:(symbol ^ " · " ^ Interval.label interval)
+      ~parent:(by_id id) (Bars.create ())
+  in
+  Chart.connect c feed ~symbol ~interval;
+  c
+
+let work c = (Stats.summary (Chart.stats c).work).p50
+
+(* colstore, downsample, engine: candles from paged history plus live
+   trades; zoomed out, bars merge into groups that are cached per level. *)
+let section_candles () =
+  let c = candles ~interval:(Interval.Minutes 1) "candles" in
+  stat "candles" (fun () ->
+      let m = Chart.model c and o = Model.candles (Chart.model c) in
+      count (Model.length m) ^ " bars loaded (scroll left for more) · " ^ count (Candles.visible o)
+      ^ " visible · " ^ count (Candles.drawn o) ^ " candles drawn"
+      ^ (if Candles.group o > 1 then " (×" ^ string_of_int (Candles.group o) ^ " merged)" else "")
+      ^ " · frame work " ^ ms (work c) ^ " ms")
+
+(* ta: built-in studies run on the kernels, and a study of your own is a few
+   kernel calls. *)
+let atr p =
+  Indicator.Custom
+    { name = "ATR " ^ string_of_int p; outputs = [| ("ATR", Indicator.Line) |]; hidden = 1;
+      overlay = false; range = None; levels = [||]; warmup = p;
+      compute =
+        (fun b ~outs ~hidden ~from ~n ->
+          Kernel.true_range ~high:(Bars.unsafe_high b) ~low:(Bars.unsafe_low b)
+            ~close:(Bars.unsafe_close b) ~dst:hidden.(0) ~from ~n;
+          Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n) }
+
+let section_studies () =
+  let c = candles ~interval:(Interval.Minutes 5) "studies" in
+  List.iter (fun s -> ignore (Chart.add_indicator c s)) [ Indicator.Bollinger (20, 2.); Vwap; atr 14 ];
+  stat "studies" (fun () ->
+      String.concat " · " (List.map Indicator.name (Chart.indicators c))
+      ^ " · recomputed per tick from the bar that changed · frame work " ^ ms (work c) ^ " ms")
+
+(* engine Track: the live trades as dots by aggressor side, and the running
+   buy minus sell volume, placed inside the bars that hold their times. *)
+let section_tracks () =
+  let buys = Track.create ~name:"Buy aggressor" ~overlay:true Track.Buys in
+  let sells = Track.create ~name:"Sell aggressor" ~overlay:true Track.Sells in
+  let cvd = Track.create ~name:"Cumulative volume delta" ~overlay:false Track.Line in
+  let delta = ref 0. and trades = ref 0 in
+  let on_trade ~time ~price ~qty ~buy =
+    Track.add (if buy then buys else sells) ~time price;
+    delta := !delta +. (if buy then qty else -.qty);
+    Track.add cvd ~time !delta;
+    incr trades
+  in
+  let c = candles ~feed:(Binance.feed ~on_trade ()) ~visible_bars:24 ~interval:(Interval.Minutes 1) "tracks" in
+  List.iter (Chart.add_track c) [ buys; sells; cvd ];
+  stat "tracks" (fun () ->
+      count !trades ^ " live trades since load · delta " ^ Text.fixed 4 !delta ^ " BTC · frame work "
+      ^ ms (work c) ^ " ms")
+
+(* market Footprint: volume at each price inside the bar, split by side. *)
+let section_footprint () =
+  let c = candles ~visible_bars:8 ~interval:(Interval.Minutes 1) "footprint" in
+  Chart.set_chart_style c Style.Footprint;
+  stat "footprint" (fun () ->
+      "live trades sorted into price rows by the tick rule; older bars' rows are synthetic (no trade history) · frame work "
+      ^ ms (work c) ^ " ms")
+
+(* engine Sessions: volume at price per day, with the value area and POC. *)
+let section_sessions () =
+  let c = candles ~interval:(Interval.Minutes 5) "sessions" in
+  Chart.set_chart_style c Style.Svp;
+  stat "sessions" (fun () ->
+      count (Model.length (Chart.model c)) ^ " five-minute bars · one profile per UTC day · frame work "
+      ^ ms (work c) ^ " ms")
+
+(* downsample Lod: a long line reduced to at most four vertices per pixel
+   column (first, min, max, last), which draws the same as every point. *)
+let section_lines () =
+  (* A line chart needs its points up front: create it when they arrive. *)
+  let chart = ref None in
+  Binance.history ~symbol ~interval:(Interval.Minutes 1) ~before:infinity ~count:20_000 (fun b ->
+      let line = Series.create () in
+      for i = 0 to Bars.length b - 1 do Series.append line (Bars.time b i) (Bars.close b i) done;
+      let c = Chart.create ~theme ~name:(symbol ^ " · closes") ~parent:(by_id "lines") line in
+      Chart.fit c;
+      chart := Some c);
+  stat "lines" (fun () ->
+      match !chart with
+      | None -> "loading 20,000 one-minute closes (20 requests)…"
+      | Some c ->
+          let lod = Model.lod (Chart.model c) in
+          count (Model.length (Chart.model c)) ^ " one-minute closes · " ^ count (Lod.visible lod)
+          ^ " visible → " ^ count (Lod.length lod) ^ " vertices drawn"
+          ^ (if Lod.reduced lod then " (M4)" else "")
+          ^ " · frame work " ^ ms (work c) ^ " ms")
+
+let () =
+  Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
+  section_candles ();
+  section_studies ();
+  section_tracks ();
+  section_footprint ();
+  section_sessions ();
+  section_lines ();
+  ignore
+    (Jsx.call Jsx.window "setInterval"
+       [| Jsx.fn0 (fun () -> List.iter (fun (el, f) -> set_text el (f ())) !stats); Jsx.int 500 |])

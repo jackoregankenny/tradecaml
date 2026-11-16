@@ -1,5 +1,5 @@
-(executable
- (name main)
+(executables
+ (names main gallery)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
  (libraries tradecaml tradecaml_web))
@@ -7,5 +7,5 @@
 
 (rule
  (alias demo)
- (deps index.html main.bc.js)
+ (deps index.html main.bc.js gallery.html gallery.bc.js)
  (action (progn)))
