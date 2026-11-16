@@ -6,9 +6,11 @@
     so it can be taken out of its old groups after the caller has already
     overwritten it in the source.
 
-    Sums are undone by subtraction; min, max and last can't be. When the
-    extreme row leaves, the group is marked dirty and {!settle} recomputes
-    them from its rows when next read. *)
+    Sums are compensated, so taking a large value out gives back the small
+    ones exactly. Min, max and last are exact until the extreme row leaves
+    and nothing at least as extreme replaces it; then the group is
+    {!stale}, as it is after more removals than it has rows or after an
+    infinite value leaves, and {!settle} recomputes it from its rows. *)
 
 type t
 
@@ -16,18 +18,15 @@ val create : Schema.column array -> t
 
 val configure : t -> Schema.agg option array -> unit
 (** One aggregate (or none) per column. Drops every value: re-add rows.
-    @raise Invalid_argument for [Sum], [Mean], [Min], [Max] or a non-numeric
-    [Wmean] on a text column ([Count] and [Last] fit any). *)
+    @raise Invalid_argument for one that doesn't fit ({!Schema.agg_fits}). *)
 
 val agg : t -> int -> Schema.agg option
-
-val columns : t -> int array
-(** The aggregated columns, in order. *)
 
 val iter_inputs : t -> (int -> unit) -> unit
 (** The columns aggregates read: aggregated ones and weights. *)
 
 val reserve : t -> rows:int -> groups:int -> unit
+
 val clear : t -> int -> unit
 (** Group [g] back to no rows. *)
 
@@ -43,11 +42,13 @@ val remove : t -> int -> int -> unit
 
 (** {2 Reading} *)
 
-val dirty : t -> int -> bool
+val stale : t -> int -> count:int -> bool
+(** Whether group [g], with [count] rows, must be settled before reading
+    an aggregate it shows. *)
 
 val settle : t -> int -> ((int -> unit) -> unit) -> unit
-(** [settle t g iter]: recompute [g]'s min, max and last from its rows,
-    which [iter f] calls [f] on. *)
+(** [settle t g iter]: recompute [g] from its rows, which [iter f] calls
+    [f] on. *)
 
 val value : t -> Source.t -> group:int -> col:int -> count:int -> float
 (** A settled group's aggregate for a column ([count]: its passing rows);

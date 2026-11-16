@@ -16,21 +16,24 @@
       unless a group above is collapsed. Taking it out undoes this. *)
 
 type order = Oldest_first | Newest_first
-type format = Tsv | Csv
+
+type view = {
+  filters : Schema.pred option array;
+  search : string;
+  sort : (int * Schema.dir) list;
+  groups : int list;
+  aggs : Schema.agg option array;
+}
 
 type t = {
   cols : Schema.column array;
   src : Source.t;
-  win : bool;
   newest : bool;
   entries : Entries.t;
   groups : Groups.t;
   aggs : Aggs.t;
   filter_ : Filter.t;
   order : Order.t;
-  cols_layout : Layout.t;
-  flash : Flash.t;
-  selection : Selection.t;
   mutable known : int; (* rows placed *)
   mutable pass : int array; (* row -> 1 if it passed when placed *)
   mutable leaf : int array; (* row -> its innermost group *)
@@ -41,17 +44,15 @@ type t = {
   mutable top_ : int;
   mutable height : int;
   mutable follow_ : bool;
-  mutable current_ : int; (* an entry, or [none] *)
+  mutable epoch : int; (* regroupings: header ids before one mean nothing after *)
 }
 
-let none = max_int
-let layout t = t.cols_layout
-let assoc (c : int) l = List.find_map (fun (k, x) -> if k = c then Some x else None) l
+let columns t = t.cols
+let group_epoch t = t.epoch
 
 let[@zero_alloc] stamp t r =
   t.clock <- t.clock + 1;
   Array.unsafe_set t.ver r t.clock
-
 (* ---- Visibility ---- *)
 
 let[@zero_alloc] row_visible t r =
@@ -171,17 +172,12 @@ let[@zero_alloc] unplace t r =
   Entries.remove t.entries r;
   leave t leaf
 
-(* Growth by half again at least: rare, hence assumed allocation-free. *)
-let[@zero_alloc assume] [@inline never] grow_rows t n =
-  let n = Int.max n (Array.length t.pass * 3 / 2) in
-  let ints a =
-    let b = Array.make n 0 in
-    Array.blit a 0 b 0 (Array.length a);
-    b
-  in
-  t.pass <- ints t.pass;
-  t.leaf <- ints t.leaf;
-  t.ver <- ints t.ver
+(* Growth by half again, through [Grow]. *)
+let[@zero_alloc] [@inline never] grow_rows t n =
+  let n = Grow.next ~have:(Array.length t.pass) ~need:n in
+  t.pass <- Grow.ints_keep t.pass n ~fill:0;
+  t.leaf <- Grow.ints_keep t.leaf n ~fill:0;
+  t.ver <- Grow.ints_keep t.ver n ~fill:0
 
 let[@zero_alloc] reserve_rows t n =
   if n > Array.length t.pass then grow_rows t n;
@@ -190,44 +186,40 @@ let[@zero_alloc] reserve_rows t n =
 
 let[@zero_alloc] appended t =
   let n = Source.length t.src in
-  if t.win then t.known <- n
-  else begin
-    reserve_rows t n;
-    while t.known < n do
-      t.known <- t.known + 1;
-      place t (t.known - 1)
-    done
-  end
+  reserve_rows t n;
+  while t.known < n do
+    t.known <- t.known + 1;
+    place t (t.known - 1)
+  done
 
 let[@zero_alloc] changed t r =
-  if (not t.win) && r >= 0 && r < t.known then begin
+  if r >= 0 && r < t.known then begin
     unplace t r;
     place t r
   end
 
 (* A write re-places its row only if the field decides placement. *)
-let[@zero_alloc] after_write t r used = if (not t.win) && r < t.known then if used then changed t r else stamp t r
+let[@zero_alloc] after_write t r used = if r < t.known then if used then changed t r else stamp t r
 
-let[@zero_alloc] set_num t ~row ~col v ~now =
+(* Writing the value a cell already holds does nothing: feeds repeat. *)
+let[@zero_alloc] set_num t ~row ~col v =
   match (Array.unsafe_get t.cols col).field with
   | Str _ -> invalid_arg "Datatable.set_num: a text column"
   | Num f ->
-      let old = Source.num t.src f row and x = Float_u.to_float v in
-      Source.set_num t.src ~row ~field:f x;
-      if not (Value.num_eq old x) then Flash.record t.flash ~row ~col ~dir:(Value.num_cmp 1 x old) now;
-      after_write t row (Array.unsafe_get t.num_used f)
+      let x = Float_u.to_float v in
+      if not (Value.num_eq (Source.num t.src f row) x) then begin
+        Source.set_num t.src ~row ~field:f x;
+        after_write t row (Array.unsafe_get t.num_used f)
+      end
 
-let[@zero_alloc] set_text t ~row ~col v ~now =
+let[@zero_alloc] set_text t ~row ~col v =
   match (Array.unsafe_get t.cols col).field with
   | Num _ -> invalid_arg "Datatable.set_text: a numeric column"
   | Str f ->
-      let old = Source.text t.src f row in
-      Source.set_text t.src ~row ~field:f v;
-      if not (Value.text_eq old v) then Flash.record t.flash ~row ~col ~dir:0 now;
-      after_write t row (Array.unsafe_get t.str_used f)
-
-let changed_at t ~row ~col = Flash.time t.flash ~row ~col
-let change_dir t ~row ~col = Flash.dir t.flash ~row ~col
+      if not (Value.text_eq (Source.text t.src f row) v) then begin
+        Source.set_text t.src ~row ~field:f v;
+        after_write t row (Array.unsafe_get t.str_used f)
+      end
 
 (* ---- Rebuilding: the slow paths behind view changes ---- *)
 
@@ -261,9 +253,10 @@ let resort t =
   Array.stable_sort (cmp t) es;
   Entries.load t.entries es
 
-(* Groups from scratch, then every entry sorted. Collapsed state goes with
-   the old groups. *)
+(* Groups from scratch, then every entry sorted. Collapsed state and
+   header ids go with the old groups. *)
 let regroup t =
+  t.epoch <- t.epoch + 1;
   Groups.reset t.groups (Order.level_fields t.order);
   for r = 0 to t.known - 1 do
     t.leaf.(r) <- join t r false
@@ -275,15 +268,9 @@ let regroup t =
   Entries.load t.entries es;
   Entries.recount t.entries (visible t)
 
-(* A windowed source isn't held, so nothing can be filtered or sorted
-   here: drop its cache and ask for the screen again. *)
 let rebuild t how =
   note_inputs t;
-  if t.win then begin
-    Source.invalidate t.src;
-    Source.want t.src ~lo:(t.top_ - t.height) ~hi:(t.top_ + (2 * t.height))
-  end
-  else how t
+  how t
 
 let refresh t =
   for r = 0 to t.known - 1 do
@@ -294,24 +281,27 @@ let refresh t =
 
 (* ---- Creation and view state ---- *)
 
-let create ?(order = Oldest_first) cols src =
+let check_names cols =
+  Array.iteri
+    (fun i (c : Schema.column) ->
+      for j = 0 to i - 1 do
+        if String.equal cols.(j).Schema.name c.name then invalid_arg ("Datatable.create: two columns " ^ c.name)
+      done)
+    cols
+
+let create ?(order = Oldest_first) ?(block = 64) cols src =
+  check_names cols;
   Array.iter (Schema.check ~nums:(Source.nums src) ~texts:(Source.texts src)) cols;
   let newest = match order with Newest_first -> true | Oldest_first -> false in
   let t =
-    { cols; src; win = Source.is_windowed src; newest; entries = Entries.create (); groups = Groups.create src;
-      aggs = Aggs.create cols; filter_ = Filter.create cols; order = Order.create cols ~newest;
-      cols_layout = Layout.create cols; flash = Flash.create (Array.length cols); selection = Selection.create ();
-      known = 0; pass = [||]; leaf = [||]; ver = [||]; clock = 0; num_used = Array.make (Source.nums src) false;
-      str_used = Array.make (Source.texts src) false; top_ = 0; height = 0; follow_ = false; current_ = none }
+    { cols; src; newest; entries = Entries.create ~block; groups = Groups.create src; aggs = Aggs.create cols;
+      filter_ = Filter.create cols; order = Order.create cols ~newest; known = 0; pass = [||]; leaf = [||];
+      ver = [||]; clock = 0; num_used = Array.make (Source.nums src) false;
+      str_used = Array.make (Source.texts src) false; top_ = 0; height = 0; follow_ = false; epoch = 0 }
   in
   reserve_groups t;
   appended t;
   t
-
-let filter t c = Filter.get t.filter_ c
-let search t = Filter.search t.filter_
-let sort t = Order.sort t.order
-let groups t = Order.groups t.order
 
 let set_filter t ~col p =
   Filter.set t.filter_ col p;
@@ -339,27 +329,47 @@ let set_agg t ~col a =
   configure_aggs t aggs;
   rebuild t tally
 
+let view t =
+  let all f = Array.init (Array.length t.cols) f in
+  { filters = all (Filter.get t.filter_); search = Filter.search t.filter_; sort = Order.sort t.order;
+    groups = Order.groups t.order; aggs = all (Aggs.agg t.aggs) }
+
+(* Everything at once, then one rebuild. *)
+let set_view t v =
+  let n = Array.length t.cols in
+  if Array.length v.filters <> n || Array.length v.aggs <> n then invalid_arg "Datatable.set_view: arrays";
+  Array.iteri (Filter.set t.filter_) v.filters;
+  Filter.set_search t.filter_ v.search;
+  Order.set_sort t.order v.sort;
+  Order.set_groups t.order v.groups;
+  configure_aggs t v.aggs;
+  rebuild t regroup
+
 (* ---- Reading ---- *)
 
-let[@zero_alloc] rows t = if t.win then Source.length t.src else Entries.visible t.entries
-let[@zero_alloc] row t i = if t.win then i else Entries.nth t.entries i
+let[@zero_alloc] rows t = Entries.visible t.entries
 
-let[@zero_alloc] find t e =
-  if t.win then if e >= 0 && e < Source.length t.src then e else -1
-  else if Entries.is_visible t.entries e then Entries.position t.entries e
-  else -1
+let[@zero_alloc] row t i =
+  if i < 0 || i >= rows t then invalid_arg "Datatable.row: out of range";
+  Entries.nth t.entries i
 
-let[@zero_alloc] version t i =
-  if t.win then Source.stamp t.src i
-  else
-    let e = Entries.nth t.entries i in
-    if e >= 0 then Array.unsafe_get t.ver e else Groups.version t.groups (-1 - e)
+let[@zero_alloc] window t ~top buf =
+  if top < 0 then invalid_arg "Datatable.window: negative top";
+  Entries.fill t.entries top buf
+
+let[@zero_alloc] find t e = if Entries.is_visible t.entries e then Entries.position t.entries e else -1
+
+let[@zero_alloc] version_of t e =
+  if e >= 0 then
+    if e < t.known then Array.unsafe_get t.ver e else invalid_arg "Datatable.version_of: not a row"
+  else if -1 - e < Groups.count t.groups then Groups.version t.groups (-1 - e)
+  else invalid_arg "Datatable.version_of: not a group"
 
 (* ---- Groups ---- *)
 
 let group_level t g = Groups.level t.groups g
 let group_parent t g = Groups.parent t.groups g
-let level_index t g = List.nth (groups t) (Groups.level t.groups g - 1)
+let level_index t g = List.nth (Order.groups t.order) (Groups.level t.groups g - 1)
 let level_column t g = t.cols.(level_index t g)
 
 let group_key t g =
@@ -382,14 +392,14 @@ let iter_passing t g f =
   let f r = if r >= 0 && t.pass.(r) = 1 then f r in
   if g = 0 then for r = 0 to t.known - 1 do f r done else iter_subtree t g f
 
-let settle t g = if Aggs.dirty t.aggs g then Aggs.settle t.aggs g (iter_passing t g)
+let settle t g =
+  if Aggs.stale t.aggs g ~count:(Groups.passing t.groups g) then Aggs.settle t.aggs g (iter_passing t g)
 
 let agg_value t ~group ~col =
-  if t.win then Float.nan
-  else begin
-    settle t group;
-    Aggs.value t.aggs t.src ~group ~col ~count:(Groups.passing t.groups group)
-  end
+  if group < 0 || group >= Groups.count t.groups || col < 0 || col >= Array.length t.cols then
+    invalid_arg "Datatable.agg_value: out of range";
+  settle t group;
+  Aggs.value t.aggs t.src ~group ~col ~count:(Groups.passing t.groups group)
 
 let collapsed t g = Groups.collapsed t.groups g
 
@@ -404,41 +414,17 @@ let set_collapsed t g v =
 
 let anchor t = if t.newest then 0 else Int.max 0 (rows t - t.height)
 let top t = if t.follow_ then anchor t else Int.max 0 (Int.min t.top_ (rows t - 1))
-let ask_for_screen t = Source.want t.src ~lo:(top t - t.height) ~hi:(top t + (2 * t.height))
 
 let set_viewport t ~top ~height =
   t.top_ <- Int.max 0 top;
   t.height <- Int.max 0 height;
-  t.follow_ <- false;
-  ask_for_screen t
+  t.follow_ <- false
 
 let set_follow t v =
   t.top_ <- anchor t;
-  t.follow_ <- v;
-  ask_for_screen t
+  t.follow_ <- v
 
-(* ---- Selection ---- *)
-
-let in_range t i = i >= 0 && i < rows t
-let set_current t i = t.current_ <- (if in_range t i then row t i else none)
-let current t = if t.current_ = none then -1 else find t t.current_
-let clear_selection t = Selection.clear t.selection
-let select_rows t a b = if in_range t a && in_range t b then Selection.add t.selection (row t a) (row t b) (-1) (-1)
-
-let select_cells t ~row_a ~col_a ~row_b ~col_b =
-  let d = Layout.display t.cols_layout in
-  let col_ok c = c >= 0 && c < Array.length d in
-  if in_range t row_a && in_range t row_b && col_ok col_a && col_ok col_b then
-    Selection.add t.selection (row t row_a) (row t row_b) d.(col_a) d.(col_b)
-
-let spans t =
-  let width = Array.length (Layout.display t.cols_layout) in
-  Selection.spans t.selection ~find:(find t) ~shown:(Layout.shown t.cols_layout) ~width
-
-let within (a, b, c0, c1) i j = i >= a && i <= b && j >= c0 && j <= c1
-let selected t ~row ~col = List.exists (fun s -> within s row col) (spans t)
-
-(* ---- Text and export ---- *)
+(* ---- Text ---- *)
 
 let last_text t g f =
   settle t g;
@@ -455,68 +441,10 @@ let header_text ~plain t g c =
     | Some Last, Str f -> last_text t g f
     | Some _, _ -> Schema.format ~plain col.kind (agg_value t ~group:g ~col:c)
 
-let text ~plain t e c =
+let cell_text ?(plain = false) t e c =
   let col = t.cols.(c) in
   if e < 0 then header_text ~plain t (-1 - e) c
   else
     match col.field with
     | Str f -> Source.text t.src f e
     | Num f -> Schema.format ~plain col.kind (Source.num t.src f e)
-
-let cell_text t e c = text ~plain:false t e c
-
-(* The selection's rows and columns, or everything. *)
-let chosen t ~selection =
-  let sp = spans t in
-  let any f = (not selection) || List.exists f sp in
-  let rows = List.filter (fun i -> any (fun (a, b, _, _) -> i >= a && i <= b)) (List.init (rows t) Fun.id) in
-  let shown = Array.to_list (Layout.display t.cols_layout) in
-  let cols = List.filteri (fun j _ -> any (fun (_, _, c0, c1) -> j >= c0 && j <= c1)) shown in
-  (rows, Array.of_list cols)
-
-let totals t cols =
-  let aggregated c = Option.is_some (Aggs.agg t.aggs c) in
-  let cell i c = if aggregated c then text ~plain:true t (-1) c else if i = 0 then "Total" else "" in
-  if t.win || not (Array.exists aggregated cols) then [] else [ Array.mapi cell cols ]
-
-let export ?(selection = false) t fmt =
-  let rows, cols = chosen t ~selection in
-  let head = Array.map (fun c -> t.cols.(c).Schema.name) cols in
-  let body = List.map (fun i -> Array.map (text ~plain:true t (row t i)) cols) rows in
-  let tail = if selection then [] else totals t cols in
-  Export.lines ~csv:(match fmt with Csv -> true | Tsv -> false) ((head :: body) @ tail)
-
-(* ---- Saved views ---- *)
-
-(* (column, setting) for each column that has one. *)
-let pairs get t =
-  let all = List.init (Array.length t.cols) Fun.id in
-  List.filter_map (fun c -> Option.map (fun x -> (c, x)) (get c)) all
-
-let view t : Saved.view =
-  let l = t.cols_layout in
-  let column c = (c, Layout.width l c, Layout.pin l c, Layout.hidden l c) in
-  { columns = List.map column (Array.to_list (Layout.order l)); sort = sort t; groups = groups t;
-    aggs = pairs (Aggs.agg t.aggs) t; filters = pairs (filter t) t }
-
-let save t = Saved.to_string t.cols (view t)
-
-let apply_layout l (v : Saved.view) =
-  let apply (c, w, p, h) =
-    Layout.set_width l ~col:c w;
-    Layout.set_pin l ~col:c p;
-    Layout.set_hidden l ~col:c h
-  in
-  List.iter apply v.columns;
-  Layout.reorder l (List.map (fun (c, _, _, _) -> c) v.columns)
-
-(* A view replaces filters, sort, grouping and aggregates outright, then
-   rebuilds once. *)
-let restore t s =
-  let v = Saved.of_string t.cols s in
-  apply_layout t.cols_layout v;
-  Array.iteri (fun c _ -> Filter.set t.filter_ c (assoc c v.filters)) t.cols;
-  Order.set_sort t.order v.sort;
-  Order.set_groups t.order v.groups;
-  configure_aggs t (Array.init (Array.length t.cols) (fun c -> assoc c v.aggs));
-  rebuild t regroup

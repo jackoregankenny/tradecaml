@@ -4,10 +4,8 @@
    [vis] in order. [rw]/[gw] give a row's / header's block (-1 absent) and
    [rv]/[gv] its visibility (0/1). *)
 
-let cap = 64
-let half = cap / 2
-
 type t = {
+  cap : int;
   mutable items : int array;
   mutable cnt : int array;
   mutable vis : int array;
@@ -26,44 +24,41 @@ type t = {
   mutable gv : int array;
 }
 
-let create () =
-  { items = [||]; cnt = [||]; vis = [||]; order = [||]; bidx = [||]; fen = [| 0 |]; free = [||]; nb = 0;
+let create ~block:cap =
+  if cap < 4 then invalid_arg "Entries.create: blocks of fewer than 4";
+  { cap; items = [||]; cnt = [||]; vis = [||]; order = [||]; bidx = [||]; fen = [| 0 |]; free = [||]; nb = 0;
     nfree = 0; nids = 0; len = 0; total = 0; rw = [||]; rv = [||]; gw = [||]; gv = [||] }
 
 let visible t = t.total
 let blocks t = t.nb
 
-(* ---- Growth: the only allocation ---- *)
+(* ---- Growth: the only allocation, by half again, through [Grow] ---- *)
 
-let extended (a : int array) n v =
-  let b = Array.make n v in
-  Array.blit a 0 b 0 (Array.length a);
-  b
+let[@inline always] keep a n fill = Grow.ints_keep a n ~fill
+let[@inline always] next a n = Grow.next ~have:(Array.length a) ~need:n
 
-(* Growth by half again of whichever is short (the other may be 100,000
-   rows, not to be copied for nothing): rare, hence assumed allocation-free. *)
-let[@zero_alloc assume] [@inline never] grow_ids t rows groups =
+(* Only the short ones: the other may be 100,000 rows, not to be copied. *)
+let[@zero_alloc] [@inline never] grow_ids t rows groups =
   if rows > Array.length t.rw then begin
-    let n = Int.max rows (Array.length t.rw * 3 / 2) in
-    t.rw <- extended t.rw n (-1);
-    t.rv <- extended t.rv n 0
+    let n = next t.rw rows in
+    t.rw <- keep t.rw n (-1);
+    t.rv <- keep t.rv n 0
   end;
   if groups > Array.length t.gw then begin
-    let n = Int.max groups (Array.length t.gw * 3 / 2) in
-    t.gw <- extended t.gw n (-1);
-    t.gv <- extended t.gv n 0
+    let n = next t.gw groups in
+    t.gw <- keep t.gw n (-1);
+    t.gv <- keep t.gv n 0
   end
 
-(* Growth of the block pool when every block id is in use (doubling). *)
-let[@zero_alloc assume] [@inline never] grow_blocks t =
-  let n = Int.max 16 (2 * Array.length t.cnt) in
-  t.items <- extended t.items (n * cap) 0;
-  t.cnt <- extended t.cnt n 0;
-  t.vis <- extended t.vis n 0;
-  t.order <- extended t.order n 0;
-  t.bidx <- extended t.bidx n (-1);
-  t.free <- extended t.free n 0;
-  t.fen <- extended t.fen (n + 1) 0
+let[@zero_alloc] [@inline never] grow_blocks t =
+  let n = next t.cnt (t.nids + 1) in
+  t.items <- keep t.items (n * t.cap) 0;
+  t.cnt <- keep t.cnt n 0;
+  t.vis <- keep t.vis n 0;
+  t.order <- keep t.order n 0;
+  t.bidx <- keep t.bidx n (-1);
+  t.free <- keep t.free n 0;
+  t.fen <- keep t.fen (n + 1) 0
 
 let[@zero_alloc] reserve t ~rows ~groups =
   if rows > Array.length t.rw || groups > Array.length t.gw then grow_ids t rows groups
@@ -80,8 +75,8 @@ let[@zero_alloc] mem t e =
   else -1 - e < Array.length t.gw && Array.unsafe_get t.gw (-1 - e) >= 0
 
 let[@zero_alloc] is_visible t e = mem t e && vis_of t e = 1
-let[@inline] item t b i = Array.unsafe_get t.items ((b * cap) + i)
-let[@inline] set_item t b i e = Array.unsafe_set t.items ((b * cap) + i) e
+let[@inline] item t b i = Array.unsafe_get t.items ((b * t.cap) + i)
+let[@inline] set_item t b i e = Array.unsafe_set t.items ((b * t.cap) + i) e
 let[@inline] block t k = Array.unsafe_get t.order k
 let block_length t k = Array.unsafe_get t.cnt (block t k)
 let get t k i = item t (block t k) i
@@ -104,7 +99,8 @@ let[@zero_alloc] fen_prefix t k =
   done;
   !s
 
-(* O(blocks): after a block is added or dropped. *)
+(* O(blocks), after a block is added or dropped: one in [n / cap] inserts
+   or removes. *)
 let[@zero_alloc] fen_rebuild t =
   for k = 1 to t.nb do
     Array.unsafe_set t.fen k (Array.unsafe_get t.vis (block t (k - 1)))
@@ -126,7 +122,7 @@ let[@zero_alloc] fen_find t n =
     if j <= t.nb && Array.unsafe_get t.fen j <= !rem then (k := j; rem := !rem - Array.unsafe_get t.fen j);
     step := !step / 2
   done;
-  (!k * cap) + !rem
+  (!k * t.cap) + !rem
 
 (* ---- Blocks ---- *)
 
@@ -159,26 +155,30 @@ let[@zero_alloc] unlink t k =
   t.nfree <- t.nfree + 1;
   fen_rebuild t
 
-(* An empty block at order index [k]. *)
+(* An empty block at order index [k]; the caller rebuilds the tree. *)
 let[@zero_alloc] open_block t k =
   let b = new_block t in
   Array.unsafe_set t.cnt b 0;
   Array.unsafe_set t.vis b 0;
-  link t k b;
-  fen_rebuild t
+  link t k b
+
+let[@zero_alloc] opened t k at =
+  open_block t k;
+  fen_rebuild t;
+  at
 
 (* Move the top half of full block [k] into a new block after it. *)
 let[@zero_alloc] split t k =
   open_block t (k + 1);
-  let b = block t k and b2 = block t (k + 1) in
-  for i = 0 to half - 1 do
+  let b = block t k and b2 = block t (k + 1) and half = t.cap / 2 in
+  for i = 0 to t.cap - half - 1 do
     let e = item t b (half + i) in
     set_item t b2 i e;
     set_where t e b2;
     Array.unsafe_set t.vis b2 (Array.unsafe_get t.vis b2 + vis_of t e)
   done;
   Array.unsafe_set t.cnt b half;
-  Array.unsafe_set t.cnt b2 half;
+  Array.unsafe_set t.cnt b2 (t.cap - half);
   Array.unsafe_set t.vis b (Array.unsafe_get t.vis b - Array.unsafe_get t.vis b2);
   fen_rebuild t
 
@@ -186,15 +186,16 @@ let[@zero_alloc] split t k =
    [k * cap + i]. At either end of a full block a fresh block is opened
    instead of splitting, so append-only use (either way) keeps blocks full. *)
 let[@zero_alloc] room t k i =
-  if t.nb = 0 then (open_block t 0; 0)
+  let cap = t.cap and half = t.cap / 2 in
+  if t.nb = 0 then opened t 0 0
   else if block_length t k < cap then (k * cap) + i
-  else if i = 0 then (open_block t k; k * cap)
-  else if i = cap then (open_block t (k + 1); (k + 1) * cap)
+  else if i = 0 then opened t k (k * cap)
+  else if i = cap then opened t (k + 1) ((k + 1) * cap)
   else (split t k; if i > half then ((k + 1) * cap) + i - half else (k * cap) + i)
 
 let[@zero_alloc] insert t k i e =
   let at = room t k i in
-  let b = block t (at / cap) and i = at mod cap in
+  let b = block t (at / t.cap) and i = at mod t.cap in
   for j = Array.unsafe_get t.cnt b - 1 downto i do
     set_item t b (j + 1) (item t b j)
   done;
@@ -247,7 +248,7 @@ let[@zero_alloc] position t e =
 
 let[@zero_alloc] nth t n =
   let at = fen_find t n in
-  let b = block t (at / cap) and rank = ref (at mod cap) and i = ref 0 in
+  let b = block t (at / t.cap) and rank = ref (at mod t.cap) and i = ref 0 in
   let v = ref (vis_of t (item t b 0)) in
   while !v = 0 || !rank > 0 do
     rank := !rank - !v;
@@ -255,6 +256,22 @@ let[@zero_alloc] nth t n =
     v := vis_of t (item t b !i)
   done;
   item t b !i
+
+(* The visible entries from position [n] into [buf], in one descent. *)
+let[@zero_alloc] fill t n buf =
+  let want = Int.max 0 (Int.min (Array.length buf) (t.total - n)) in
+  let at = if want > 0 then fen_find t n else 0 in
+  let k = ref (at / t.cap) and skip = ref (at mod t.cap) and i = ref 0 and got = ref 0 in
+  while !got < want do
+    let b = block t !k in
+    if !i >= Array.unsafe_get t.cnt b then (incr k; i := 0)
+    else begin
+      let e = item t b !i in
+      if vis_of t e = 1 then if !skip > 0 then decr skip else (Array.unsafe_set buf !got e; incr got);
+      incr i
+    end
+  done;
+  want
 
 (* ---- Slow paths ---- *)
 
@@ -283,12 +300,13 @@ let to_array t =
 let tally t =
   t.total <- 0;
   for k = 0 to t.nb - 1 do
-    let b = block t k in
-    t.vis.(b) <- 0;
-    for i = 0 to t.cnt.(b) - 1 do
-      t.vis.(b) <- t.vis.(b) + vis_of t (item t b i)
+    let b = block t k and v = ref 0 in
+    let base = b * t.cap in
+    for i = base to base + t.cnt.(b) - 1 do
+      v := !v + vis_of t (Array.unsafe_get t.items i)
     done;
-    t.total <- t.total + t.vis.(b)
+    t.vis.(b) <- !v;
+    t.total <- t.total + !v
   done;
   fen_rebuild t
 
@@ -302,7 +320,7 @@ let forget t =
 (* Append to the last block, opening one when it is three-quarters full so
    the first updates after a load rarely split. *)
 let push t e =
-  if t.nb = 0 || block_length t (t.nb - 1) >= cap * 3 / 4 then begin
+  if t.nb = 0 || block_length t (t.nb - 1) >= t.cap * 3 / 4 then begin
     let b = new_block t in
     t.cnt.(b) <- 0;
     link t t.nb b
@@ -324,8 +342,9 @@ let load t es =
 let recount t visible =
   for k = 0 to t.nb - 1 do
     let b = block t k in
-    for i = 0 to t.cnt.(b) - 1 do
-      let e = item t b i in
+    let base = b * t.cap in
+    for i = base to base + t.cnt.(b) - 1 do
+      let e = Array.unsafe_get t.items i in
       set_vis_of t e (if visible e then 1 else 0)
     done
   done;

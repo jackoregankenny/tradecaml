@@ -3,17 +3,19 @@
 
     A table is a {!Schema} of columns over a {!Source}, and a view of it:
     filters and a quick search, a stable multi-column sort, grouping with
-    aggregates and a totals row, collapsed groups, a {!Layout} of columns,
-    a selection, and a viewport that can follow the tail of a log.
-    {!rows} and {!row} map visible positions to source rows and group
-    headers; {!version} says which of them to repaint.
+    aggregates and a totals row, collapsed groups, and a viewport that can
+    follow the tail of a log. {!rows}, {!row} and {!window} map visible
+    positions to source rows and group headers; {!version_of} says which
+    of them to repaint. Column layout ({!Layout}), selection
+    ({!Selection}), export ({!Export}) and saved views ({!Saved}) are
+    separate modules over this one.
 
     {[
       let t = Datatable.create
           [| Schema.column "sym" Text (Str 0);
              Schema.column "px" (Price { tick = 0.01 }) (Num 0) |] src in
       Datatable.set_sort t [ (1, Desc) ];
-      Datatable.set_num t ~row:7 ~col:1 #101.25 ~now:#0.
+      Datatable.set_num t ~row:7 ~col:1 #101.25
       (* row 7 moves to its new place in O(log n), without a re-sort *)
     ]}
 
@@ -22,22 +24,24 @@
     Filtered-out and collapsed rows stay in place, marked hidden, so a
     filter or search change is one O(n) pass and never a sort. A sort or
     grouping change re-sorts, O(n log n). Placing an appended or changed
-    row is O(log n · keys + 64), and {!row} O(log n + 64).
+    row is O(log n · keys + 64), amortised: one placement in about 32
+    splits a block, O(n / 64). {!row} is O(log n + 64); {!window} is one
+    such descent for the whole screen.
 
     [[@zero_alloc]], checked in release builds, growth aside: {!appended}
     (per row), {!changed}, {!set_num}, {!set_text}, filter evaluation, the
-    comparisons, {!rows}, {!row}, {!find}, {!version}. Not: the view
-    setters (they build state, and a sort or grouping change sorts with
-    [Array.stable_sort]); recomputing a group's min, max or last after its
-    extreme row leaves (O(group), on the next read); text, export and
-    saved views.
+    comparisons, {!rows}, {!row}, {!window}, {!find}, {!version_of}. Not:
+    the view setters (they build state, and a sort or grouping change
+    sorts with [Array.stable_sort]); recomputing a {e stale} group (O(group),
+    on its next read: after its min, max or last row leaves with nothing as
+    extreme replacing it, after more removals than it has rows, or after
+    an infinite value leaves); text.
 
-    {2 Windowed sources}
+    {2 Limits}
 
-    A {!Source.windowed} source isn't held, so its filters, search, sort
-    and grouping can't run here. The table keeps them as state for the
-    server to read ({!filter}, {!search}, {!sort}, {!groups}, or {!save}),
-    drops the cache when they change, and shows rows in source order. *)
+    Rows are never removed. A group that empties keeps its id until the
+    next {!set_group} or {!refresh}, so grouping on a key that keeps
+    changing grows until then; refresh now and then. *)
 
 type t
 
@@ -45,10 +49,13 @@ type order =
   | Oldest_first  (** source order; following the tail keeps the bottom in view *)
   | Newest_first  (** reverse source order (logs, news); following keeps the top *)
 
-val create : ?order:order -> Schema.column array -> Source.t -> t
-(** Places the source's rows.
+val create : ?order:order -> ?block:int -> Schema.column array -> Source.t -> t
+(** Places the source's rows. [block] (default 64, at least 4) is the
+    entries per block; tests make it small.
     @raise Invalid_argument for a column that doesn't fit the source
-    ({!Schema.check}). *)
+    ({!Schema.check}) or two columns with one name. *)
+
+val columns : t -> Schema.column array
 
 (** {2 Source changes} *)
 
@@ -60,66 +67,82 @@ val changed : t -> int -> unit
     before changing the next (a moved row not yet re-placed can mislead the
     search); use {!refresh} for bulk changes. *)
 
-val set_num : t -> row:int -> col:int -> float# -> now:float# -> unit
-(** Write a cell through the table: the source is written, a change is
-    recorded for flashing at [now], and the row is re-placed if the column
-    takes part in a filter, the order or an aggregate. Floats are unboxed
-    ([Float_u.of_float]) so the call allocates nothing.
+val set_num : t -> row:int -> col:int -> float# -> unit
+(** Write a cell through the table: the source is written and the row is
+    re-placed if the column takes part in a filter, the order or an
+    aggregate. Writing the value the cell holds does nothing. The float is
+    unboxed ([Float_u.of_float]) so the call allocates nothing.
     @raise Invalid_argument for a text column. *)
 
-val set_text : t -> row:int -> col:int -> string -> now:float# -> unit
+val set_text : t -> row:int -> col:int -> string -> unit
 
 val refresh : t -> unit
 (** Rebuild from the source, O(n log n). Groups come back expanded. *)
 
 (** {2 The view} *)
 
-val set_filter : t -> col:int -> Schema.pred option -> unit
-(** One predicate per column; a row must pass all of them.
-    @raise Invalid_argument for a predicate that doesn't fit the column. *)
+type view = {
+  filters : Schema.pred option array;  (** one per column; a row must pass all *)
+  search : string;
+  sort : (int * Schema.dir) list;
+  groups : int list;
+  aggs : Schema.agg option array;  (** one per column *)
+}
 
-val filter : t -> int -> Schema.pred option
+val view : t -> view
+
+val set_view : t -> view -> unit
+(** Replace the whole view, with one rebuild. Groups come back expanded.
+    @raise Invalid_argument as the setters below do. *)
+
+val set_filter : t -> col:int -> Schema.pred option -> unit
+(** @raise Invalid_argument for a predicate that doesn't fit the column. *)
 
 val set_search : t -> string -> unit
 (** Every space-separated word must occur (ignoring ASCII case) in one of
     the text columns. [""] for none. *)
 
-val search : t -> string
-
 val set_sort : t -> (int * Schema.dir) list -> unit
 (** Columns by priority. Stable: ties keep source order (reversed
     newest-first). [nan] and [""] sort last either way. *)
 
-val sort : t -> (int * Schema.dir) list
-
 val set_group : t -> int list -> unit
 (** Group by these columns, outermost first. Groups are ordered by key,
     ascending unless the sort names the column; a header precedes its rows.
-    Groups come back expanded. *)
-
-val groups : t -> int list
+    Groups come back expanded, with new ids ({!group_epoch}). *)
 
 val set_agg : t -> col:int -> Schema.agg option -> unit
 (** The aggregate shown for a column in headers and the totals, over the
     rows that pass the filters; [nan] values are skipped.
     @raise Invalid_argument if it doesn't fit ({!Schema.agg_fits}). *)
 
-(** {2 Visible rows} *)
+(** {2 Visible rows}
+
+    An {e entry} is a source row ([>= 0]) or the header of group [g]
+    ([-1 - g]). *)
 
 val rows : t -> int
 (** Headers, and the passing rows of expanded groups. *)
 
 val row : t -> int -> int
-(** [row t i], [0 <= i < rows t]: the source row at visible position [i]
-    ([>= 0]), or [-1 - g] for the header of group [g]. *)
+(** The entry at a visible position.
+    @raise Invalid_argument outside [\[0, rows t)]. *)
+
+val window : t -> top:int -> int array -> int
+(** [window t ~top buf]: the entries from visible position [top] into
+    [buf], as many as fit; returns how many. The renderer's read. *)
 
 val find : t -> int -> int
-(** The visible position of {!row}'s result, -1 if hidden. *)
+(** An entry's visible position, -1 if hidden. *)
 
-val version : t -> int -> int
-(** Changes when the content at a visible position changes. A renderer
-    that remembers [(row t i, version t i)] per slot repaints only the slots
-    that differ. *)
+val version_of : t -> int -> int
+(** Changes whenever what an entry shows changes: a row's values, a
+    header's aggregates or state. A renderer that remembers
+    [(entry, version_of)] per slot repaints only the slots that differ, and
+    flashes a cell when the entry is the same and its text is not.
+    Versions wrap after 2{^31} changes on JavaScript: compare them with
+    [<>] only.
+    @raise Invalid_argument for an entry that doesn't exist. *)
 
 (** {2 Groups}
 
@@ -130,25 +153,20 @@ val group_level : t -> int -> int
 
 val group_parent : t -> int -> int
 val group_key : t -> int -> string
+
+val group_epoch : t -> int
+(** Counts regroupings: a group id from an earlier epoch means nothing. *)
+
 val agg_value : t -> group:int -> col:int -> float
+(** @raise Invalid_argument for a group or column that doesn't exist. *)
+
 val collapsed : t -> int -> bool
 val set_collapsed : t -> int -> bool -> unit
 
-(** {2 Flash on change} *)
-
-val changed_at : t -> row:int -> col:int -> float
-(** The [now] of the cell's last change, [neg_infinity] if none. *)
-
-val change_dir : t -> row:int -> col:int -> int
-(** -1 down, 0 text or unchanged, 1 up. *)
-
-(** {2 Columns, viewport, selection} *)
-
-val layout : t -> Layout.t
+(** {2 Viewport} *)
 
 val set_viewport : t -> top:int -> height:int -> unit
-(** The rows on screen; stops following. A windowed source is asked for
-    them, and a screen either side. *)
+(** The rows on screen; stops following. *)
 
 val set_follow : t -> bool -> unit
 (** Keep the newest rows in view as rows arrive. When not following, rows
@@ -157,38 +175,9 @@ val set_follow : t -> bool -> unit
 
 val top : t -> int
 
-(** Selections are held by entry, so they stay on their rows when the
-    table re-sorts. Columns here are display positions. *)
+(** {2 Text} *)
 
-val set_current : t -> int -> unit
-(** The current row, by visible position ([-1] for none). *)
-
-val current : t -> int
-(** Its visible position, -1 if none or hidden. *)
-
-val select_rows : t -> int -> int -> unit
-val select_cells : t -> row_a:int -> col_a:int -> row_b:int -> col_b:int -> unit
-val clear_selection : t -> unit
-val selected : t -> row:int -> col:int -> bool
-
-(** {2 Text, export, saved views} *)
-
-val cell_text : t -> int -> int -> string
-(** [cell_text t entry col], formatted by the column's kind. A header shows
-    its key in its level's column and aggregates in aggregated ones. *)
-
-type format = Tsv | Csv
-
-val export : ?selection:bool -> t -> format -> string
-(** Column names, then the visible rows (or the selected rows and the
-    columns any selected cell is in) in display order, numbers without
-    thousands separators; a ["Total"] line when there are aggregates. *)
-
-val save : t -> string
-(** Column layout, filters, sort, grouping and aggregates as lines of
-    tab-separated text naming columns by name, floats written exactly. *)
-
-val restore : t -> string -> unit
-(** Apply a saved view: it replaces filters, sort, grouping and
-    aggregates. Unknown columns and lines are skipped; columns it doesn't
-    name keep their layout and go after those it does. *)
+val cell_text : ?plain:bool -> t -> int -> int -> string
+(** [cell_text t entry col], formatted by the column's kind ([plain]: no
+    thousands separators). A header shows its key in its level's column
+    and aggregates in aggregated ones. *)

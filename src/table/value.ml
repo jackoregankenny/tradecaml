@@ -25,6 +25,8 @@ let[@zero_alloc] text_cmp d (x : string) (y : string) =
 let[@inline always] num_eq (x : float) (y : float) = x = y || (is_nan x && is_nan y)
 let[@zero_alloc] text_eq a b = String.length a = String.length b && bytes_cmp a b = 0
 
+(* Unboxed natively; under js_of_ocaml an Int64 is an object, so grouping
+   on a numeric column allocates there. *)
 let[@inline always] num_hash (x : float) =
   if x = 0. then 0
   else if is_nan x then 1

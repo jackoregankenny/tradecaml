@@ -6,14 +6,21 @@
     comparison closure is needed and every operation below is
     [[@zero_alloc]] outside growth.
 
-    Entries are kept in blocks of at most 64, and a Fenwick tree over the
-    blocks' visible counts turns a visible position into an entry ({!nth})
-    and back ({!position}) in O(log blocks + 64). Each entry remembers its
-    block, so it can be found and removed without comparing anything. *)
+    Entries are kept in blocks of at most [b] (64 in a table), and a
+    Fenwick tree over the blocks' visible counts turns a visible position
+    into an entry ({!nth}) and back ({!position}) in O(log blocks + b).
+    Each entry remembers its block, so it can be found and removed without
+    comparing anything.
+
+    Costs: {!insert} and {!remove} are O(b), plus O(n / b) on the one in
+    about [b / 2] that splits a block or drops an empty one (the block
+    order is an array and the tree is rebuilt). Blocks never merge: a
+    {!load} packs them again. *)
 
 type t : mutable_data
 
-val create : unit -> t
+val create : block:int -> t
+(** [block >= 4] entries per block. *)
 
 val reserve : t -> rows:int -> groups:int -> unit
 (** Room for row entries [\[0, rows)] and headers of groups [\[0, groups)]. *)
@@ -41,6 +48,10 @@ val set_visible : t -> int -> bool -> unit
 
 val nth : t -> int -> int
 (** The entry at a visible position. *)
+
+val fill : t -> int -> int array -> int
+(** [fill t n buf]: the visible entries from position [n] into [buf], as
+    many as fit; how many. One descent, then a walk. *)
 
 val position : t -> int -> int
 (** A visible entry's position. *)

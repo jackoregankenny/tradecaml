@@ -1,11 +1,3 @@
-type view = {
-  columns : (int * int * Schema.pin * bool) list;
-  sort : (int * Schema.dir) list;
-  groups : int list;
-  aggs : (int * Schema.agg) list;
-  filters : (int * Schema.pred) list;
-}
-
 (* ---- Escaping ---- *)
 
 let escape s =
@@ -50,17 +42,26 @@ let pred_words = function
   | Any_of a -> "anyof" :: Array.to_list a
   | Contains s -> [ "contains"; s ]
 
-let to_string (cols : Schema.column array) v =
-  let name c = cols.(c).name in
-  let line fs = String.concat "\t" (List.map escape fs) ^ "\n" in
-  let column (c, w, p, h) = line [ "column"; name c; string_of_int w; pin_word p; (if h then "hidden" else "shown") ] in
-  let sort (c, d) = line [ "sort"; name c; (match d with Schema.Asc -> "asc" | Desc -> "desc") ] in
+let assigned a = List.filter_map (fun c -> Option.map (fun x -> (c, x)) a.(c)) (List.init (Array.length a) Fun.id)
+
+let line fs = String.concat "\t" (List.map escape fs) ^ "\n"
+let dir_word = function Schema.Asc -> "asc" | Desc -> "desc"
+
+let column_line name l c =
+  let shown = if Layout.hidden l c then "hidden" else "shown" in
+  line [ "column"; name c; string_of_int (Layout.width l c); pin_word (Layout.pin l c); shown ]
+
+let save ?layout dt =
+  let cols = Datatable.columns dt and v = Datatable.view dt in
+  let name c = cols.(c).Schema.name in
+  let columns l = List.map (column_line name l) (Array.to_list (Layout.order l)) in
   String.concat ""
-    ((line [ "view"; "1" ] :: List.map column v.columns)
-    @ List.map sort v.sort
+    ((line [ "view"; "1" ] :: Option.fold ~none:[] ~some:columns layout)
+    @ (if String.equal v.search "" then [] else [ line [ "search"; v.search ] ])
+    @ List.map (fun (c, d) -> line [ "sort"; name c; dir_word d ]) v.sort
     @ List.map (fun c -> line [ "group"; name c ]) v.groups
-    @ List.map (fun (c, a) -> line ("agg" :: name c :: agg_words name a)) v.aggs
-    @ List.map (fun (c, p) -> line ("filter" :: name c :: pred_words p)) v.filters)
+    @ List.map (fun (c, a) -> line ("agg" :: name c :: agg_words name a)) (assigned v.aggs)
+    @ List.map (fun (c, p) -> line ("filter" :: name c :: pred_words p)) (assigned v.filters))
 
 (* ---- Reading ---- *)
 
@@ -92,7 +93,16 @@ let column_of c = function
   | w :: p :: h :: _ -> Option.map (fun w -> (c, Int.max 0 w, pin_of p, String.equal h "hidden")) (int_of_string_opt w)
   | _ -> None
 
-let empty = { columns = []; sort = []; groups = []; aggs = []; filters = [] }
+type parsed = {
+  columns : (int * int * Schema.pin * bool) list;
+  search : string;
+  sort : (int * Schema.dir) list;
+  groups : int list;
+  aggs : (int * Schema.agg) list;
+  filters : (int * Schema.pred) list;
+}
+
+let empty = { columns = []; search = ""; sort = []; groups = []; aggs = []; filters = [] }
 
 let dir_of = function "asc" -> Some Schema.Asc | "desc" -> Some Schema.Desc | _ -> None
 let with_column v c words = Option.map (fun x -> { v with columns = x :: v.columns }) (column_of c words)
@@ -115,14 +125,35 @@ let read cols col v fields =
   match fields with
   | "column" :: n :: words -> on n (fun c -> with_column v c words)
   | "sort" :: n :: d :: _ -> on n (fun c -> with_sort v c d)
+  | "search" :: q :: _ -> { v with search = q }
   | "group" :: n :: _ -> on n (fun c -> Some { v with groups = c :: v.groups })
   | "agg" :: n :: words -> on n (fun c -> with_agg cols col v c words)
   | "filter" :: n :: words -> on n (fun c -> with_filter cols v c words)
   | _ -> v
 
-let of_string (cols : Schema.column array) s =
-  let col n = Seq.find (fun c -> String.equal cols.(c).name n) (Seq.init (Array.length cols) Fun.id) in
+let parse cols s =
+  let col n = Seq.find (fun c -> String.equal cols.(c).Schema.name n) (Seq.init (Array.length cols) Fun.id) in
   let lines = List.map (fun l -> List.map unescape (String.split_on_char '\t' l)) (String.split_on_char '\n' s) in
-  let v = List.fold_left (read cols col) empty lines in
-  { columns = List.rev v.columns; sort = List.rev v.sort; groups = List.rev v.groups; aggs = List.rev v.aggs;
-    filters = List.rev v.filters }
+  match lines with
+  | [ "view"; "1" ] :: rest -> List.fold_left (read cols col) empty rest
+  | _ -> invalid_arg "Saved.restore: not a version 1 view"
+
+let apply_layout l columns =
+  let apply (c, w, p, h) =
+    Layout.set_width l ~col:c w;
+    Layout.set_pin l ~col:c p;
+    Layout.set_hidden l ~col:c h
+  in
+  List.iter apply columns;
+  Layout.reorder l (List.map (fun (c, _, _, _) -> c) columns)
+
+let restore ?layout dt s =
+  let cols = Datatable.columns dt in
+  let p = parse cols s in
+  let assoc l (c : int) = List.find_map (fun (k, x) -> if k = c then Some x else None) l in
+  Option.iter (fun l -> apply_layout l (List.rev p.columns)) layout;
+  Datatable.set_view dt
+    { filters = Array.init (Array.length cols) (assoc p.filters); search = p.search; sort = List.rev p.sort;
+      groups = List.rev p.groups; aggs = Array.init (Array.length cols) (assoc p.aggs) }
+
+let exact = Exact.to_string
