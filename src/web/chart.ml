@@ -1341,10 +1341,7 @@ let draw_ui t =
 let coast t ts =
   let moving = Pointer.coasting t.ptr in
   let dx = Pointer.coast t.ptr ts in
-  if moving then begin
-    Model.pan_px t.model (dx *. dpr t);
-    Frame.mark t.fr dirty_geom
-  end;
+  if moving then Model.pan_px t.model (dx *. dpr t);
   moving
 
 let timed st f t =
@@ -1378,17 +1375,16 @@ let record_frame t ts ~start =
     Stats.add t.stats.interval (ts -. t.prev_frame);
   t.prev_frame <- ts
 
-let frame t ts =
+let frame t ts dirty =
   let start = Jsx.now () in
-  let drivers = Frame.run_drivers t.fr ts in
-  let keep = coast t ts || drivers in
-  let geom = Frame.is_dirty t.fr dirty_geom and ui = Frame.is_dirty t.fr dirty_ui in
+  let moving = coast t ts in
+  let keep = moving || Frame.driving t.fr in
+  let geom = moving || dirty land dirty_geom <> 0 and ui = dirty land dirty_ui <> 0 in
   redraw t ~geom ~ui;
-  Frame.clear t.fr;
   if geom then notify_view t;
   if geom || ui || keep then record_frame t ts ~start;
   t.animating <- keep;
-  keep
+  moving
 
 (* ---- Layout and renderer ---- *)
 
@@ -1695,7 +1691,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       heat_level = 0; heat_image = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }
   in
-  Frame.set_draw t.fr (fun ts -> frame t ts);
+  Frame.set_draw t.fr (frame t);
   layout t;
   reset_view t;
   install_input t;
@@ -1713,7 +1709,7 @@ let destroy t =
   t.renderer_gen <- t.renderer_gen + 1;
   (match t.backend with Gpu g -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
-  Frame.clear_drivers t.fr;
+  Frame.cancel t.fr;
   Surface.destroy t.surface
 
 let model t = t.model
