@@ -1262,6 +1262,33 @@ let layouts_well_formed =
       done;
       !ok)
 
+(* ---- Real data ---- *)
+
+(* Nasdaq ITCH 5.0 framing on a real day: every message is a 2-byte length
+   and then the message, whose length is fixed by its type. A check of the
+   data and the fetch script until the feed library decodes it. *)
+let itch_lengths =
+  [ ('S', 12); ('R', 39); ('H', 25); ('Y', 20); ('L', 26); ('V', 35); ('W', 12); ('K', 28);
+    ('J', 35); ('h', 21); ('A', 36); ('F', 40); ('E', 31); ('C', 36); ('X', 23); ('D', 19);
+    ('U', 35); ('P', 44); ('Q', 40); ('B', 19); ('I', 50); ('N', 20); ('O', 48) ]
+
+let itch_framing () =
+  Testdata.with_file "itch/12302019.head.itch" ~fetch:"itch-head" (fun p ->
+      let b = Testdata.read p in
+      let n = String.length b and i = ref 0 and count = ref 0 in
+      while !i < n do
+        let len = (Char.code b.[!i] lsl 8) lor Char.code b.[!i + 1] in
+        let ty = b.[!i + 2] in
+        (match List.assoc_opt ty itch_lengths with
+        | Some l when l = len -> ()
+        | _ -> failwith (Printf.sprintf "itch: type %C with length %d at byte %d" ty len !i));
+        if !count = 0 then assert (ty = 'S' && b.[!i + 13] = 'O');  (* start of messages *)
+        i := !i + 2 + len;
+        incr count
+      done;
+      assert (!i = n);
+      Printf.printf "itch framing: %d messages ok\n%!" !count)
+
 let unit_checks () =
   assert (Text.fixed 2 1.005 = "1.01" || Text.fixed 2 1.005 = "1.00");
   assert (Text.fixed 0 (-0.4) = "0");
@@ -1300,6 +1327,7 @@ let unit_checks () =
   assert (Series.x a 2999 = 2999. && Series.x c 17 = 17.);
   (match Series.append a 5. 0. with () -> assert false | exception Invalid_argument _ -> ());
   (match Indicator.create (Sma 0) with _ -> assert false | exception Invalid_argument _ -> ());
+  itch_framing ();
   print_endline "unit checks: ok"
 
 (* ---- Chunked storage: growing at both ends ---- *)
