@@ -69,8 +69,10 @@ let release p =
 
 let coasting p = p.vel <> 0.
 
+(* [release] stamps performance.now(), which can be later than the next
+   frame's timestamp: never step backwards. *)
 let coast p ts =
-  let dt = Float.min 50. (ts -. p.last_ts) in
+  let dt = Float.max 0. (Float.min 50. (ts -. p.last_ts)) in
   let d = p.vel *. dt in
   p.vel <- p.vel *. exp (-.dt /. 325.);
   if Float.abs p.vel < 0.01 then stop p;
