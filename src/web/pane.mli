@@ -12,8 +12,8 @@ type t = {
   rect : View.rect;  (** where the pane is, device px *)
   yv : View.t;  (** its view: x from the plot's, y its own *)
   mutable weight : float;  (** share of the stack's height *)
-  mutable ticks : Ticks.numeric;
-  mutable labels : string array;  (** one per tick, rebuilt only when ticks change *)
+  mutable ticks : Ticks.numeric;  (** about one per 30 CSS px *)
+  mutable labels : string array;  (** one per tick, reformatted only when the ticks change *)
 }
 
 val create : ?rect:View.rect -> ?yv:View.t -> float -> t
@@ -31,10 +31,6 @@ val set_y : t -> lo:float -> hi:float -> dpr:float -> unit
 val fit : t -> lo:float -> hi:float -> dpr:float -> unit
 (** Show [lo, hi] with 10% headroom each side ([-1, 1] when empty, a
     small span around a constant), and retick. *)
-
-val retick : t -> lo:float -> hi:float -> height_css:float -> unit
-(** About one tick per 30 CSS px; labels are reformatted only when the
-    ticks change. *)
 
 val label_decimals : t -> int
 (** Decimals for a value read off this pane (the crosshair's tag, a
@@ -56,9 +52,6 @@ val separator_at : t array -> y:float -> dpr:float -> int
 val resize : t array -> above:int -> float -> min_h:float -> unit
 (** [resize ps ~above dy ~min_h] moves the separator under pane [above]
     by [dy] device px, keeping both neighbours at least [min_h] tall. *)
-
-val contains : t -> float -> bool
-(** [y] (device px) is inside a non-empty pane. *)
 
 (** {2 Drawing} *)
 
