@@ -38,27 +38,19 @@ let[@zero_alloc] [@inline] touch t g =
   t.clock <- t.clock + 1;
   Array.unsafe_set t.ver g t.clock
 
-(* ---- Growth ---- *)
+(* ---- Growth, by half again, through [Grow] ---- *)
 
-let ints a n v =
-  let b = Array.make n v in
-  Array.blit a 0 b 0 (Array.length a);
-  b
-
-(* Doubling when every id is in use: rare, hence assumed allocation-free. *)
-let[@zero_alloc assume] [@inline never] grow t =
-  let n = Int.max 16 (2 * Array.length t.parent_) in
-  let num = Float.Array.make n Float.nan and str = Array.make n "" in
-  Float.Array.blit t.num 0 num 0 (Float.Array.length t.num);
-  Array.blit t.str 0 str 0 (Array.length t.str);
-  t.num <- num;
-  t.str <- str;
-  t.parent_ <- ints t.parent_ n (-1);
-  t.level_ <- ints t.level_ n 0;
-  t.members <- ints t.members n 0;
-  t.passing_ <- ints t.passing_ n 0;
-  t.coll <- ints t.coll n 0;
-  t.ver <- ints t.ver n 0
+let[@zero_alloc] [@inline never] grow t =
+  let n = Grow.next ~have:(Array.length t.parent_) ~need:(t.n + 1) in
+  let keep a fill = Grow.ints_keep a n ~fill in
+  t.num <- Grow.floats_keep t.num (Float.Array.length t.num) n;
+  t.str <- Grow.strings_keep t.str n;
+  t.parent_ <- keep t.parent_ (-1);
+  t.level_ <- keep t.level_ 0;
+  t.members <- keep t.members 0;
+  t.passing_ <- keep t.passing_ 0;
+  t.coll <- keep t.coll 0;
+  t.ver <- keep t.ver 0
 
 (* ---- Keys ---- *)
 
@@ -91,11 +83,11 @@ let[@zero_alloc] free_slot t h =
   done;
   !i
 
-(* Doubling when half full: rare, hence assumed allocation-free. *)
-let[@zero_alloc assume] [@inline never] rehash t =
-  t.table <- Array.make (2 * Array.length t.table) (-1);
+(* Doubling when half full. *)
+let[@zero_alloc] [@inline never] rehash t =
+  t.table <- Grow.ints_keep [||] (2 * Array.length t.table) ~fill:(-1);
   for g = 1 to t.n - 1 do
-    t.table.(free_slot t (group_hash t g)) <- g
+    Array.unsafe_set t.table (free_slot t (group_hash t g)) g
   done
 
 let[@zero_alloc] make t parent_g r =

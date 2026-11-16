@@ -21,10 +21,11 @@ let rec shortest v d =
   if d > 9 then hex_literal v
   else
     let s = Scale.Text.fixed d v in
-    match float_of_string_opt s with Some x when x = v -> s | _ -> shortest v (d + 1)
+    match float_of_string_opt s with Some x when Float.equal x v -> s | _ -> shortest v (d + 1)
 
 let to_string v =
   if Float.is_nan v then "nan"
   else if v = Float.infinity then "inf"
   else if v = Float.neg_infinity then "-inf"
+  else if v = 0. then if Float.sign_bit v then "-0" else "0"
   else shortest v 0

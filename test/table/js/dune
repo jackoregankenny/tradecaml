@@ -1,0 +1,25 @@
+; tradecaml.table under js_of_ocaml: the same program must print the same
+; under node as natively (JavaScript ints are 32 bits), and the bundle's
+; guard holds (no polymorphic compare, no Printf linked in). Release only:
+; a dev build compiles separately and links the whole runtime.
+(executable
+ (name table_js)
+ (modes native js)
+ (js_of_ocaml (flags (:standard --pretty)))
+ (libraries tradecaml.table tradecaml.colstore))
+
+(rule
+ (enabled_if (= %{profile} release))
+ (action (with-stdout-to native.out (run %{dep:table_js.exe}))))
+
+(rule
+ (enabled_if (= %{profile} release))
+ (action (with-stdout-to js.out (run node %{dep:table_js.bc.js}))))
+
+(rule
+ (alias runtest)
+ (enabled_if (= %{profile} release))
+ (action
+  (progn
+   (diff native.out js.out)
+   (run sh %{dep:guard.sh} %{dep:table_js.bc.js}))))
