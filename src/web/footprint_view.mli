@@ -8,7 +8,7 @@
 open Tradecaml
 
 val draw :
-  C2d.t -> Paint.t -> up:Jsx.t array -> down:Jsx.t array -> dpr:float -> Model.t -> Bars.t ->
+  Canvas.t -> Paint.t -> up:Jsx.t array -> down:Jsx.t array -> dpr:float -> Model.t -> Bars.t ->
   Footprint.t -> i0:int -> i1:int -> unit
 (** Bars [\[i0, i1)] of [bars] (not empty), in the model's plot. [up] and
     [down] are 8 cell tints each, faint to strong. *)

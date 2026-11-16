@@ -56,7 +56,7 @@ val resize : t array -> above:int -> float -> min_h:float -> unit
 (** {2 Drawing} *)
 
 val draw_grid :
-  C2d.t -> Paint.t -> dpr:float -> right:float -> View.t -> View.rect -> float array -> string array -> unit
+  Canvas.t -> Paint.t -> dpr:float -> right:float -> View.t -> View.rect -> float array -> string array -> unit
 (** [draw_grid c paint ~dpr ~right yv r values labels]: a horizontal grid
     line across [0, right] at each value inside [r] (mapped by [yv]), and
     its label right of [right], skipping labels too close to the edges. *)

@@ -6,7 +6,7 @@ open Tradecaml
 
 type t = {
   surface : Surface.t;
-  ctx : C2d.t;
+  ctx : Canvas.t;
   fr : Frame.t;
   mutable series : Series.t;
   mutable theme : Theme.t;
@@ -43,22 +43,22 @@ let place t =
 
 let last_dot t =
   let c = t.ctx and d = Surface.dpr t.surface and s = t.series in
-  C2d.circle c (View.px t.view t.plot (Series.last_x s)) (View.py t.view t.plot (Series.last_y s)) (2.5 *. d);
-  C2d.fill_style c t.paint.line;
-  C2d.fill c;
-  C2d.line_width c d;
-  C2d.stroke_style c t.paint.bg;
-  C2d.stroke c
+  Canvas.circle c (View.px t.view t.plot (Series.last_x s)) (View.py t.view t.plot (Series.last_y s)) (2.5 *. d);
+  Canvas.fill_style c t.paint.line;
+  Canvas.fill c;
+  Canvas.line_width c d;
+  Canvas.stroke_style c t.paint.bg;
+  Canvas.stroke c
 
 (* Lod reduces the series to at most four points per pixel column. *)
 let draw t =
   place t;
-  C2d.clear t.ctx t.clip.width t.clip.height;
+  Canvas.clear t.ctx t.clip.width t.clip.height;
   if Series.length t.series >= 2 then begin
     fit t;
     Lod.compute t.series t.view t.plot t.lod;
     let width = Float.max 1. (t.theme.line_width *. 0.75 *. Surface.dpr t.surface) in
-    C2d.draw_line t.ctx ~color:t.paint.line ~width ~clip:t.clip (Lod.points t.lod) (Lod.length t.lod);
+    Canvas.draw_line t.ctx ~color:t.paint.line ~width ~clip:t.clip (Lod.points t.lod) (Lod.length t.lod);
     last_dot t
   end
 
@@ -73,7 +73,7 @@ let layout t =
 let create ?(theme = Theme.dark) ~parent series =
   let surface = Surface.create ~focusable:false ~parent 1 in
   let t =
-    { surface; ctx = C2d.get (Surface.layer surface 0); fr = Frame.create (); series; theme;
+    { surface; ctx = Canvas.get (Surface.layer surface 0); fr = Frame.create (); series; theme;
       paint = Paint.make theme 1.; view = View.create (); plot = View.rect (); clip = View.rect ();
       range = Series.range (); lod = Lod.out () }
   in
