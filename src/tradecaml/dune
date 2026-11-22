@@ -2,4 +2,4 @@
 (library
  (name tradecaml)
  (public_name tradecaml)
- (libraries colstore scale downsample market ta engine lob))
+ (libraries colstore scale downsample market ta engine lob md keys table))

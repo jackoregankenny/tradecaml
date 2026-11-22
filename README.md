@@ -158,6 +158,10 @@ graph LR
   ta --> engine
   engine --> tradecaml["tradecaml (umbrella)"] --> web --> js["js (bundle)"]
   lob --> tradecaml
+  colstore --> md --> tradecaml
+  keys --> tradecaml
+  colstore --> table --> tradecaml
+  scale --> table
   web --> bonsai
 ```
 
@@ -168,8 +172,11 @@ graph LR
 | [**downsample**](src/downsample/README.md) | M4 level of detail with zoom-level caches | Lossless downsampling, cache invalidation |
 | [**market**](src/market/README.md) | OHLCV bars, intervals, GARCH prices, order books, footprints | Order books, tick-rule classification, resampling |
 | [**lob**](src/lob/README.md) | Limit order book and matching engine: limit, market, IOC, FOK, cancel, amend | Price-time priority, object pools, open addressing, tail latency |
+| [**md**](src/md/README.md) | Market data model: instruments in integer ticks and lots, a trade tape, a level-2 depth book with bounded memory | Fixed-point prices, ring buffers, change tracking for several readers |
 | [**ta**](src/ta/README.md) | Composable kernels (rolling windows, EMA/RMA, WMA, standard deviation, rolling extremes, true range, running sums), custom studies, and SMA, EMA, Bollinger, RSI, MACD, VWAP | Streaming and online algorithms, sliding Welford, rolling extremes |
 | [**engine**](src/engine/README.md) | Model, candles, profiles, sessions, bricks, drawings, feeds, tracks | State machines, incremental view maintenance |
+| [**keys**](src/keys/README.md) | Headless keymaps with chord sequences, a fuzzy matcher with top-k, a command registry for palettes and command lines | Scoped key sequences, dynamic programming, bounded heaps |
+| [**table**](src/table/README.md) | Headless data table: sort, filter, group and aggregate over 100k+ live rows, with a row window for virtualised rendering | Incremental view maintenance, Fenwick trees, order-statistic blocks |
 | [**web**](src/web/README.md) | The `Chart` widget, WebGPU and Canvas 2D backends | GPU instancing, layered rendering, FFI |
 
 ### Roadmap: beyond charting

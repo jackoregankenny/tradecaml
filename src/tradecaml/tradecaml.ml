@@ -29,3 +29,14 @@ module Stats = Engine.Stats
 module Bricks = Engine.Bricks
 module Track = Engine.Track
 module Lob = Lob
+module Instrument = Md.Instrument
+module Trades = Md.Trades
+module Depth = Md.Depth
+module Keymap = Keys.Keymap
+module Fuzzy = Keys.Fuzzy
+module Command = Keys.Command
+module Datatable = Table.Datatable
+
+(* The table's other public modules ([Source], [Schema], [Layout]…) have
+   names too general for the top level, so they stay under [Table]. *)
+module Table = Table
