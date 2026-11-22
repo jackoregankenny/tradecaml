@@ -1,0 +1,64 @@
+# Release build (which runs the [@zero_alloc] checks), every test, and the
+# bundle guard, on each pull request and on main.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # OxCaml is Jane Street's OCaml 5.2 branch, from its own opam repository.
+      # setup-ocaml caches the switch, so only the first run builds the compiler.
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ocaml-variants.5.2.0+ox
+          opam-repositories: |
+            ox: git+https://github.com/oxcaml/opam-repository.git
+            default: https://github.com/ocaml/opam-repository.git
+          opam-pin: false
+          dune-cache: true
+
+      # bonsai_web needs the vendored ppx_css: see docs/building.md.
+      - name: Install dependencies
+        run: |
+          opam pin add -y -n --kind=path ppx_css .oxcaml/vendor/ppx_css
+          opam install -y dune js_of_ocaml js_of_ocaml-compiler js_of_ocaml-ppx qcheck-core bonsai_web
+
+      - name: Build (release, zero-alloc checked)
+        run: opam exec -- dune build --root . --profile release @all
+
+      - name: Test
+        run: opam exec -- dune test --root . --profile release
+
+      - name: keys under js_of_ocaml
+        run: opam exec -- dune build --root . --profile release @test/keys/js/js
+
+      # The same check as scripts/bundle.sh, which is written for macOS.
+      - name: Bundle guard
+        run: |
+          opam exec -- dune build --root . --profile release src/js/tradecaml_js.bc.js
+          opam exec -- js_of_ocaml --pretty --opt 3 -o /tmp/pretty.js _build/default/src/js/tradecaml_js.bc-for-jsoo
+          if grep -o "function caml_\(compare_val\|format_float\|parse_format\)\b" /tmp/pretty.js | sort -u | grep .; then
+            echo "error: polymorphic compare or Printf linked into the bundle" >&2
+            exit 1
+          fi
+          f=_build/default/src/js/tradecaml_js.bc.js
+          echo "bundle: raw $(wc -c <"$f")  gzip $(gzip -9c "$f" | wc -c)"
