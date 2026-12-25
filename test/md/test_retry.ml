@@ -1,7 +1,8 @@
 open Md.Retry
 
 let bounds =
-  QCheck.Test.make ~name:"retry: random policies match repeated multiplication" ~count:2000 (QCheck.int_range 0 1_000_000)
+  QCheck.Test.make ~name:"retry: random policies match repeated multiplication" ~count:2000
+    QCheck.(make ~print:string_of_int Gen.(oneof_weighted [ (1, return 32928); (99, int_range 0 1_000_000) ]))
     (fun seed ->
       let r = Random.State.make [| seed |] in
       let f = Random.State.float r in
@@ -14,8 +15,12 @@ let bounds =
       for _ = 1 to n do d := Float.min cap (!d *. factor) done;
       let got = delay p ~attempt:n ~rand and full = delay p ~attempt:n ~rand:0. in
       let expected = !d *. (1. -. jitter *. Float.max 0. (Float.min 1. rand)) in
+      (* Seed 32928: inlining can fuse the final multiply and add in
+         [at], rounding once instead of twice. Keep delay bounds exact. *)
+      let deadline = at p ~attempt:n ~rand ~now:10. in
       (1. -. jitter) *. full <= got && got <= full && full <= cap
-      && Float.abs (got -. expected) <= 1e-12 *. !d && at p ~attempt:n ~rand ~now:10. = 10. +. got
+      && Float.abs (got -. expected) <= 1e-12 *. !d
+      && Float.abs (deadline -. (10. +. got)) <= 2. *. Float.epsilon *. deadline
       && give_up p ~attempt:n = (n >= max_attempts))
 
 let check name = QCheck.Test.make ~count:1 ~name QCheck.unit
