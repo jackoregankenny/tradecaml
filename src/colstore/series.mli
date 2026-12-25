@@ -34,7 +34,7 @@ val last_x : t -> float
 val last_y : t -> float
 
 val append : t -> float -> float -> unit
-(** @raise Invalid_argument if x is smaller than the last x. *)
+(** @raise Invalid_argument if x is NaN or smaller than the last x. *)
 
 val set_y : t -> int -> float -> unit
 
