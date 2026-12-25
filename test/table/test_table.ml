@@ -587,11 +587,26 @@ let regressions () =
   D.set_num t ~row:0 ~col:1 #9.;
   check "a change moves it" (D.version_of t 0 <> v)
 
+let edit_scroll () =
+  let t = small () in
+  D.set_sort t [ (1, Asc) ];
+  D.set_viewport t ~top:2 ~height:2;
+  let before = D.row t 2 in
+  D.set_num t ~row:1 ~col:1 #98.;
+  check "same rank above screen" (D.top t = 2 && D.row t (D.top t) = before);
+  D.set_num t ~row:1 ~col:1 #2000.;
+  check "moves below screen" (D.top t = 1 && D.row t (D.top t) = before);
+  D.set_num t ~row:2 ~col:1 #1235.;
+  check "same rank at top" (D.top t = 1);
+  D.set_follow t false;
+  check "already stopped following" (D.top t = 1)
+
 let () =
   List.iter
     (fun (name, f) ->
       try f (); Printf.printf "ok   %s\n%!" name
       with e -> Printf.printf "FAIL %s: %s\n%!" name (Printexc.to_string e); exit 1)
-    [ ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
+    [ ("edit_scroll", edit_scroll);
+      ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]

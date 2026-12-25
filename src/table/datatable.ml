@@ -192,10 +192,21 @@ let[@zero_alloc] appended t =
     place t (t.known - 1)
   done
 
+let[@inline] clamp_top t i = Int.max 0 (Int.min i (Entries.visible t.entries - 1))
+
 let[@zero_alloc] changed t r =
   if r >= 0 && r < t.known then begin
-    unplace t r;
-    place t r
+    (* Removing and reinserting the same row can also remove and reinsert
+       its headers. Anchor once across the whole edit, not each half. *)
+    if t.follow_ || t.top_ = 0 then (unplace t r; place t r)
+    else begin
+      let i = t.top_ in
+      let e = Entries.nth t.entries i in
+      t.top_ <- 0;
+      unplace t r;
+      place t r;
+      t.top_ <- (if Entries.is_visible t.entries e then Entries.position t.entries e else clamp_top t i)
+    end
   end
 
 (* A write re-places its row only if the field decides placement. *)
@@ -270,7 +281,8 @@ let regroup t =
 
 let rebuild t how =
   note_inputs t;
-  how t
+  how t;
+  t.top_ <- clamp_top t t.top_
 
 let refresh t =
   for r = 0 to t.known - 1 do
@@ -407,21 +419,22 @@ let set_collapsed t g v =
   if g > 0 && g < Groups.count t.groups && collapsed t g <> v then begin
     Groups.set_collapsed t.groups g v;
     Groups.touch t.groups g;
-    iter_subtree t g (fun e -> show t e (visible t e))
+    iter_subtree t g (fun e -> show t e (visible t e));
+    t.top_ <- clamp_top t t.top_
   end
 
 (* ---- Viewport ---- *)
 
 let anchor t = if t.newest then 0 else Int.max 0 (rows t - t.height)
-let top t = if t.follow_ then anchor t else Int.max 0 (Int.min t.top_ (rows t - 1))
+let top t = if t.follow_ then anchor t else t.top_
 
 let set_viewport t ~top ~height =
-  t.top_ <- Int.max 0 top;
+  t.top_ <- clamp_top t top;
   t.height <- Int.max 0 height;
   t.follow_ <- false
 
 let set_follow t v =
-  t.top_ <- anchor t;
+  if t.follow_ then t.top_ <- clamp_top t (anchor t);
   t.follow_ <- v
 
 (* ---- Text ---- *)
