@@ -1,6 +1,7 @@
 (** Bar intervals ("resolutions"): aligning a time to the start of its
     bar, and resampling fine bars into coarser ones. Times are UTC seconds;
-    days start at 00:00 and weeks on Monday. *)
+    days start at 00:00 and weeks on Monday. [seconds], [equal], [bar_start]
+    and [resample] raise [Invalid_argument] for non-positive durations. *)
 
 type t = Minutes of int | Hours of int | Day | Week
 
@@ -13,7 +14,8 @@ val of_label : string -> t option
 val equal : t -> t -> bool
 
 val bar_start : t -> float -> float
-(** Start of the bar holding a time. *)
+(** Start of the bar holding a finite time.
+    @raise Invalid_argument for a non-finite time. *)
 
 val resample : t -> Bars.t -> Bars.t
 (** Merge bars that fall in the same bar of the (coarser) interval: first
