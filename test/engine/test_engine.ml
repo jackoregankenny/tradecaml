@@ -239,3 +239,39 @@ let track_intervals () =
   check 60.
 
 let () = track_intervals ()
+
+(* Querying cached coarse intervals between ticks must give exactly the
+   history obtained by aggregating the minute bars at that moment. *)
+let synthetic_history () =
+  let callback = ref ignore in
+  let every _ f = callback := f; ignore in
+  let feed = Feed.synthetic ~minutes:20 ~now:2_200_000_000. ~defer:(fun f -> f ()) ~every Feed.samples in
+  let symbol = "DAP" in
+  let history interval =
+    let page = ref (Bars.create ()) in
+    feed.history ~symbol ~interval ~before:infinity ~count:1000 (fun b -> page := b);
+    !page
+  in
+  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> ());
+                    bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
+  let cancel = feed.subscribe ~symbol ~interval:Interval.Day live in
+  let check interval =
+    let expected = Interval.resample interval (history (Interval.Minutes 1)) in
+    let actual = history interval in
+    assert (Bars.length actual = Bars.length expected);
+    for i = 0 to Bars.length expected - 1 do
+      List.iter (fun field -> assert (field expected i = field actual i))
+        Bars.[ time; open_; high; low; close; volume ]
+    done
+  in
+  let rng = Random.State.make [| 91 |] in
+  check Interval.Day;
+  !callback ();
+  check Interval.Day;
+  for _ = 1 to 100 do
+    if Random.State.bool rng then !callback ()
+    else check (if Random.State.bool rng then Interval.Day else Interval.Minutes 5)
+  done;
+  cancel ()
+
+let () = synthetic_history ()
