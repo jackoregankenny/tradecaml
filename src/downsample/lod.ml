@@ -2,8 +2,8 @@
 
    Produces the pixel-space polyline for a series in a view. When the view
    holds more points than ~2 per pixel column, each column is reduced to at
-   most four vertices (first, min, max, last: the M4 reduction), which is
-   indistinguishable from drawing every point.
+   most four vertices (first, min, max, last: the M4 reduction), grouping
+   bins by their centres rather than splitting them across pixels.
 
    Points are binned in data space: at level L, bin k holds the points with x
    in [k*2^L, (k+1)*2^L). The level is the largest whose bins are no wider
@@ -346,7 +346,13 @@ let column o xs ys (l : level) j j2 a b =
   else begin
     let first = Column.get ys a and last = Column.get ys (b - 1) in
     raw_y o xs a first;
-    if j2 = j + 1 then begin
+    if a <> Array.unsafe_get l.bnd j || b <> Array.unsafe_get l.bnd j2 then begin
+      (* The cache is view-independent. A clipped edge needs its own extrema. *)
+      Series.minmax o.owner a b mm;
+      acc.alo <- mm.lo;
+      acc.ahi <- mm.hi
+    end
+    else if j2 = j + 1 then begin
       acc.alo <- Float.Array.unsafe_get l.lo j;
       acc.ahi <- Float.Array.unsafe_get l.hi j
     end
@@ -421,8 +427,7 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
       key.bka <- ka;
       let l = build o s ~lv ~nb in
       let bnd = l.bnd in
-      let first_i = Array.unsafe_get bnd 0 and last_i = Array.unsafe_get bnd nb in
-      if first_i > 0 then raw o xs ys (first_i - 1);
+      if i0 > 0 then raw o xs ys (i0 - 1);
       (* Bins are one or two to a pixel column: draw each column's bins as
          one, the column being the one holding the bin's centre. *)
       let ws = w *. pm.sx and c0 = pm.ox +. ((ka +. 0.5) *. w *. pm.sx) in
@@ -437,11 +442,11 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
           cur.j2 <- j + 1;
           while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
           col.x <- x +. 0.5;
-          column o xs ys l j cur.j2 a (Array.unsafe_get bnd cur.j2);
+          column o xs ys l j cur.j2 (Int.max i0 a) (Int.min i1 (Array.unsafe_get bnd cur.j2));
           cur.j <- cur.j2
         end
       done;
-      if last_i < len then raw o xs ys last_i
+      if i1 < len then raw o xs ys i1
     end
   end
 
