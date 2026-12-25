@@ -1,4 +1,9 @@
-(** A table as TSV or CSV text. *)
+(** A table as TSV or CSV text.
+
+    These are data exports. Both formats preserve leading [=], [+], [-]
+    and [@], including in column names. Spreadsheet applications may
+    interpret such fields as formulas even in quoted CSV. Import untrusted
+    fields explicitly as text or sanitize them before spreadsheet use. *)
 
 type format = Tsv | Csv
 

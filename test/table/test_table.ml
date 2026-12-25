@@ -29,6 +29,12 @@ type op =
   | Group of int list
   | Agg of int * Schema.agg option
   | Collapse of int * bool (* visible header (mod headers) *)
+  | Scroll of int * int
+  | Follow of bool
+  | Select of int * int
+  | Clear
+  | Save
+  | Restore
   | Refresh
 
 let num_value col k = match col with 1 -> pxs.(k mod Array.length pxs) | 2 -> Float.of_int (1 + (k mod 5)) | _ -> Float.of_int ((k mod 4) - 1) |> fun v -> if v > 1. then Float.nan else v
@@ -67,6 +73,10 @@ let gen_op =
           (int_range 0 4)
           (option (oneof_list Schema.[ Sum; Mean; Wmean 2; Wmean 3; Min; Max; Count; Last ])) );
       (2, map2 (fun k b -> Collapse (k, b)) (int_range 0 1000) bool);
+      (2, map2 (fun a b -> Scroll (a, b)) small small);
+      (1, map (fun b -> Follow b) bool);
+      (2, map2 (fun a b -> Select (a, b)) small small);
+      (1, return Clear); (1, return Save); (1, return Restore);
       (1, return Refresh) ]
 
 let show_op = function
@@ -79,6 +89,12 @@ let show_op = function
   | Group l -> "group " ^ String.concat "," (List.map string_of_int l)
   | Agg (c, _) -> Printf.sprintf "agg %d" c
   | Collapse (k, b) -> Printf.sprintf "collapse %d %b" k b
+  | Scroll (a, b) -> Printf.sprintf "scroll %d %d" a b
+  | Follow b -> Printf.sprintf "follow %b" b
+  | Select (a, b) -> Printf.sprintf "select %d %d" a b
+  | Clear -> "clear"
+  | Save -> "save"
+  | Restore -> "restore"
   | Refresh -> "refresh"
 
 (* ---- The reference ---- *)
@@ -215,7 +231,9 @@ let expected_agg m rows c a =
       let sw = exact_sum (List.map snd ws) in
       if ws = [] || sw = 0. then Float.nan else exact_sum (List.map (fun (v, w) -> v *. w) ws) /. sw
 
-let close a b = a = b || (Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-6 *. Float.max 1. (Float.abs b)
+let close a b =
+  a = b || (Float.is_nan a && Float.is_nan b)
+  || (Float.is_finite a && Float.is_finite b && Float.abs (a -. b) <= 1e-6 *. Float.max 1. (Float.abs b))
 
 let agg_name = function
   | Schema.Sum -> "sum" | Mean -> "mean" | Wmean _ -> "wmean" | Min -> "min" | Max -> "max" | Count -> "count" | Last -> "last"
@@ -242,11 +260,11 @@ let aggs_agree t m =
 let show_entries l =
   String.concat " " (List.map (function R r -> string_of_int r | H p -> "[" ^ String.concat "/" p ^ "]") l)
 
-(* The repaint contract, on a screen a third of the way down: an entry
+(* The repaint contract, on the current screen: an entry
    whose text changed since the last step has a new version. [window] must
    agree with [row]. *)
-let repaint t seen =
-  let buf = Array.make 30 0 and top = D.rows t / 3 in
+let repaint t seen top height =
+  let buf = Array.make height 0 in
   let n = D.window t ~top buf in
   let texts e = String.concat "|" (List.init 5 (D.cell_text t e)) in
   let ok e =
@@ -255,29 +273,43 @@ let repaint t seen =
     Hashtbl.replace seen e (v, s);
     fine || QCheck.Test.fail_reportf "entry %d: text changed, version did not" e
   in
-  (n = Int.min 30 (D.rows t - top) || QCheck.Test.fail_reportf "window: %d of %d" n (D.rows t))
+  (n = Int.min height (D.rows t - top) || QCheck.Test.fail_reportf "window: %d of %d" n (D.rows t))
   && List.for_all (fun i -> buf.(i) = D.row t (top + i)) (List.init n Fun.id)
-  && List.for_all ok (List.init n (fun i -> buf.(i)))
+  && ok (-1) && List.for_all ok (List.init (D.rows t) (D.row t))
   && (match D.row t (D.rows t) with _ -> false | exception Invalid_argument _ -> true)
 
 let random_streams =
   let count = match Sys.getenv_opt "TABLE_SMALL" with Some _ -> 30 | None -> 300 in
   QCheck.Test.make ~count ~name:"table: random streams match filter-sort-group of a list"
-    QCheck.(triple bool (oneof_list [ 4; 5; 64 ]) (make ~print:(fun l -> String.concat "; " (List.map show_op l)) Gen.(list_size (int_range 1 300) gen_op)))
+    QCheck.(make ~print:(fun (newest, block, ops) ->
+        Printf.sprintf "newest=%b block=%d: %s" newest block (String.concat "; " (List.map show_op ops)))
+      Gen.(triple bool (oneof_list [ 4; 5; 64 ]) (list_size (int_range 1 300) gen_op)))
     (fun (newest, block, ops) ->
       let src = Source.log ~nums:3 ~texts:2 () in
       let t = D.create ~order:(if newest then D.Newest_first else D.Oldest_first) ~block cols src in
       let seen = Hashtbl.create 64 in
-      let m = { src; newest; filters = Array.make 5 None; search = []; sort = []; group = []; aggs = Array.make 5 None; collapsed = [] } in
+      let m = { src = Source.log ~nums:3 ~texts:2 (); newest; filters = Array.make 5 None; search = []; sort = []; group = []; aggs = Array.make 5 None; collapsed = [] } in
+      let selection = Selection.create () and layout = Layout.create cols in
+      let ranges = ref [] and current = ref None and epoch = ref 0 in
+      let top = ref 0 and height = ref 30 and follow = ref false and visible = ref [] in
+      D.set_viewport t ~top:0 ~height:!height;
+      let snapshot () =
+        (Saved.save t, Array.copy m.filters, m.search, m.sort, m.group, Array.copy m.aggs)
+      in
+      let saved = ref (snapshot ()) in
+      let regroup () = incr epoch; m.collapsed <- [] in
       let step op =
         match op with
         | Append (a, b, c, d, e) ->
-            let r = Source.add_row src in
-            Source.set_text src ~row:r ~field:0 (text_value 0 a);
-            Source.set_num src ~row:r ~field:0 (num_value 1 b);
-            Source.set_num src ~row:r ~field:1 (num_value 2 c);
-            Source.set_num src ~row:r ~field:2 (num_value 3 d);
-            Source.set_text src ~row:r ~field:1 (text_value 4 e);
+            let append src =
+              let r = Source.add_row src in
+              Source.set_text src ~row:r ~field:0 (text_value 0 a);
+              Source.set_num src ~row:r ~field:0 (num_value 1 b);
+              Source.set_num src ~row:r ~field:1 (num_value 2 c);
+              Source.set_num src ~row:r ~field:2 (num_value 3 d);
+              Source.set_text src ~row:r ~field:1 (text_value 4 e)
+            in
+            append m.src; append src;
             D.appended t
         | Edit (r, c, v, through) ->
             let n = Source.length src in
@@ -285,9 +317,11 @@ let random_streams =
               let r = r mod n in
               match cols.(c).field with
               | Schema.Num f ->
+                  Source.set_num m.src ~row:r ~field:f (num_value c v);
                   if through then D.set_num t ~row:r ~col:c (Float_u.of_float (num_value c v))
                   else (Source.set_num src ~row:r ~field:f (num_value c v); D.changed t r)
               | Schema.Str f ->
+                  Source.set_text m.src ~row:r ~field:f (text_value c v);
                   if through then D.set_text t ~row:r ~col:c (text_value c v)
                   else (Source.set_text src ~row:r ~field:f (text_value c v); D.changed t r)
             end
@@ -299,7 +333,7 @@ let random_streams =
             (* The table drops nothing; the reference uses the first key per column. *)
             m.sort <- l;
             D.set_sort t l
-        | Group l -> m.group <- l; m.collapsed <- []; D.set_group t l
+        | Group l -> m.group <- l; regroup (); D.set_group t l
         | Agg (c, a) -> m.aggs.(c) <- a; D.set_agg t ~col:c a
         | Collapse (k, b) ->
             let heads = List.filter (fun i -> D.row t i < 0) (List.init (D.rows t) Fun.id) in
@@ -311,7 +345,68 @@ let random_streams =
               D.set_collapsed t g b;
               assert (D.collapsed t g = b)
             end
-        | Refresh -> m.collapsed <- []; D.refresh t
+        | Scroll (i, h) ->
+            height := h; top := i; follow := false;
+            D.set_viewport t ~top:i ~height:h
+        | Follow b -> follow := b; D.set_follow t b
+        | Select (a, b) ->
+            let n = List.length !visible in
+            if n > 0 then begin
+              let a = a mod n and b = b mod n in
+              let at i = (!epoch, List.nth !visible i) in
+              current := Some (at a);
+              ranges := (at a, at b) :: !ranges;
+              Selection.set_current selection t a;
+              Selection.select_rows selection t a b
+            end
+        | Clear -> ranges := []; Selection.clear selection
+        | Save -> saved := snapshot ()
+        | Restore ->
+            let text, filters, search, sort, group, aggs = !saved in
+            Array.blit filters 0 m.filters 0 5;
+            Array.blit aggs 0 m.aggs 0 5;
+            m.search <- search; m.sort <- sort; m.group <- group;
+            regroup (); Saved.restore t text
+        | Refresh -> regroup (); D.refresh t
+      in
+      let screen op want =
+        let n = List.length want in
+        let position e = Option.value ~default:(-1) (List.find_index (( = ) e) want) in
+        let selected (since, e) = match e with H _ when since <> !epoch -> -1 | _ -> position e in
+        let span (a, b) =
+          let a = selected a and b = selected b in
+          if a < 0 || b < 0 then None else Some (Int.min a b, Int.max a b, 0, 4)
+        in
+        let clamp i = Int.max 0 (Int.min (n - 1) i) in
+        top := (if !follow then (if newest then 0 else Int.max 0 (n - !height))
+                else match op, List.nth_opt !visible !top with
+                | (Append _ | Edit _ | Collapse _), Some e when !top > 0 && position e >= 0 -> position e
+                | Collapse _, Some _ ->
+                    (* A collapse removes a contiguous run. The first
+                       surviving entry after the screen moves up to it. *)
+                    let after = List.filteri (fun i _ -> i >= !top) !visible in
+                    (match List.find_opt (fun e -> position e >= 0) after with
+                     | Some e -> position e
+                     | None -> clamp !top)
+                | _ -> clamp !top);
+        visible := want;
+        (D.top t = !top || QCheck.Test.fail_reportf "after %s: top %d want %d" (show_op op) (D.top t) !top)
+        && Selection.current selection t = Option.fold ~none:(-1) ~some:selected !current
+        && Selection.spans selection t layout = List.filter_map span !ranges
+        && repaint t seen !top !height
+        && List.for_all
+             (function
+               | H path ->
+                   let g = -1 - D.row t (position (H path)) in
+                   D.collapsed t g = List.mem path m.collapsed
+               | R r ->
+                   List.for_all
+                     (fun c ->
+                       match value m c r with
+                       | `N x -> D.cell_text t r c = Schema.format ~plain:false cols.(c).kind x
+                       | `S s -> D.cell_text t r c = s)
+                     [ 0; 1; 2; 3; 4 ])
+             want
       in
       List.for_all
         (fun op ->
@@ -321,7 +416,8 @@ let random_streams =
           || QCheck.Test.fail_reportf "after %s:\n got  %s\n want %s" (show_op op) (show_entries got) (show_entries want))
           && aggs_agree t m
           && List.for_all (fun i -> D.find t (D.row t i) = i) (List.init (D.rows t) Fun.id)
-          && repaint t seen)
+          && D.group_epoch t = !epoch
+          && screen op want)
         ops)
 
 (* ---- Fixed tests ---- *)
@@ -407,6 +503,13 @@ let small () =
     src
 
 let saved_view () =
+  let cols = Schema.[| column "a\tb\nc\rd\\e" Text (Str 0) |] in
+  let t = D.create cols (Source.log ~nums:0 ~texts:1 ()) in
+  D.set_filter t ~col:0 (Some (Any_of [| ""; "\t"; "\n"; "\\n" |]));
+  D.set_sort t [ (0, Desc) ];
+  let saved = Saved.save t in
+  Saved.restore t (saved ^ "sort\tmissing\tasc\nfilter\tmissing\teq\tx\n");
+  check "escaped column and values" (Saved.save t = saved);
   let t = small () in
   let l = Layout.create (D.columns t) in
   Layout.move l ~col:2 ~to_:0;
@@ -441,6 +544,9 @@ let saved_view () =
     (raises (fun () -> D.create Schema.[| column "a" Text (Str 0); column "a" Text (Str 0) |] (Source.log ~nums:0 ~texts:1 ())))
 
 let export () =
+  let cells = [ [| "=1"; "+2"; "-3"; "@x"; "a\tb\nc\rd\"e" |] ] in
+  check "raw CSV" (Export.lines Csv cells = "=1,+2,-3,@x,\"a\tb\nc\rd\"\"e\"\n");
+  check "raw TSV" (Export.lines Tsv cells = "=1\t+2\t-3\t@x\ta b c d\"e\n");
   let t = small () in
   let cols = all_cols t in
   let tsv = Export.table ~cols t Tsv in
@@ -587,6 +693,21 @@ let regressions () =
   D.set_num t ~row:0 ~col:1 #9.;
   check "a change moves it" (D.version_of t 0 <> v)
 
+let churn () =
+  let t = small () in
+  D.set_agg t ~col:1 (Some Sum);
+  D.set_agg t ~col:2 (Some Min);
+  D.set_group t [ 0 ];
+  let group = -1 - D.row t 0 in
+  for i = 1 to 10_000 do
+    let x = if i mod 2 = 0 then 1e16 else 0.25 in
+    D.set_num t ~row:0 ~col:1 (Float_u.of_float x);
+    D.set_text t ~row:0 ~col:0 (if i mod 2 = 0 then "AAPL" else "TSLA");
+    check "churn: total" (D.agg_value t ~group:0 ~col:1 = x +. 1334.);
+    check "churn: empty and returning group"
+      (if i mod 2 = 0 then D.agg_value t ~group ~col:2 = 10. else Float.is_nan (D.agg_value t ~group ~col:2))
+  done
+
 let edit_scroll () =
   let t = small () in
   D.set_sort t [ (1, Asc) ];
@@ -685,7 +806,7 @@ let () =
     (fun (name, f) ->
       try f (); Printf.printf "ok   %s\n%!" name
       with e -> Printf.printf "FAIL %s: %s\n%!" name (Printexc.to_string e); exit 1)
-    [ ("edit_scroll", edit_scroll);
+    [ ("churn", churn); ("edit_scroll", edit_scroll);
       ("invalid_view", invalid_view);
       ("invalid_layout", invalid_layout);
       ("outside", outside);

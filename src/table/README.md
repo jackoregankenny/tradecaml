@@ -66,11 +66,16 @@ then sort keys, then source index; a header sorts before its subtree),
 group, kept as rows come and go. Sums are compensated (Neumaier), so adding
 1e16, then 1, then removing 1e16 leaves 1. A min or max counts the rows
 holding it: when the last of them leaves and nothing as extreme replaces
-it, the group is *stale*, as it is after an infinite value leaves or after
+it, the group is *stale*, as it is after a removal leaves a non-finite sum or after
 more removals than it has rows. A stale group is recomputed from its
 cached values when next read, O(group), so the cost is amortised over that
 many updates. A monotone column's max, or the newest row's last, never
 goes stale.
+
+**Export.** CSV quotes separators, line breaks and quotes. TSV replaces
+tabs and line breaks with spaces. Both keep formula prefixes such as
+`=`, `+`, `-` and `@`. When importing untrusted fields into a spreadsheet,
+treat them as text.
 
 **Repainting.** `version_of e` changes whenever what entry `e` shows
 changes. A renderer remembers `(entry, version)` per screen slot and
@@ -88,7 +93,7 @@ compared with `<>` only, since they wrap after 2³¹ changes on JavaScript.
 
 ## Tested and measured
 
-- **Property test** ([test/table/test_table.ml](../../test/table/test_table.ml)): 300 random streams of up to 300 steps, with blocks of 4, 5 or 64 entries so that small streams split blocks, grow the pool and walk deep Fenwick paths. Steps: appends, edits (through the table, or by writing the source and calling `changed`), filters of every kind, searches, multi-key sorts, one or two grouping levels, every aggregate, collapses and refreshes, in both orders. Values include ±1e16 and ±∞. After every step: the visible entries equal a naive reference (filter a list, stable-sort it, group it recursively); every visible group's aggregates and the totals equal an exact recomputation; `find` inverts `row`; `window` agrees with `row`; and on a screen a third of the way down, every entry whose text changed has a new version.
+- **Property test** ([test/table/test_table.ml](../../test/table/test_table.ml)): 300 random streams of up to 300 steps, with blocks of 4, 5 or 64 entries so that small streams split blocks, grow the pool and walk deep Fenwick paths. Steps: appends, edits (through the table, or by writing the source and calling `changed`), filters of every kind, searches, multi-key sorts, one or two grouping levels, every aggregate, collapses and refreshes, in both orders. Values include ±1e16 and ±∞. After every step: the visible entries equal a naive reference (filter a list, stable-sort it, group it recursively); every visible group's aggregates and the totals equal an exact recomputation; `find` inverts `row`; `window` agrees with `row`; and the current viewport and selection agree through scrolling, following and saved-view restores; and every visible entry whose text changed has a new version.
 - **More properties**: 20,000 random float bit patterns write and read back bit for bit; 300 random views and layouts survive `Saved.save` then `restore`.
 - **Fixed tests**: saved views (search, exact floats, escaped tabs, unknown columns and lines skipped, unknown versions rejected); TSV and CSV with quoting and totals; selection export, the selection and current row through a re-sort, a filter and a regroup; following the tail; rows arriving and leaving above the screen; a caller-owned source growing; and one test for each of the review's findings: cancellation, a transient infinity, weights returning to zero, the max row rising and falling, the last row leaving, reads out of range, and unchanged writes.
 - **Ten deliberate bugs** each make the tests fail: no min/max vacating, plain sums, no poisoning on infinity, no churn limit, no last vacating, collapse ignoring ancestors, a wrong newest-first tiebreak, a header not re-versioned when its aggregates change, `window` off by one, and a split dropping an entry.
