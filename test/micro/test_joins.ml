@@ -66,3 +66,105 @@ let joins () =
   done
 
 let () = joins ()
+
+let same expected actual =
+  if not (expected = actual || (Float.is_nan expected && Float.is_nan actual)
+          || abs_float (expected -. actual) <= 1e-10 *. Float.max 1. (abs_float expected))
+  then failwith (Printf.sprintf "expected %.17g, got %.17g" expected actual)
+
+(* ---- Sampling ---- *)
+
+(* Intersect each constant segment with a single bucket. Clock advances
+   change only [now] and the list of bucket starts to materialise. *)
+let sample events now start =
+  let stop = start +. 1. in
+  let last = ref nan and lo = ref infinity and hi = ref neg_infinity in
+  let sum = ref 0. and duration = ref 0. in
+  let observe x =
+    if not (Float.is_nan x) then (lo := Float.min !lo x; hi := Float.max !hi x)
+  in
+  let rec scan = function
+    | [] -> ()
+    | (time, x) :: rest ->
+      let until = match rest with [] -> now | (next, _) :: _ -> next in
+      if time < stop then last := x;
+      if start <= time && time < stop then observe x;
+      let dt = Float.min until stop -. Float.max time start in
+      if dt > 0. && not (Float.is_nan x) then begin
+        observe x;
+        sum := !sum +. (dt *. x);
+        duration := !duration +. dt
+      end;
+      scan rest
+  in
+  scan events;
+  (!last, (if !lo = infinity then nan else !lo), (if !hi = neg_infinity then nan else !hi), !sum /. !duration)
+
+let samples max_gap =
+  let origin = 0.25 in
+  let s = Sampler.create ~origin ~width:1. ~max_gap () in
+  let starts = ref [] and events = ref [] and now = ref (-25.) in
+  let check () =
+    assert (Sampler.length s = List.length !starts);
+    List.iteri (fun i start ->
+        let last, lo, hi, mean = sample !events !now start in
+        let read f col x = same x (f s i); same x (Column.get (col s) i) in
+        read Sampler.time Sampler.unsafe_time start;
+        read Sampler.last Sampler.unsafe_last last;
+        read Sampler.min Sampler.unsafe_min lo;
+        read Sampler.max Sampler.unsafe_max hi;
+        read Sampler.mean Sampler.unsafe_mean mean)
+      (List.rev !starts)
+  in
+  check ();
+  for _ = 1 to 100 do
+    now := !now +. step ();
+    let start = origin +. Float.floor (!now -. origin) in
+    (match !starts with
+     | old :: _ when old = start -> ()
+     | old :: _ when start -. old <= float_of_int (max_gap + 1) ->
+       for i = 1 to int_of_float (start -. old) do starts := (old +. float_of_int i) :: !starts done
+     | _ -> starts := start :: !starts);
+    if draw 4 = 0 then Sampler.advance s ~time:!now
+    else begin
+      let x = if draw 5 = 0 then nan else float_of_int (draw 200 - 100) in
+      events := !events @ [!now, x];
+      Sampler.add s ~time:!now x
+    end;
+    check ()
+  done;
+  List.iter (fun time -> invalid (fun () -> Sampler.advance s ~time)) [nan; infinity; neg_infinity; !now -. 1.];
+  invalid (fun () -> Sampler.add s ~time:(!now +. 5.) infinity);
+  invalid (fun () -> Sampler.time s min_int);
+  invalid (fun () -> Sampler.mean s (Sampler.length s));
+  check ()
+
+let boundaries () =
+  List.iter (fun width -> invalid (fun () -> Sampler.create ~width ())) [0.; -1.; nan; infinity];
+  List.iter (fun max_gap -> invalid (fun () -> Sampler.create ~max_gap ~width:1. ())) [min_int; max_int];
+  invalid (fun () -> Sampler.create ~origin:nan ~width:1. ());
+  let epoch = 1_798_000_000. in
+  List.iter (fun origin ->
+      let s = Sampler.create ~width:0.1 ~origin () in
+      let edge i = epoch +. float_of_int i /. 10. in
+      Sampler.add s ~time:epoch 10.;
+      for i = 1 to 5000 do
+        let at = edge i in
+        Sampler.advance s ~time:(Float.pred at);
+        assert (Sampler.length s = i);
+        Sampler.add s ~time:at 20.;
+        assert (Sampler.length s = i + 1);
+        assert (Sampler.time s i = at);
+        same 20. (Sampler.min s i);
+        same nan (Sampler.mean s i);
+        Sampler.advance s ~time:(Float.succ at);
+        same 20. (Sampler.mean s i)
+      done;
+      Sampler.advance s ~time:(epoch +. 1e9 +. 0.05);
+      assert (Sampler.length s = 5002);
+      same 20. (Sampler.mean s 5001))
+    [0.; epoch]
+
+let () =
+  for _ = 1 to 8 do List.iter samples [0; 3; 30] done;
+  boundaries ()
