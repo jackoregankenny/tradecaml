@@ -17,13 +17,14 @@ type t = {
   mutable lod : Lod.out;
   mutable owner : Bars.t;
   mutable org : int;
+  mutable interval : float;
 }
 
 let no_bars = Bars.create ()
 
 let create ~name ~overlay style =
   { name; style; overlay; data = Series.create (); placed = Series.create (); lod = Lod.out ();
-    owner = no_bars; org = 0 }
+    owner = no_bars; org = 0; interval = nan }
 
 let name t = t.name
 let style t = t.style
@@ -37,6 +38,8 @@ let add t ~time y =
     invalid_arg "Track.add: time before the last point";
   Series.append t.data time y
 
+(* The lower bound is in [0,n]. Read j only below n, and its predecessor
+   only if nonnegative. Both point columns cover [0, Series.length data). *)
 (* Position of [time], or nan while no bar holds it yet. Unboxed: a float
    returned from a call that isn't inlined would be allocated. *)
 let[@inline] position b ~interval time : float# =
@@ -70,7 +73,8 @@ let place t b ~interval =
 
 let sync t b ~interval =
   let interval = if interval > 0. then interval else 1. in
-  if t.owner != b || Bars.origin b <> t.org then begin
+  if t.owner != b || Bars.origin b <> t.org || interval <> t.interval then begin
+    t.interval <- interval;
     t.placed <- Series.create ();
     t.lod <- Lod.out ();
     t.owner <- b;
