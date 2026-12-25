@@ -20,8 +20,9 @@ val create : ?seed:int -> unit -> t
 val sync : t -> Bars.t -> unit
 (** Bring the columns up to date: an appended bar costs one column, a live
     tick redoes the last one, history in front costs its own columns. A price
-    leaving the grid, or more than {!cap} bars, rebuilds everything ({!epoch}
-    changes). *)
+    leaving the grid or at least {!cap} new bars rebuilds everything
+    ({!epoch} changes). Smaller appends retire expired columns from the
+    visible range without releasing their backing storage. *)
 
 val epoch : t -> int
 val changed : t -> int
@@ -29,7 +30,8 @@ val changed : t -> int
 
 val front : t -> int
 (** When the last {!sync} added history in front: the physical position of
-    the previous first bar (its merged groups changed); otherwise [max_int]. *)
+    the previous first bar. When columns expire, the new first position.
+    Its merged groups changed. Otherwise [max_int]. *)
 
 val origin : t -> int
 (** {!Bars.origin} at the last sync: group [j] of level [k] holds bars whose
