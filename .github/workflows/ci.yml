@@ -41,7 +41,7 @@ jobs:
         id: switch
         with:
           path: ~/.opam
-          key: deps-${{ env.compiler }}-${{ hashFiles('scripts/ci-deps.sh', '.oxcaml/vendor/ppx_css/**') }}
+          key: deps-${{ env.compiler }}-${{ hashFiles('*.opam', 'scripts/ci-deps.sh', '.oxcaml/vendor/ppx_css/**') }}
           restore-keys: compiler-${{ env.compiler }}
 
       # Checkpoint the slow compiler build before trying Bonsai. Caches are
@@ -55,6 +55,18 @@ jobs:
           path: ~/.opam
           key: compiler-${{ env.compiler }}
 
+      # On a cold switch, check the native package before installing JS.
+      - name: Install headless dependencies
+        if: steps.switch.outputs.cache-hit != 'true'
+        run: |
+          opam install -y --switch="$TRADECAML_SWITCH" --deps-only ./tradecaml.opam
+          if opam list --switch="$TRADECAML_SWITCH" --installed --short | grep '^js_of_ocaml'; then
+            echo "Unexpected JavaScript dependency in tradecaml" >&2
+            exit 1
+          fi
+      - name: Build headless package
+        run: scripts/build.sh --only-packages tradecaml @install
+
       - name: Install dependencies
         if: steps.switch.outputs.cache-hit != 'true'
         run: OPAMSWITCH="$TRADECAML_SWITCH" scripts/ci-deps.sh
@@ -65,7 +77,9 @@ jobs:
           key: ${{ steps.switch.outputs.cache-primary-key }}
 
       - name: Release build (including zero-alloc checks and Bonsai example)
-        run: TRADECAML_BONSAI=1 scripts/build.sh @all
+        run: |
+          TRADECAML_BONSAI=1 scripts/build.sh @all @opam
+          git diff --exit-code -- '*.opam'
 
       # @runtest includes examples and the native/Node table comparison.
       # @js picks up the keys test and any future Node aliases.
