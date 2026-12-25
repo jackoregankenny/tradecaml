@@ -275,3 +275,48 @@ let synthetic_history () =
   cancel ()
 
 let () = synthetic_history ()
+
+(* A scheduler can have already queued one callback when cancelled. *)
+let cancelled_trade () =
+  let callback = ref ignore and calls = ref 0 in
+  let every _ f = callback := f; ignore in
+  let feed = Feed.synthetic ~minutes:2 ~now:2_200_000_000. ~defer:(fun f -> f ()) ~every Feed.samples in
+  let interval = Interval.Minutes 1 and symbol = "DAP" in
+  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> incr calls);
+                    bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
+  let volume () =
+    let v = ref 0. in
+    feed.history ~symbol ~interval ~before:infinity ~count:1 (fun b -> v := Bars.volume b 0);
+    !v
+  in
+  let cancel = feed.subscribe ~symbol ~interval live in
+  !callback ();
+  let before = volume () in
+  cancel ();
+  !callback ();
+  assert (!calls = 1 && volume () = before)
+
+let () = cancelled_trade ()
+
+let live_bars () =
+  let callback = ref None in
+  let feed = Feed.{
+    symbols = [];
+    history = (fun ~symbol:_ ~interval:_ ~before:_ ~count:_ k -> k (Bars.create ()));
+    subscribe = (fun ~symbol:_ ~interval:_ live -> callback := Some live; ignore)
+  } in
+  let model = Model.create_data (Model.Bars (Bars.create ())) in
+  let session = Feed.session feed model in
+  Feed.load session ~symbol:"X" ~interval:(Minutes 1);
+  let live = Option.get !callback in
+  let send time p = live.bar ~time ~open_:p ~high:p ~low:p ~close:p ~volume:1. in
+  send 60. 3.;
+  send 60. 4.;
+  send 0. 5.;
+  Feed.close session;
+  send 120. 6.;
+  live.trade ~time:180. ~price:7. ~volume:2.;
+  let b = Model.bars model in
+  assert (Bars.length b = 1 && Bars.close b 0 = 4.)
+
+let () = live_bars ()
