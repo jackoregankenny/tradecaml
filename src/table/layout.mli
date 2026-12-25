@@ -18,10 +18,12 @@ val order : t -> int array
 (** Every column, hidden ones included. A fresh array. *)
 
 val move : t -> col:int -> to_:int -> unit
-(** Move a column to position [to_] of {!order}. *)
+(** Move a column to position [to_] of {!order}, clamped to either end.
+    @raise Invalid_argument for an unknown column, without changing the order. *)
 
 val reorder : t -> int list -> unit
-(** These columns first, in this order; the rest after, as they were. *)
+(** These columns first, in this order; the rest after, as they were.
+    @raise Invalid_argument for an unknown column, without changing the order. *)
 
 val width : t -> int -> int
 val set_width : t -> col:int -> int -> unit

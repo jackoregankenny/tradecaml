@@ -26,7 +26,7 @@ type kind =
   | Symbol
   | Int  (** decimal digits, with an optional sign *)
   | Float  (** decimal, finite: no [nan], [inf] or hex *)
-  | Choice of string array  (** matched ignoring case *)
+  | Choice of string array  (** exact spelling first, then the first ASCII case-insensitive match *)
   | Text  (** the rest of the line, when it is the last argument *)
   | Word of { what : string; values : string list; valid : string -> bool }
       (** one word the caller defines, such as an interval from
@@ -70,7 +70,9 @@ val create : ?keymap:Keymap.t -> ?symbols:(string -> limit:int -> string array) 
 
 val register : registry -> t -> unit
 (** Replaces a command of the same name.
-    @raise Invalid_argument for a name that is empty or has whitespace. *)
+    @raise Invalid_argument for an empty name, whitespace in the name, an
+    empty key sequence or an invalid binding scope. On failure the
+    previous registration and its keys are unchanged. *)
 
 val unregister : registry -> string -> unit
 
@@ -93,7 +95,9 @@ type parsed = {
 val parse : registry -> string -> parsed
 (** The command's name comes first, or second after a symbol when the
     command's first argument is a [Symbol]: [BTCUSDT chart 5m] is
-    [chart BTCUSDT 5m]. *)
+    [chart BTCUSDT 5m]. A command in the first position wins if both
+    words name commands. Spaces and tabs separate words, quotes are
+    literal. A final [Text] takes the remaining words and internal spacing. *)
 
 type command_hit = {
   command : t;  (** its [name] replaces the input from [start] *)
@@ -121,7 +125,9 @@ val complete : ?limit:int -> ?scope:string list -> registry -> string -> complet
     ranked as in {!search}. A first word completes as a command or a
     symbol, choices and [Word]s complete from their values (ties go to
     the one matching the case typed, so ["1M"] offers [1M] before [1m]),
-    and symbols complete through [symbols]. *)
+    and symbols complete through [symbols]. A nonpositive limit returns
+    no suggestions. The parsed command reflects the registry at entry,
+    even if the symbol callback unregisters it. *)
 
 val exec : registry -> string -> (unit, string) result
 (** Parse a whole line, convert every argument (a missing one takes its

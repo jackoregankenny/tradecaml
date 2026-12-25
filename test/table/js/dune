@@ -23,3 +23,8 @@
   (progn
    (diff native.out js.out)
    (run sh %{dep:guard.sh} %{dep:table_js.bc.js}))))
+
+(alias
+ (name js)
+ (enabled_if (= %{profile} release))
+ (deps (alias runtest)))

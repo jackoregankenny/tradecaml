@@ -49,7 +49,12 @@ let unregister r name =
   end
 
 let register r (c : t) =
-  if String.equal c.name "" || String.exists is_space c.name then invalid_arg ("Command.register: " ^ c.name);
+  let whitespace = function ' ' | '\t' | '\r' | '\n' | '\011' | '\012' -> true | _ -> false in
+  if String.equal c.name "" || String.exists whitespace c.name then invalid_arg ("Command.register: " ^ c.name);
+  (* Validate the whole replacement before removing any existing keys. *)
+  if List.exists List.is_empty c.chords
+     || (not (List.is_empty c.chords) && (String.equal c.scope "*" || String.exists whitespace c.scope))
+  then invalid_arg "Command.register: invalid binding";
   let used = match find r c.name with Some e -> e.used | None -> 0 in
   unregister r c.name;
   r.entries <- { cmd = c; used } :: r.entries;
@@ -155,9 +160,14 @@ let values fz typed limit vs =
 let symbols r typed limit =
   match r.symbols with
   | None -> [||]
+  | Some _ when limit <= 0 -> [||]
   | Some f ->
+      (* The callback can itself search this registry, reusing [r.fz]. *)
+      let candidates = f typed ~limit in
       Fuzzy.set_query r.fz typed;
-      Array.map (fun text -> { text; hits = hits r.fz text }) (f typed ~limit)
+      Array.init (Int.min limit (Array.length candidates)) (fun i ->
+          let text = candidates.(i) in
+          { text; hits = hits r.fz text })
 
 (* Commands are scored first and only the winners decorated: positions and
    keys cost more than a score, and the keymap is read once. *)
@@ -222,7 +232,9 @@ let convert (a : arg) w : (Value.t, string) result =
   | Text -> Ok (Value.Text w)
   | Int -> need "an integer" (Option.map (fun i -> Value.Int i) (int_of w))
   | Float -> need "a number" (Option.map (fun f -> Value.Float f) (float_of w))
-  | Choice cs -> need ("one of " ^ String.concat ", " (Array.to_list cs)) (Option.map (fun c -> Value.Choice c) (Array.find_opt same cs))
+  | Choice cs ->
+      let choice = if Array.exists (String.equal w) cs then Some w else Array.find_opt same cs in
+      need ("one of " ^ String.concat ", " (Array.to_list cs)) (Option.map (fun c -> Value.Choice c) choice)
   | Word k -> need k.what (if k.valid w then Some (Value.Word w) else None)
 
 (* One value per argument: from its word, or its default. *)
