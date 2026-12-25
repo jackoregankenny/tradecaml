@@ -24,8 +24,8 @@
    prices overflows.
 
    The change log: the price of change [v] is at [log.(v land log_mask)],
-   and a clear or an eviction sets [reset], after which no range is
-   known. *)
+   and [logged] counts valid entries (at most 64) since the last clear
+   or eviction. A reader must check in before a full counter cycle. *)
 
 type side = Bid | Ask
 
@@ -41,7 +41,7 @@ type half = {
   none : int;  (* what best_bid / best_ask report when the half is empty *)
 }
 
-type t = { bids : half; asks : half; log : int array; mutable version : int; mutable reset : int; mutable dropped : int }
+type t = { bids : half; asks : half; log : int array; mutable version : int; mutable logged : int; mutable dropped : int }
 
 let min_window = 1024
 let log_size = 64
@@ -59,7 +59,7 @@ let create ?(max_span = 1 lsl 16) () =
   if max_span < 1 || max_span > 1 lsl 30 then invalid_arg "Depth.create: max_span out of range";
   let cap = pow2 max_span in
   { bids = half ~dir:(-1) ~none:min_int ~cap; asks = half ~dir:1 ~none:max_int ~cap;
-    log = Array.make log_size 0; version = 0; reset = 0; dropped = 0 }
+    log = Array.make log_size 0; version = 0; logged = 0; dropped = 0 }
 
 let[@inline] half_of t side = match side with Bid -> t.bids | Ask -> t.asks
 
@@ -119,7 +119,10 @@ let[@inline] span h p = Int.max h.hi p - Int.min h.lo p + 1
 (* A ring twice the span, so a walking price doesn't regrow on every tick,
    copied slot by slot because the mask changes: the only allocation. *)
 let[@zero_alloc] [@inline never] grow h p =
-  let a = Grow.ints (Int.min h.cap (pow2 (Int.max min_window (2 * span h p)))) in
+  (* Bound before doubling: the browser's largest cap is already 2^30. *)
+  let width = span h p in
+  let target = if width >= h.cap / 2 then h.cap else 2 * width in
+  let a = Grow.ints (Int.min h.cap (pow2 (Int.max min_window target))) in
   let m = Array.length a - 1 and old = h.sizes and om = h.mask in
   if h.count > 0 then
     for q = h.lo to h.hi do
@@ -139,7 +142,7 @@ let[@zero_alloc] fit h p =
 let[@zero_alloc] [@inline never] evict h p =
   let a = h.sizes and m = h.mask and d = h.dir and n = h.count in
   let keep = p + (d * (h.cap - 1)) and q = ref (if d < 0 then h.lo else h.hi) in
-  while (!q - keep) * d > 0 do
+  while h.count > 0 && (!q - keep) * d > 0 do
     if Array.unsafe_get a (!q land m) <> 0 then (Array.unsafe_set a (!q land m) 0; h.count <- h.count - 1);
     q := !q - d
   done;
@@ -152,7 +155,7 @@ let[@zero_alloc] [@inline] far h p = (p - h.best) * h.dir >= h.cap
 
 let[@zero_alloc] [@inline] reset t =
   t.version <- t.version + 1;
-  t.reset <- t.version
+  t.logged <- 0
 
 (* An insert outside the range: drop it if it is [cap] ticks or more
    worse than the best; if it is better, evict what it leaves that far behind. *)
@@ -177,6 +180,7 @@ let[@zero_alloc] set t ~side ~price ~size =
   if put t (half_of t side) price size then begin
     let v = t.version + 1 in
     t.version <- v;
+    t.logged <- Int.min log_size (t.logged + 1);
     Array.unsafe_set t.log (v land log_mask) price
   end
 
@@ -210,7 +214,7 @@ let[@zero_alloc] level_of h k =
    [p] may be the last. [p] is clamped so the empty values ([min_int],
    [max_int]) a ladder walks into can't overflow the comparison. *)
 let[@zero_alloc] next_of h p =
-  let a = h.sizes and m = h.mask and d = h.dir and p = Int.max (-max_price) (Int.min max_price p) in
+  let a = h.sizes and m = h.mask and d = h.dir and p = Int.max (-max_price - 1) (Int.min (max_price + 1) p) in
   let q = ref (if h.count > 0 && better h p h.best then h.best else p + d) in
   while in_range h !q && Array.unsafe_get a (!q land m) = 0 do q := !q + d done;
   if in_range h !q then !q else h.none
@@ -234,7 +238,22 @@ let[@zero_alloc] size t side price = get (half_of t side) price
 let[@zero_alloc] count t side = (half_of t side).count
 let[@zero_alloc] level t side k = level_of (half_of t side) k
 let[@zero_alloc] next t side price = next_of (half_of t side) price
-let[@zero_alloc] cum t side n = int_of_float (Float_u.to_float (sum_of (half_of t side) n))
+
+(* Sizes can exceed the exact integer range of a double. *)
+let[@zero_alloc] cum t side n =
+  let h = half_of t side in
+  let a = h.sizes and m = h.mask and d = h.dir in
+  let s = ref 0 and left = ref (Int.min n h.count) and p = ref h.best in
+  while !left > 0 do
+    let v = Array.unsafe_get a (!p land m) in
+    if v <> 0 then begin
+      if v > max_int - !s then invalid_arg "Depth.cum: total exceeds max_int";
+      s := !s + v;
+      decr left
+    end;
+    p := !p + d
+  done;
+  !s
 
 let[@zero_alloc] imbalance t ~levels =
   let b = Float_u.to_float (sum_of t.bids levels) and a = Float_u.to_float (sum_of t.asks levels) in
@@ -252,15 +271,15 @@ let[@zero_alloc] microprice t =
 
 let[@zero_alloc] version t = t.version
 let[@zero_alloc] dropped t = t.dropped
-let[@inline] known t since = since >= t.reset && since <= t.version && t.version - since <= log_size
 
 (* The lowest ([lowest]) or highest price changed after [since]. *)
 let[@zero_alloc] changed t since ~lowest =
-  if not (known t since) then if lowest then min_int else max_int
+  let age = t.version - since in
+  if age < 0 || age > t.logged then if lowest then min_int else max_int
   else begin
     let r = ref (if lowest then max_int else min_int) in
-    for v = since + 1 to t.version do
-      let p = Array.unsafe_get t.log (v land log_mask) in
+    for i = 1 to age do
+      let p = Array.unsafe_get t.log ((since + i) land log_mask) in
       if (if lowest then p < !r else p > !r) then r := p
     done;
     !r

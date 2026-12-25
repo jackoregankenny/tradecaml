@@ -2,12 +2,13 @@
 
 type t = { symbol : string; tick : float; lot : float; decimals : int }
 
-(* Tolerance relative to the scaled step, because 0.1 *. 10. isn't exactly 1. *)
-let is_whole x = Float.abs (x -. Float.round x) <= 1e-9 *. Float.max 1. x
-
+(* Round-trip the label: a tolerance can round a tiny tick to zero
+   or hide the fractional part of a large one. *)
 let decimals_of step =
-  let rec go d s = if d = 12 || is_whole s then d else go (d + 1) (s *. 10.) in
-  go 0 step
+  let rec go d scale =
+    if d = 12 || Float.round (step *. scale) /. scale = step then d else go (d + 1) (scale *. 10.)
+  in
+  go 0 1.
 
 let make ?(lot = 1.) ?decimals ~symbol ~tick () =
   if not (tick > 0. && lot > 0. && Float.is_finite tick && Float.is_finite lot) then
@@ -17,7 +18,7 @@ let make ?(lot = 1.) ?decimals ~symbol ~tick () =
 (* Depth's price limit, so anything converted here is a valid Depth price.
    Written [not (_ < limit)] so NaN fails too: int_of_float nan differs
    by architecture. *)
-let limit = float_of_int (max_int lsr 2)
+let limit = float_of_int ((max_int lsr 2) + 1)
 
 let[@zero_alloc] [@inline] nearest x =
   let r = Float.round x in

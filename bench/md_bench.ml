@@ -4,7 +4,7 @@
    the levels it crossed are removed, as a venue's diff stream does. Each
    feed is generated up front so only the library is timed; the first
    half warms the book and the second half is measured. Run:
-     dune exec --root . --profile release bench/md_bench.exe -- [updates] *)
+     scripts/bench.sh md_bench [updates] *)
 open Md
 module Float_u = Colstore.Float_u
 
@@ -119,6 +119,56 @@ let search n () =
   let q = Float.Array.init n (fun _ -> Random.State.float r (float_of_int n *. 1e-3)) in
   fun k -> sink := !sink + Trades.lower_bound t (Float_u.of_float (Float.Array.get q k))
 
+(* Time complete ten-level diffs, then just the snapshot commit
+   that replays a batch. All three passes use the same dense feed.
+   Preparing a snapshot or buffer is outside each timed interval. *)
+type phase = Live | Buffer | Replay
+
+let resync f n phase =
+  let width = 10 and messages = 100 in
+  let levels = width * messages in
+  let t = Resync.create ~messages ~levels (Depth.create ()) in
+  let fill offset =
+    for i = 1 to messages do
+      Resync.diff t ~first:i ~last:i;
+      for k = offset + ((i - 1) * width) to offset + (i * width) - 1 do
+        Resync.level t (if f.bid.(k) then Bid else Ask) ~price:f.price.(k) ~size:f.size.(k)
+      done;
+      Resync.commit t
+    done
+  in
+  let pass offset =
+    Resync.reset t;
+    (match phase with
+     | Live -> Resync.snapshot t ~seq:0; Resync.commit t
+     | Buffer -> ()
+     | Replay -> fill offset; Resync.snapshot t ~seq:0);
+    let start = now () in
+    (match phase with Live | Buffer -> fill offset | Replay -> Resync.commit t);
+    let elapsed = now () - start in
+    (match phase with
+     | Live | Replay -> assert (Resync.synced t && Resync.seq t = messages)
+     | Buffer -> assert (Resync.buffered t = messages));
+    elapsed
+  in
+  let batches = n / levels in
+  if n >= levels then begin
+    for i = 0 to batches - 1 do ignore (pass (i * levels)) done;
+    let elapsed = ref 0 and w0 = Gc.minor_words () and (_, _, j0) = Gc.counters () in
+    for i = 0 to batches - 1 do elapsed := !elapsed + pass (n + i * levels) done;
+    let w = Gc.minor_words () -. w0 and (_, _, j1) = Gc.counters () in
+    let count = float_of_int (batches * levels) in
+    let name = match phase with Live -> "synced" | Buffer -> "buffering" | Replay -> "replay" in
+    Printf.printf "  Resync %-12s (100 x 10 levels) %6.2f ns/level | %.5f minor, %.5f major words/level (%.0f minor total)\n%!"
+      name (float_of_int !elapsed /. count) (w /. count) ((j1 -. j0) /. count) w
+  end
+
+let retry () =
+  let samples = Float.Array.init 256 (fun i -> float_of_int i /. 256.) in
+  fun k ->
+    let delay = Retry.delay Retry.default ~attempt:(k land 7) ~rand:(Float.Array.get samples (k land 255)) in
+    sink := !sink + int_of_float (delay *. 1000.)
+
 let () =
   let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 4_000_000 in
   let dense = feed ~spacing:1 n and sparse = feed ~spacing:75 n and m = n / 2 in
@@ -129,6 +179,8 @@ let () =
   run "set + 30-level ladder a side, by next" m (book ~read:ladder_next dense);
   run "set + 30-level ladder a side, by level k" m (book ~read:ladder_level dense);
   run "to_ticks + to_lots + set" m (adapter dense);
+  List.iter (resync dense m) [ Live; Buffer; Replay ];
+  run "Retry.delay, attempts 0 to 7" m retry;
   run "Trades.append" m append;
   run "Trades.lower_bound, 2M trades" m (search m);
   Printf.printf "  (sink %d)\n" (!sink land 1)
