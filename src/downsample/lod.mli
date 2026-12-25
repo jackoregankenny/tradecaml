@@ -41,7 +41,9 @@ val compute_grouped : Series.t -> View.t -> View.rect -> group:int -> origin:int
 (** For an indexed series (x = bar index; see {!Series.indexed}) drawn
     under candles merged in groups of [group] bars ({!Candles.group}): one
     first/min/max/last stroke per group at the candle's centre, so the line
-    lines up with the candles. Uncached and O(visible groups * log group). *)
+    lines up with the candles. [origin] sets the alignment modulo [group].
+    Raises [Invalid_argument] unless [group] is a positive power of two.
+    Uncached and O(visible groups * log group). *)
 
 val stepped : out -> unit
 (** Turn the last output into a step line: each vertex holds its y until
