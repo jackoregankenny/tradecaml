@@ -350,11 +350,17 @@ let view t =
 let set_view t v =
   let n = Array.length t.cols in
   if Array.length v.filters <> n || Array.length v.aggs <> n then invalid_arg "Datatable.set_view: arrays";
+  Array.iteri
+    (fun c -> function
+      | Some p when not (Schema.pred_fits t.cols.(c) p) -> invalid_arg ("Datatable.set_view: " ^ t.cols.(c).name)
+      | _ -> ())
+    v.filters;
+  (* Aggregate configuration checks every slot before committing any. *)
+  configure_aggs t v.aggs;
   Array.iteri (Filter.set t.filter_) v.filters;
   Filter.set_search t.filter_ v.search;
   Order.set_sort t.order v.sort;
   Order.set_groups t.order v.groups;
-  configure_aggs t v.aggs;
   rebuild t regroup
 
 (* ---- Reading ---- *)
