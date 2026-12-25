@@ -96,11 +96,12 @@ let synthetic ?(minutes = 200_000) ?(trade_every = 0.25) ?(trade_step = 5.) ~now
         let volume = Float.round (1. +. (Gen.next r *. 40.)) in
         let minute = Interval.bar_start (Minutes 1) time in
         if minute > Bars.last_time b then begin
-          Bars.append b ~time:minute ~open_:price ~high:price ~low:price ~close:price ~volume;
-          (* Coarser intervals are rebuilt from the minute bars next time. *)
-          derived := List.filter (fun (k, _) -> not (String.starts_with ~prefix:(symbol ^ "/") k)) !derived
+          Bars.append b ~time:minute ~open_:price ~high:price ~low:price ~close:price ~volume
         end
         else Bars.tick b ~price ~volume;
+        (* A tick changes the forming bar of every coarser interval too. *)
+        if not (List.is_empty !derived) then
+          derived := List.filter (fun (k, _) -> not (String.starts_with ~prefix:(symbol ^ "/") k)) !derived;
         live.trade ~time ~price ~volume
         end)
   in
