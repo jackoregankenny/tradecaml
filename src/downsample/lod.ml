@@ -290,11 +290,11 @@ let[@zero_alloc] build o (s : Series.t) ~lv ~nb =
     dst
   end
 
-(* Per-frame pixel mapping, float-only so it isn't boxed: x px = ox + x * sx,
+(* Per-frame pixel mapping, float-only so it isn't boxed: x px = ox + (x - x0) * sx,
    y px = oy - y * sy. *)
-type map = { mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
+type map = { mutable x0 : float; mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
 
-let pm = { ox = 0.; sx = 0.; oy = 0.; sy = 0. }
+let pm = { x0 = 0.; ox = 0.; sx = 0.; oy = 0.; sy = 0. }
 
 (* Point i, whose y is [y], as a vertex. *)
 let[@inline] raw_y o xs i y =
@@ -305,7 +305,7 @@ let[@inline] raw_y o xs i y =
     Float.Array.unsafe_set o.pts (k + 1) 0.
   end
   else begin
-    Float.Array.unsafe_set o.pts k (pm.ox +. (Column.get xs i *. pm.sx));
+    Float.Array.unsafe_set o.pts k (pm.ox +. ((Column.get xs i -. pm.x0) *. pm.sx));
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (y *. pm.sy))
   end;
   o.n <- o.n + 1
@@ -350,7 +350,7 @@ let column o xs ys (l : level) j j2 a b =
   else begin
     let first = Column.get ys a and last = Column.get ys (b - 1) in
     raw_y o xs a first;
-    if a <> Array.unsafe_get l.bnd j || b <> Array.unsafe_get l.bnd j2 then begin
+    if j = j2 || a <> Array.unsafe_get l.bnd j || b <> Array.unsafe_get l.bnd j2 then begin
       (* The cache is view-independent. A clipped edge needs its own extrema. *)
       Series.minmax o.owner a b mm;
       acc.alo <- mm.lo;
@@ -376,17 +376,34 @@ let column o xs ys (l : level) j j2 a b =
     raw_y o xs (b - 1) last
   end
 
+(* When adding one to a bin number loses precision, group directly by
+   screen column. An empty bin span tells [column] to query the pyramid. *)
+let direct o xs ys i0 i1 =
+  let a = ref i0 in
+  while !a < i1 do
+    let x = Float.floor (pm.ox +. ((Column.get xs !a -. pm.x0) *. pm.sx)) in
+    let b = ref (!a + 1) in
+    while !b < i1 && pm.ox +. ((Column.get xs !b -. pm.x0) *. pm.sx) < x +. 1. do incr b done;
+    col.x <- x +. 0.5;
+    column o xs ys o.spare 0 0 !a !b;
+    a := !b
+  done
+
 let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- false;
   o.reused <- 0;
   let len = Series.length s in
-  if len > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0 then begin
+  let width = (v.x1 -. v.x0) /. r.width in
+  if len > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0
+     && Float.is_finite width && width > 0. && Float.is_finite (r.width /. (v.x1 -. v.x0))
+     && Float.abs r.left < 0x1p51 then begin
     let xs = Series.unsafe_xs s and ys = Series.unsafe_ys s in
     pm.sx <- r.width /. (v.x1 -. v.x0);
     pm.sy <- r.height /. (v.y1 -. v.y0);
-    pm.ox <- r.left -. (v.x0 *. pm.sx);
+    pm.x0 <- v.x0;
+    pm.ox <- r.left;
     pm.oy <- r.top +. (v.y1 *. pm.sy);
     let i0 = Series.lower_bound s (Float_u.of_float v.x0) 0 len in
     let i1 = Series.upper_bound s (Float_u.of_float v.x1) i0 len in
@@ -408,7 +425,7 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
           Float.Array.unsafe_set pts (k + 1) 0.
         end
         else begin
-          Float.Array.unsafe_set pts k (pm.ox +. (Column.get xs i *. pm.sx));
+          Float.Array.unsafe_set pts k (pm.ox +. ((Column.get xs i -. pm.x0) *. pm.sx));
           Float.Array.unsafe_set pts (k + 1) (pm.oy -. (y *. pm.sy))
         end;
         incr n
@@ -424,32 +441,36 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
         o.owner <- s;
         o.org <- Series.origin s
       end;
-      let lv = level_of (Float_u.of_float ((v.x1 -. v.x0) /. r.width)) in
+      if i0 > 0 then raw o xs ys (i0 - 1);
+      let lv = level_of (Float_u.of_float width) in
       let w = Float.ldexp 1. lv in
       let ka = Float.floor (v.x0 /. w) in
-      let nb = int_of_float (Float.floor (v.x1 /. w) -. ka) + 1 in
-      key.bka <- ka;
-      let l = build o s ~lv ~nb in
-      let bnd = l.bnd in
-      if i0 > 0 then raw o xs ys (i0 - 1);
-      (* Bins are one or two to a pixel column: draw each column's bins as
-         one, the column being the one holding the bin's centre. *)
-      let ws = w *. pm.sx and c0 = pm.ox +. ((ka +. 0.5) *. w *. pm.sx) in
-      cur.j <- 0;
-      while cur.j < nb do
-        let j = cur.j in
-        let a = Array.unsafe_get bnd j in
-        if Array.unsafe_get bnd (j + 1) = a then cur.j <- j + 1
-        else begin
-          let x = Float.floor (c0 +. (float_of_int j *. ws)) in
-          let e = x +. 1. in
-          cur.j2 <- j + 1;
-          while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
-          col.x <- x +. 0.5;
-          column o xs ys l j cur.j2 (Int.max i0 a) (Int.min i1 (Array.unsafe_get bnd cur.j2));
-          cur.j <- cur.j2
-        end
-      done;
+      let kb = Float.floor (v.x1 /. w) in
+      if not (ka > -0x1p52 && kb < 0x1p52) then direct o xs ys i0 i1
+      else begin
+        let nb = int_of_float (kb -. ka) + 1 in
+        key.bka <- ka;
+        let l = build o s ~lv ~nb in
+        let bnd = l.bnd in
+        (* Bins are one or two to a pixel column: draw each column's bins as
+           one, the column being the one holding the bin's centre. *)
+        let ws = w *. pm.sx and c0 = pm.ox +. ((((ka +. 0.5) *. w) -. pm.x0) *. pm.sx) in
+        cur.j <- 0;
+        while cur.j < nb do
+          let j = cur.j in
+          let a = Array.unsafe_get bnd j in
+          if Array.unsafe_get bnd (j + 1) = a then cur.j <- j + 1
+          else begin
+            let x = Float.floor (c0 +. (float_of_int j *. ws)) in
+            let e = x +. 1. in
+            cur.j2 <- j + 1;
+            while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
+            col.x <- x +. 0.5;
+            column o xs ys l j cur.j2 (Int.max i0 a) (Int.min i1 (Array.unsafe_get bnd cur.j2));
+            cur.j <- cur.j2
+          end
+        done;
+      end;
       if i1 < len then raw o xs ys i1
     end
   end

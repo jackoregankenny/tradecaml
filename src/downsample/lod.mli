@@ -17,7 +17,11 @@ type out : mutable_data
 val out : unit -> out
 
 val compute : Series.t -> View.t -> View.rect -> out -> unit
-(** Fill [out] with the polyline for the view, in the rect's pixel units. *)
+(** Fill [out] with the polyline for the view, in the rect's pixel units.
+    The view must have increasing bounds, positive width and finite positive
+    horizontal scales in both directions. Empty output for invalid scales
+    or a rect left edge of magnitude [2^51] or more. At extreme zoom,
+    unresolved bin centres fall back to a scan of the visible points. *)
 
 val set_log : out -> bool -> unit
 (** Log price scale: map y through {!View.log_y} before drawing, the view's
