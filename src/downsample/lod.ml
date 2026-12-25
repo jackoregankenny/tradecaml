@@ -475,6 +475,7 @@ let[@inline] vert o x y =
   end
 
 let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o =
+  if group <= 0 || group land (group - 1) <> 0 then invalid_arg "Lod.compute_grouped: group";
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- group > 1;
@@ -488,10 +489,13 @@ let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~gr
     gq.oy <- r.top +. (v.y1 *. gq.sy);
     let k = ref 0 in
     while 1 lsl !k < group do incr k done;
-    let k = !k and g = Int.max 1 group in
-    (* One group beyond each edge so the line runs off the plot. *)
-    let i0 = Int.max 0 (int_of_float (Float.floor v.x0) - g) in
-    let i1 = Int.min (len - 1) (int_of_float (Float.ceil v.x1) + g) in
+    let k = !k and g = group in
+    (* Only the phase matters. A nonpositive offset keeps i + origin in range. *)
+    let origin = -((-origin) land (g - 1)) in
+    (* Include a group beyond each edge, clipping before converting to int. *)
+    let left = Float.floor v.x0 -. float_of_int g and right = Float.ceil v.x1 +. float_of_int g in
+    let i0 = if left >= float_of_int len then len else if left <= 0. then 0 else int_of_float left in
+    let i1 = if right < 0. then -1 else if right >= float_of_int len then len - 1 else int_of_float right in
     if i0 <= i1 then begin
       o.visible <- i1 - i0 + 1;
       let j0 = (i0 + origin) asr k and j1 = (i1 + origin) asr k in
@@ -499,8 +503,8 @@ let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~gr
       if need > Float.Array.length o.pts then o.pts <- Grow.floats (need + (need / 2));
       for j = j0 to j1 do
         let start = (j lsl k) - origin in
-        let first = Int.max 0 start and last = Int.min (len - 1) (start + g - 1) in
-        let cx = gq.ox +. ((float_of_int (first + last) *. 0.5) *. gq.sx) in
+        let first = Int.max 0 start and last = if start > len - g then len - 1 else start + g - 1 in
+        let cx = gq.ox +. (((float_of_int first +. float_of_int last) *. 0.5) *. gq.sx) in
         if g = 1 then begin
           let y = Column.get ys first in
           if y = y then vert o cx y else gap o
