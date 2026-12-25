@@ -276,7 +276,8 @@ let rebuild t bars =
   t.n <- t.first;
   t.epoch <- t.epoch + 1;
   t.changed <- 0;
-  if n > 0 then begin
+  if n = 0 then t.rows <- 0
+  else begin
     Bars.price_range bars t.first n range;
     let span = Float.max (range.hi -. range.lo) (Float.abs range.hi *. 0.01) in
     t.tick <- Ticks.nice_step (span *. 1.6 /. float_of_int target_rows);
@@ -331,7 +332,10 @@ let sync t bars =
   if same && k > 0 && t.rows > 0 && e >= t.n + k - 1 && t.first = 0 && t.n + k <= cap && fits t bars 0 k
   then extend_front t bars k;
   (* Rows the new bars need: rebuild if they'd leave the grid. *)
-  let outside = t.n < n && t.rows > 0 && not (fits t bars (Int.max t.first (t.n - 1)) n) in
+  let outside =
+    same && t.rows > 0 && (t.n < n || e = t.n - 1)
+    && not (fits t bars (Int.max t.first (t.n - 1)) n)
+  in
   if (not same) || Bars.origin bars <> t.org || outside || t.rows = 0 || e < t.n - 1 then rebuild t bars
   else if e = t.n - 1 && t.n > t.first then begin
     (* The last bar changed: redo it from the checkpoint. *)

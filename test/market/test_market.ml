@@ -114,3 +114,50 @@ let bar_times () =
   done
 
 let () = bar_times ()
+
+(* The forming bar can leave the grid and return between two frames.
+   A rebuild must cover every high and low, even without an append. *)
+let book_grid () =
+  let b = Bars.create () and book = Book.create () in
+  append b 0. 100.;
+  Book.sync book b;
+  let check () =
+    Book.sync book b;
+    let lo = float_of_int (Book.row0 book) *. Book.tick book in
+    let hi = float_of_int (Book.row0 book + Book.rows book) *. Book.tick book in
+    for i = 0 to Bars.length b - 1 do
+      assert (lo <= Bars.low b i && Bars.high b i < hi)
+    done
+  in
+  let epoch = Book.epoch book in
+  Bars.tick b ~price:105. ~volume:2.;
+  Bars.tick b ~price:100. ~volume:2.;
+  check ();
+  assert (Book.epoch book > epoch);
+  let rng = Random.State.make [| 31 |] in
+  for i = 1 to 100 do
+    let p = Random.State.float rng 400. -. 200. in
+    (match Random.State.int rng 4 with
+    | 0 -> append b (float_of_int i) p
+    | 1 ->
+        let older = Bars.create () in
+        append older (Bars.first_time b -. 1.) p;
+        Bars.prepend b older
+    | 2 -> Bars.set b (Random.State.int rng (Bars.length b)) ~open_:p ~high:p ~low:p ~close:p ~volume:0.
+    | _ -> Bars.tick b ~price:p ~volume:1.);
+    if Random.State.bool rng then check ()
+  done;
+  check ()
+
+let () = book_grid ()
+
+let () =
+  let book = Book.create () and b = Bars.create () in
+  append b 0. 100.;
+  Book.sync book b;
+  let empty = Bars.create () in
+  Book.sync book empty;
+  assert (Book.rows book = 0);
+  append empty 1. 0.;
+  Book.sync book empty;
+  assert (Book.rows book > 0)
