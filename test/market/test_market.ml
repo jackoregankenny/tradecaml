@@ -193,3 +193,30 @@ let merged_rows () =
   done
 
 let () = merged_rows ()
+
+let invalid f =
+  match f () with exception Invalid_argument _ -> () | _ -> failwith "expected Invalid_argument"
+
+let () =
+  let b = Bars.create () and older = Bars.create () in
+  invalid (fun () -> Bars.tick b ~price:1. ~volume:1.);
+  append older 0. 9.;
+  Bars.prepend b older;
+  assert (Bars.min_edit_since b min_int = 0);
+  assert (Bars.min_edit_since b max_int = 0);
+  let r = Colstore.Pyramid.range () in
+  List.iter (fun range ->
+    range b min_int max_int r;
+    assert (r.lo <= r.hi);
+    List.iter (fun (i,j) ->
+      range b i j r;
+      assert (r.lo = infinity && r.hi = neg_infinity)) [0,min_int; max_int,min_int; max_int,0])
+    Bars.[ price_range; volume_range ];
+  List.iter (fun get ->
+    invalid (fun () -> get b (-1));
+    invalid (fun () -> get b 1)) Bars.[ time; open_; high; low; close; volume ];
+  let a = Float.Array.make 1 1. in
+  let of_arrays time = Bars.of_arrays ~time ~open_:a ~high:a ~low:a ~close:a ~volume:a in
+  invalid (fun () -> of_arrays (Float.Array.create 0));
+  let one = of_arrays a in
+  assert (Bars.index_at_or_after one 1. = 0 && Bars.index_at_or_after one 2. = 1)
