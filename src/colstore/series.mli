@@ -21,8 +21,8 @@ val version : t -> int
 val min_edit_since : t -> int -> int
 (** [min_edit_since t v] is the lowest index appended or edited after
     version [v], as an index now: [max_int] when nothing changed, [0] when
-    more than 64 mutations happened (callers should then assume everything
-    changed). {!front} isn't reported: compare {!origin}. *)
+    more than 64 mutations happened, the version is in the future or
+    the sign changed (callers should then assume everything changed). {!front} isn't reported: compare {!origin}. *)
 
 val origin : t -> int
 (** Physical position of point 0 (see {!Column}). *)
@@ -34,26 +34,29 @@ val last_x : t -> float
 val last_y : t -> float
 
 val append : t -> float -> float -> unit
-(** @raise Invalid_argument if x is smaller than the last x. *)
+(** @raise Invalid_argument if x is NaN or smaller than the last x. *)
 
 val set_y : t -> int -> float -> unit
 
 val reserve : t -> int -> unit
 (** Indexed series only: make room for [n] values, for writing straight
-    into {!unsafe_ys} before a {!commit}. *)
+    into {!unsafe_ys} before a {!commit}. Negative [n] raises [Invalid_argument]. *)
 
 val commit : t -> from:int -> len:int -> unit
 (** Indexed series only: values from index [from] were written through
     {!unsafe_ys} and the series is now [len] long. Rebuilds the affected
-    summaries in bulk and records one edit at [from]. *)
+    summaries in bulk and records one edit at [from]. Raises [Invalid_argument]
+    unless [0 <= from <= length t <= len] and any growth has been reserved. *)
 
 val front : t -> int -> unit
 (** Indexed series only: [k] new points in front. Write indices [\[0, k)]
-    through {!unsafe_ys}, then call {!touched}. *)
+    through {!unsafe_ys}, then call {!touched}. Negative [k] or length overflow
+    raises [Invalid_argument]. *)
 
 val touched : t -> int -> int -> unit
 (** Values at indices [\[a, b)] were written through {!unsafe_ys}: update
-    their summaries and record one edit. *)
+    their summaries and record one edit. Raises [Invalid_argument] unless
+    [0 <= a <= b <= length t]. *)
 
 val set_last : t -> float -> unit
 
@@ -64,18 +67,21 @@ val range : unit -> range
 
 val minmax : t -> int -> int -> range -> unit
 (** [minmax t i j r] sets [r] to the extrema of y over indices [\[i, j)],
-    skipping NaN. Empty ranges give [lo = infinity], [hi = neg_infinity]. *)
+    clipped to the series, skipping NaN. Empty ranges give [lo = infinity], [hi = neg_infinity]. *)
 
 val minmax_group : t -> int -> int -> range -> unit
 (** [minmax_group t i bits r] is [minmax t i (i + 2^bits) r], in one read
-    when the range is aligned with the series' pyramid. *)
+    when the range is aligned with the series' pyramid. The upper endpoint
+    is clipped before addition. Raises [Invalid_argument] unless [2^bits]
+    is a representable positive int. *)
 
 val lower_bound : t -> float# -> int -> int -> int
 (** First index in [\[lo, hi)] with x >= v, or [hi]. [v] is unboxed so
-    that passing it doesn't allocate. *)
+    that passing it doesn't allocate. Raises [Invalid_argument] unless
+    [0 <= lo <= hi <= length t]. *)
 
 val upper_bound : t -> float# -> int -> int -> int
-(** First index in [\[lo, hi)] with x > v, or [hi]. *)
+(** First index in [\[lo, hi)] with x > v, or [hi]. Same range check as {!lower_bound}. *)
 
 val nearest : t -> float -> int
 (** Index of the point whose x is closest to [v]; [-1] when empty. *)

@@ -11,6 +11,7 @@ type t = {
   xs : Column.t;
   ys : Column.t;
   mutable len : int;
+  mutable reserved : int;  (* logical end of bulk reservations *)
   pyr : Pyramid.t;  (* min/max over ys *)
   mutable version : int;
   (* Physical position touched by each of the last [edit_ring] mutations
@@ -28,7 +29,7 @@ let create () =
   {
     xs = Column.create ();
     ys = Column.create ();
-    len = 0;
+    len = 0; reserved = 0;
     pyr = Pyramid.create ();
     version = 0;
     edits = Array.make edit_ring 0;
@@ -42,7 +43,7 @@ let iota_len = ref 0
 
 let ensure_iota n =
   if !iota_len < n then begin
-    let m = (n + 4095) land lnot 4095 in
+    let m = if n > max_int - 4095 then n else (n + 4095) land lnot 4095 in
     Column.reserve iota m;
     for i = !iota_len to m - 1 do
       Column.set iota i (float_of_int i)
@@ -51,7 +52,7 @@ let ensure_iota n =
   end
 
 let indexed () =
-  { xs = iota; ys = Column.create (); len = 0; pyr = Pyramid.create (); version = 0;
+  { xs = iota; ys = Column.create (); len = 0; reserved = 0; pyr = Pyramid.create (); version = 0;
     edits = Array.make edit_ring 0; shared_x = true }
 
 let length t = t.len
@@ -72,7 +73,7 @@ let bump t p =
    0 if too much changed to tell (or [v] is from the future). *)
 let min_edit_since t v =
   if v = t.version then max_int
-  else if v > t.version || t.version - v > edit_ring then 0
+  else if v > t.version || (v < 0 && t.version >= 0) || t.version - v > edit_ring then 0
   else begin
     let m = ref max_int in
     for u = v + 1 to t.version do
@@ -84,18 +85,20 @@ let min_edit_since t v =
 
 (* Summaries and edit record for logical indices [a, b), just written. *)
 let touched t a b =
+  if a < 0 || b < a || b > t.len then invalid_arg "Series.touched";
   let o = origin t in
   Pyramid.touch t.pyr t.ys ~lo:o ~hi:(o + t.len) (o + a) (o + b);
   bump t (o + a)
 
 let[@zero_alloc] append t x y =
   let n = t.len in
+  if n = max_int then invalid_arg "Series.append: length";
   if t.shared_x then begin
     if x <> float_of_int n then invalid_arg "Series.append: an indexed series takes x = length";
     ensure_iota (n + 1)
   end
   else begin
-    if n > 0 && x < Column.get t.xs (n - 1) then invalid_arg "Series.append: x must be non-decreasing";
+    if Float.is_nan x || (n > 0 && x < Column.get t.xs (n - 1)) then invalid_arg "Series.append: x must be non-decreasing";
     Column.reserve t.xs (n + 1);
     Column.set t.xs n x
   end;
@@ -116,18 +119,23 @@ let[@zero_alloc] set_last t y = set_y t (t.len - 1) y
 let reserve t n =
   if not t.shared_x then invalid_arg "Series.reserve: indexed series only";
   ensure_iota n;
-  Column.reserve t.ys n
+  Column.reserve t.ys n;
+  t.reserved <- Int.max t.reserved n
 
 let commit t ~from ~len =
-  if not t.shared_x || from > t.len || len < t.len || from > len then invalid_arg "Series.commit";
+  if not t.shared_x || from < 0 || from > t.len || len < t.len || len > Int.max t.reserved t.len then
+    invalid_arg "Series.commit";
   t.len <- len;
   if from < len then touched t from len
 
 let front t k =
   if not t.shared_x then invalid_arg "Series.front: indexed series only";
+  if k < 0 || k > max_int - t.len then invalid_arg "Series.front: length";
+  let reserved = Int.min t.reserved (max_int - k) + k in
+  ensure_iota (Int.max reserved (t.len + k));
   Column.prepend t.ys k;
+  t.reserved <- reserved;
   t.len <- t.len + k;
-  ensure_iota t.len;
   bump t max_int
 
 let of_arrays xs ys =
@@ -143,19 +151,31 @@ let of_arrays xs ys =
    range holds no finite values. *)
 let[@zero_alloc] minmax t i j r =
   let o = origin t in
-  Pyramid.minmax t.pyr t.ys (o + Int.max 0 i) (o + Int.min t.len j) r
+  let a = Int.max 0 i and b = Int.min t.len j in
+  if a >= b then begin
+    r.lo <- infinity;
+    r.hi <- neg_infinity
+  end
+  else Pyramid.minmax t.pyr t.ys (o + a) (o + b) r
 
 (* Extrema over [i, i + 2^bits), clipped to the series. A range that matches
    a pyramid entry is one read; a series created after history arrived may
    not be aligned with the bars' groups, and then this is a plain [minmax]. *)
 let[@zero_alloc] minmax_group t i bits r =
-  let p = origin t + i and size = 1 lsl bits in
-  if bits >= 4 && i >= 0 && i + size <= t.len && p land (size - 1) = 0 then
-    Pyramid.minmax_entry t.pyr p bits r
+  if bits < 0 || bits >= Sys.int_size - 1 then invalid_arg "Series.minmax_group: bits";
+  let size = 1 lsl bits in
+  if i >= t.len || i <= -size then begin
+    r.lo <- infinity;
+    r.hi <- neg_infinity
+  end
+  else if i > t.len - size then minmax t i t.len r
+  else if bits >= 4 && i >= 0 && (origin t + i) land (size - 1) = 0 then
+    Pyramid.minmax_entry t.pyr (origin t + i) bits r
   else minmax t i (i + size) r
 
 (* First index in [lo, hi) whose x is >= v, or hi. *)
 let[@zero_alloc] lower_bound t v lo hi =
+  if lo < 0 || hi > t.len || lo > hi then invalid_arg "Series: search range";
   let v = Float_u.to_float v in
   let lo = ref lo and hi = ref hi in
   while !lo < !hi do
@@ -166,6 +186,7 @@ let[@zero_alloc] lower_bound t v lo hi =
 
 (* First index in [lo, hi) whose x is > v, or hi. *)
 let[@zero_alloc] upper_bound t v lo hi =
+  if lo < 0 || hi > t.len || lo > hi then invalid_arg "Series: search range";
   let v = Float_u.to_float v in
   let lo = ref lo and hi = ref hi in
   while !lo < !hi do

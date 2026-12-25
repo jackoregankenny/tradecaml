@@ -1,0 +1,12 @@
+(executable
+ (name check_scale)
+ (modes exe js byte)
+ (libraries tradecaml.scale))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:check_scale.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:check_scale.bc.js})))

@@ -1,0 +1,12 @@
+(executable
+ (name check_downsample)
+ (modes exe js byte)
+ (libraries tradecaml.downsample tradecaml.colstore tradecaml.scale))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:check_downsample.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:check_downsample.bc.js})))
