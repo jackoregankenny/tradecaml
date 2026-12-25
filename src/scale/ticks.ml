@@ -94,7 +94,13 @@ let civil_of_days z =
   ((if m <= 2 then y + 1 else y), m, d)
 
 let day = 86400.
-let days_of_time t = int_of_float (Float.floor (t /. day))
+(* Keep whole seconds exact and leave headroom for the civil-date offsets
+   on 32-bit ints. Validate before any float-to-int conversion or loop. *)
+let valid_time t = Float.abs t <= 1e9 *. day
+
+let days_of_time t =
+  if not (valid_time t) then invalid_arg "Ticks: time outside calendar range";
+  int_of_float (Float.floor (t /. day))
 let time_of_days d = float_of_int d *. day
 
 let days_in_month y m =
@@ -132,10 +138,11 @@ let approx_seconds = function
   | Months m -> float_of_int m *. 30.44 *. day
   | Years y -> float_of_int y *. 365.25 *. day
 
-let choose_unit ~px_per_sec ~min_px =
+let choose_unit ~span ~px_per_sec ~min_px =
   let rec go i =
     if i >= Array.length candidates - 1 then candidates.(i)
-    else if approx_seconds candidates.(i) *. px_per_sec >= min_px then candidates.(i)
+    else if approx_seconds candidates.(i) >= span /. 10000.
+            && approx_seconds candidates.(i) *. px_per_sec >= min_px then candidates.(i)
     else go (i + 1)
   in
   go 0
@@ -160,6 +167,7 @@ let label_for ~unit_ t =
 
 (* Every tick of [unit_] in [x0, x1], in time order. *)
 let ticks_of_unit ~unit_ ~x0 ~x1 =
+  if not (valid_time x0 && valid_time x1) then invalid_arg "Ticks: time outside calendar range";
   let acc = ref [] in
   let add t = if t >= x0 && t <= x1 then acc := label_for ~unit_ t :: !acc in
   (match unit_ with
@@ -198,7 +206,7 @@ let ticks_of_unit ~unit_ ~x0 ~x1 =
   List.rev !acc
 
 let time ~x0 ~x1 ~px_per_sec ~min_px =
-  Array.of_list (ticks_of_unit ~unit_:(choose_unit ~px_per_sec ~min_px) ~x0 ~x1)
+  Array.of_list (ticks_of_unit ~unit_:(choose_unit ~span:(x1 -. x0) ~px_per_sec ~min_px) ~x0 ~x1)
 
 (* Label for a bar at time [t] standing in for a tick of [weight]: the bar's
    own year, month, day or time of day. *)
@@ -231,7 +239,8 @@ let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
     let interval = gaps.(samples / 2) in
     if not (interval > 0.) then [||]
     else begin
-      let unit_ = choose_unit ~px_per_sec:(px_per_bar /. interval) ~min_px in
+      let x0 = time i0 and x1 = time i1 in
+      let unit_ = choose_unit ~span:(x1 -. x0) ~px_per_sec:(px_per_bar /. interval) ~min_px in
       let kept = ref [] in
       List.iter
         (fun (k : time_tick) ->
@@ -246,7 +255,7 @@ let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
                 if tick.weight > prev.weight then kept := tick :: rest
             | _ -> kept := tick :: !kept
           end)
-        (ticks_of_unit ~unit_ ~x0:(time i0) ~x1:(time i1));
+        (ticks_of_unit ~unit_ ~x0 ~x1);
       Array.of_list (List.rev !kept)
     end
   end
