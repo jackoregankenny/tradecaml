@@ -6,6 +6,20 @@
    return a float and might not be inlined return float#, so nothing is
    boxed. *)
 
+(* Callers reserve [0,n). A window ends no earlier than first+p-1,
+   so even its oldest read is >= first. Recursive reads at i-1 only
+   follow the seed. Cap the seed before adding, even for first=max_int. *)
+let[@inline] check_range from n =
+  if from < 0 || from > n then invalid_arg "Kernel: invalid range"
+
+let[@inline] start first offset n =
+  if first < 0 || offset < 0 then invalid_arg "Kernel: negative first or lag";
+  if first >= n - offset then n else first + offset
+
+let[@inline] seed first p n =
+  if p < 1 then invalid_arg "Kernel: non-positive period";
+  start first (p - 1) n
+
 let[@inline] get a i = Column.get a i
 let[@inline] set a i v = Column.set a i v
 
@@ -18,12 +32,13 @@ let[@zero_alloc] window_sum src j p : float# =
 
 (* nan up to the first defined bar; returns where real values start. *)
 let[@zero_alloc] blank dst ~start ~from ~n =
+  check_range from n;
   for i = from to Int.min n start - 1 do set dst i nan done;
   Int.max from start
 
 let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
-  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
     let sum = ref (Float_u.to_float (window_sum src i0 p)) in
     set dst i0 (!sum /. fp);
@@ -34,7 +49,7 @@ let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
   end
 
 let[@inline always] smooth ~alpha ~src ~dst ~first ~p ~from ~n =
-  let seed = first + p - 1 in
+  let seed = seed first p n in
   let i0 = blank dst ~start:seed ~from ~n in
   for i = i0 to n - 1 do
     if i = seed then set dst i (Float_u.to_float (window_sum src i p) /. float_of_int p)
@@ -42,7 +57,7 @@ let[@inline always] smooth ~alpha ~src ~dst ~first ~p ~from ~n =
   done
 
 let[@zero_alloc] ema ~src ~dst ~first ~p ~from ~n =
-  smooth ~alpha:(2. /. float_of_int (p + 1)) ~src ~dst ~first ~p ~from ~n
+  smooth ~alpha:(2. /. (float_of_int p +. 1.)) ~src ~dst ~first ~p ~from ~n
 
 let[@zero_alloc] rma ~src ~dst ~first ~p ~from ~n =
   smooth ~alpha:(1. /. float_of_int p) ~src ~dst ~first ~p ~from ~n
@@ -52,7 +67,7 @@ let[@zero_alloc] rma ~src ~dst ~first ~p ~from ~n =
 let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let denom = fp *. (fp +. 1.) /. 2. in
-  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
     let s = ref 0. and w = ref 0. in
     for m = i0 - p + 1 to i0 do
@@ -73,7 +88,7 @@ let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
    x_in replaces x_out. Steadier than sum-of-squares on large prices. *)
 let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
-  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
     let mean = ref (Float_u.to_float (window_sum src i0 p) /. fp) and m2 = ref 0. in
     for m = i0 - p + 1 to i0 do
@@ -102,7 +117,7 @@ let[@zero_alloc] scan ~max src i p =
   !at
 
 let[@zero_alloc] extreme ~max ~src ~dst ~first ~p ~from ~n =
-  let i0 = blank dst ~start:(first + p - 1) ~from ~n in
+  let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
     let at = ref (scan ~max src i0 p) in
     set dst i0 (get src !at);
@@ -117,12 +132,13 @@ let[@zero_alloc] highest ~src ~dst ~first ~p ~from ~n = extreme ~max:true ~src ~
 let[@zero_alloc] lowest ~src ~dst ~first ~p ~from ~n = extreme ~max:false ~src ~dst ~first ~p ~from ~n
 
 let[@zero_alloc] change ~src ~dst ~first ~lag ~from ~n =
-  let i0 = blank dst ~start:(first + lag) ~from ~n in
+  let i0 = blank dst ~start:(start first lag n) ~from ~n in
   for i = i0 to n - 1 do
     set dst i (get src i -. get src (i - lag))
   done
 
 let[@zero_alloc] true_range ~high ~low ~close ~dst ~from ~n =
+  check_range from n;
   for i = from to n - 1 do
     let h = get high i and l = get low i in
     if i = 0 then set dst i (h -. l)
@@ -133,7 +149,7 @@ let[@zero_alloc] true_range ~high ~low ~close ~dst ~from ~n =
   done
 
 let[@zero_alloc] cumsum ~src ~dst ~first ~from ~n =
-  let i0 = blank dst ~start:first ~from ~n in
+  let i0 = blank dst ~start:(start first 0 n) ~from ~n in
   for i = i0 to n - 1 do
     let x = get src i in
     let x = if x = x then x else 0. in
