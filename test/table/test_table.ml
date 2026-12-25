@@ -642,6 +642,20 @@ let outside () =
   D.set_text t ~row:0 ~col:0 "ok";
   check "immutable schema" (D.cell_text t 0 0 = "ok")
 
+let source_length () =
+  let texts = [| [| "a"; "b" |] |] in
+  let src = Source.of_columns ~nums:[||] ~texts ~length:1 in
+  check "no shrinking" (raises (fun () -> Source.set_length src 0));
+  check "no negative length" (raises (fun () -> Source.of_columns ~nums:[||] ~texts ~length:(-1)));
+  check "short text" (raises (fun () -> Source.set_texts src 0 [||]));
+  check "length fits every text" (raises (fun () -> Source.set_length src 3) && Source.length src = 1);
+  texts.(0) <- [||];
+  Source.set_length src 2;
+  check "field arrays retained" (Source.text src 0 1 = "b");
+  let log = Source.log ~nums:0 ~texts:2 () in
+  check "log grows by add_row" (raises (fun () -> Source.set_length log 1));
+  check "no mismatched log capacity" (raises (fun () -> Source.set_texts log 1 [||]))
+
 let () =
   List.iter
     (fun (name, f) ->
@@ -651,6 +665,7 @@ let () =
       ("invalid_view", invalid_view);
       ("invalid_layout", invalid_layout);
       ("outside", outside);
+      ("source_length", source_length);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
