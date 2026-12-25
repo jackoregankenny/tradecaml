@@ -388,3 +388,21 @@ let () =
     assert (Sessions.session_bounds b 1 = (1,3));
     let _, counts = Sessions.tpo_rows b ~step:1. 1 3 in
     assert (counts = [|1; 1; 1|])) [-1.; 24_856.; 2_147_483_648.]
+
+let () =
+  let b = Bars.create () in
+  assert (Sessions.tpo_rows b ~step:1. 0 0 = (0,[||]));
+  assert (Sessions.volume_rows b ~step:1. 0 0 = (0,[||]));
+  Bars.append b ~time:0. ~open_:nan ~high:nan ~low:nan ~close:nan ~volume:nan;
+  append b 1800.;
+  assert (snd (Sessions.tpo_rows b ~step:1. 0 2) = [|1;1;1|]);
+  assert (snd (Sessions.volume_rows b ~step:1. 0 2) = [|1.5;1.5;0.|]);
+  List.iter (fun (step,i,j) ->
+    invalid (fun () -> Sessions.volume_rows b ~step i j);
+    invalid (fun () -> Sessions.tpo_rows b ~step i j))
+    [1.,-1,2; 1.,0,3; 1.,2,1; nan,0,2; infinity,0,2; 0.,0,2; 1e-20,0,2]
+
+let () =
+  let b = Bars.create () in
+  Bars.append b ~time:0. ~open_:1e9 ~low:1e9 ~high:1e9 ~close:1e9 ~volume:1.;
+  assert (Sessions.volume_rows b ~step:1. 0 1 = (1_000_000_000, [|1.|]))

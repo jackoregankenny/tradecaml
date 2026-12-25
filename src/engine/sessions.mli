@@ -5,7 +5,9 @@
     hours to a day, and four-week blocks above that. TPO periods are 30
     minutes of a day, days of a week, or weeks of a block. Finished
     sessions' volume profiles are cached; TPO comes from the bars' range
-    summaries, so both cost little per frame. *)
+    summaries, so both cost little per frame. Price rows must satisfy
+    [abs (floor (price / step)) < max_int] with at most [max_int / 16] rows.
+    Out-of-grid prices raise [Invalid_argument]. *)
 
 type mode = Volume | Tpo
 type out : mutable_data
@@ -28,7 +30,11 @@ val drawn : out -> int
 val rects : out -> Float.Array.t
 val length : out -> int
 
-(** {2 For tests} *)
+(** {2 For tests}
+
+    Both row queries require a finite positive step and
+    [0 <= i <= j <= Bars.length bars], otherwise [Invalid_argument].
+    An empty slice or missing range gives an empty array. *)
 
 val volume_rows : Bars.t -> step:float -> int -> int -> int * float array
 (** [(k0, rows)]: volume of logical bars [\[i, j)] per row from [k0]. *)

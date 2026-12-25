@@ -96,10 +96,23 @@ let[@inline] session_start id = (id *. len.session) +. len.offset
 
 let ensure a n = if Float.Array.length a >= n then a else Grow.floats (n + (n / 2) + 16)
 
-let[@inline] row_of step p = int_of_float (Float.floor (p /. step))
+let[@inline] row_of step p =
+  let q = Float.floor (p /. step) in
+  if not (Float.abs q < float_of_int max_int) then invalid_arg "Sessions: price row outside grid";
+  int_of_float q
+
+(* Leave room for two rectangles per row and the growth margin. *)
+let row_count k0 k1 =
+  if float_of_int k1 -. float_of_int k0 >= float_of_int (max_int / 16) then
+    invalid_arg "Sessions: too many price rows";
+  k1 - k0 + 1
 
 let range = Pyramid.range ()
 
+(* Both binary searches return indices in [0,length]. Internal slices
+   come from those searches, public slices are checked below. For every
+   finite bar with low <= high, range.lo <= low <= high <= range.hi,
+   so a..b lie in the two row arrays of length at least k1-k0+1. *)
 (* Build an entry for logical bars [i, j) at [step]. *)
 let build e bars ~id ~step i j =
   let org = Bars.origin bars in
@@ -111,7 +124,7 @@ let build e bars ~id ~step i j =
   if range.lo > range.hi then (e.rows <- 0; e.poc <- -1)
   else begin
     let k0 = row_of step range.lo and k1 = row_of step range.hi in
-    let rows = k1 - k0 + 1 in
+    let rows = row_count k0 k1 in
     e.k0 <- k0;
     e.rows <- rows;
     e.up <- ensure e.up rows;
@@ -196,7 +209,10 @@ let[@inline] py p =
 
 let[@inline] px i = Float.round (geo.left +. ((float_of_int i -. 0.5 -. geo.x0) *. geo.sx))
 
+(* Before emit, reserve one separator, two sides per SVP row plus
+   its POC, or exactly the current period's TPO blocks and a POC. *)
 let reserve o extra =
+  if extra < 0 || extra > max_int / Candles.stride - o.n then invalid_arg "Sessions: too many rectangles";
   let need = (o.n + extra) * Candles.stride in
   if need > Float.Array.length o.rects then begin
     o.rects <- Grow.floats_keep o.rects (o.n * Candles.stride) (need + (need / 2))
@@ -251,7 +267,7 @@ let draw_tpo o bars ~(id : float#) i j =
   Bars.price_range bars i j range;
   if range.lo <= range.hi then begin
     let k0 = row_of step range.lo and k1 = row_of step range.hi in
-    let rows = k1 - k0 + 1 in
+    let rows = row_count k0 k1 in
     o.counts <- ensure o.counts rows;
     o.zeros <- ensure o.zeros rows;
     o.fill <- ensure o.fill rows;
@@ -266,9 +282,10 @@ let draw_tpo o bars ~(id : float#) i j =
       let b = Int.min j (period_end bars start p) in
       if !a < b then begin
         Bars.price_range bars !a b range;
-        for k = row_of step range.lo - k0 to row_of step range.hi - k0 do
-          Float.Array.set o.counts k (Float.Array.get o.counts k +. 1.)
-        done
+        if range.lo <= range.hi then
+          for k = row_of step range.lo - k0 to row_of step range.hi - k0 do
+            Float.Array.set o.counts k (Float.Array.get o.counts k +. 1.)
+          done
       end;
       a := Int.max !a b
     done;
@@ -283,16 +300,18 @@ let draw_tpo o bars ~(id : float#) i j =
       let b = Int.min j (period_end bars start p) in
       if !a < b then begin
         Bars.price_range bars !a b range;
-        let ka = row_of step range.lo - k0 and kb = row_of step range.hi - k0 in
-        reserve o (kb - ka + 1);
-        let t = if periods > 1 then float_of_int p /. float_of_int (periods - 1) else 0. in
-        for k = ka to kb do
-          let slot = Float.Array.get o.fill k in
-          Float.Array.set o.fill k (slot +. 1.);
-          let x = x0 +. (slot *. bw) in
-          let inside = k >= va_lo && k <= va_hi in
-          emit o x (row_top step (k + k0)) (x +. bw -. gap) (row_bottom step (k + k0)) (Profile.kind_ramp (if inside then Profile.ramp_strong else Profile.ramp_faint) t)
-        done
+        if range.lo <= range.hi then begin
+          let ka = row_of step range.lo - k0 and kb = row_of step range.hi - k0 in
+          reserve o (kb - ka + 1);
+          let t = if periods > 1 then float_of_int p /. float_of_int (periods - 1) else 0. in
+          for k = ka to kb do
+            let slot = Float.Array.get o.fill k in
+            Float.Array.set o.fill k (slot +. 1.);
+            let x = x0 +. (slot *. bw) in
+            let inside = k >= va_lo && k <= va_hi in
+            emit o x (row_top step (k + k0)) (x +. bw -. gap) (row_bottom step (k + k0)) (Profile.kind_ramp (if inside then Profile.ramp_strong else Profile.ramp_faint) t)
+          done
+        end
       end;
       a := Int.max !a b
     done;
@@ -370,31 +389,40 @@ let compute bars (v : View.t) (r : View.rect) ~mode ~log ~row_px ~min_px ~line o
   end
 
 (* For tests: the volume profile of logical bars [i, j) at [step]. *)
+let check_slice bars step i j =
+  if not (step > 0. && Float.is_finite step) || i < 0 || j < i || j > Bars.length bars then
+    invalid_arg "Sessions: invalid interval or row step"
+
 let volume_rows bars ~step i j =
+  check_slice bars step i j;
   let e = new_entry () in
   build e bars ~id:0 ~step i j;
   (e.k0, Array.init e.rows (fun k -> Float.Array.get e.up k +. Float.Array.get e.down k))
 
 let tpo_rows bars ~step i j =
-  choose_lengths bars;
-  let id = session_id (Bars.time bars i) in
+  check_slice bars step i j;
   Bars.price_range bars i j range;
-  let k0 = row_of step range.lo and k1 = row_of step range.hi in
-  let counts = Array.make (k1 - k0 + 1) 0 in
-  let start = session_start id in
-  let a = ref i in
-  let periods = int_of_float (Float.ceil (len.session /. len.period)) in
-  for p = 0 to periods - 1 do
-    let b = Int.min j (Bars.index_at_or_after bars (start +. (float_of_int (p + 1) *. len.period))) in
-    if !a < b then begin
-      Bars.price_range bars !a b range;
-      for k = row_of step range.lo - k0 to row_of step range.hi - k0 do
-        counts.(k) <- counts.(k) + 1
-      done
-    end;
-    a := Int.max !a b
-  done;
-  (k0, counts)
+  if range.lo > range.hi then (0, [||]) else begin
+    choose_lengths bars;
+    let id = session_id (Bars.time bars i) in
+    let k0 = row_of step range.lo and k1 = row_of step range.hi in
+    let counts = Array.make (row_count k0 k1) 0 in
+    let start = session_start id in
+    let a = ref i in
+    let periods = int_of_float (Float.ceil (len.session /. len.period)) in
+    for p = 0 to periods - 1 do
+      let b = Int.min j (Bars.index_at_or_after bars (start +. (float_of_int (p + 1) *. len.period))) in
+      if !a < b then begin
+        Bars.price_range bars !a b range;
+        if range.lo <= range.hi then
+          for k = row_of step range.lo - k0 to row_of step range.hi - k0 do
+            counts.(k) <- counts.(k) + 1
+          done
+      end;
+      a := Int.max !a b
+    done;
+    (k0, counts)
+  end
 
 let session_bounds bars i =
   choose_lengths bars;
