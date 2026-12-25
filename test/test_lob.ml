@@ -136,4 +136,17 @@ let matches_naive =
                (String.concat " " (List.map (fun m -> Printf.sprintf "%d:%s%d@%d" m.id (if m.buy then "B" else "S") m.qty m.price) n.book)))
         ops)
 
-let () = QCheck_base_runner.run_tests_main [ matches_naive ]
+(* Limits at the ends of the int range mean "any price"; a fill-or-kill's
+   availability check must not overflow on them. *)
+let fok_extreme_limits =
+  QCheck.Test.make ~count:200 ~name:"lob: fill-or-kill at extreme limits"
+    QCheck.(triple bool (int_range (-2000) 20000) (int_range 1 20))
+    (fun (buy, price, qty) ->
+      let b = Lob.create () in
+      ignore (Lob.limit b ~id:1 ~side:(side (not buy)) ~price ~qty:10 ~tif:Day);
+      let any, never = if buy then (max_int, min_int) else (min_int, max_int) in
+      let none = Lob.limit b ~id:2 ~side:(side buy) ~price:never ~qty ~tif:Fok in
+      let got = Lob.limit b ~id:3 ~side:(side buy) ~price:any ~qty ~tif:Fok in
+      none = 0 && got = if qty <= 10 then qty else 0)
+
+let () = QCheck_base_runner.run_tests_main [ matches_naive; fok_extreme_limits ]
