@@ -168,3 +168,84 @@ let boundaries () =
 let () =
   for _ = 1 to 8 do List.iter samples [0; 3; 30] done;
   boundaries ()
+
+(* ---- Markouts ---- *)
+
+let sides = Md.Trades.[| Buy; Sell; Unknown |]
+
+let markouts () =
+  let horizons = [| 10.; 0.; 1.; 0.5 |] in
+  let m = Markout.create ~horizons in
+  let times = Column.create ~bits:3 () and mids = Column.create ~bits:3 () in
+  let fills = ref [] and n = ref 0 in
+  let resolve n = Markout.resolve m ~times ~mids ~n in
+  let check () =
+    resolve !n;
+    assert (Markout.length m = List.length !fills);
+    Array.iteri (fun horizon seconds ->
+        let rows = List.mapi (fun fill (time, price, size, side) ->
+            let target = time +. seconds in
+            let i = linear times !n target in
+            let mid = if i < 0 || Column.get times (!n - 1) < target then nan else Column.get mids i in
+            let x = match side with Md.Trades.Buy -> mid -. price | Sell -> price -. mid | Unknown -> nan in
+            same x (Float_u.to_float (Markout.get m ~fill ~horizon));
+            side, size, x) !fills in
+        Array.iter (fun side ->
+            let count = ref 0 and sum = ref 0. and weighted = ref 0. and weight = ref 0. in
+            List.iter (fun (s, size, x) ->
+                if s = side && not (Float.is_nan x) then begin
+                  incr count;
+                  sum := !sum +. x;
+                  weighted := !weighted +. (size *. x);
+                  weight := !weight +. size
+                end) rows;
+            assert (Markout.count m ~side ~horizon = !count);
+            same (!sum /. float_of_int !count) (Float_u.to_float (Markout.mean m ~side ~horizon));
+            same (!weighted /. !weight) (Float_u.to_float (Markout.weighted_mean m ~side ~horizon)))
+          sides) horizons
+  in
+  let fill time price size side =
+    Markout.add m ~time ~price ~size ~side;
+    same nan (Float_u.to_float (Markout.get m ~fill:(List.length !fills) ~horizon:0));
+    fills := !fills @ [time, price, size, side];
+    check ()
+  in
+  let mid time x =
+    push times !n time;
+    push mids !n x;
+    incr n;
+    check ()
+  in
+  check ();
+  fill 0. 99. 3. Buy;
+  mid 0.5 100.;
+  fill 0. 110. 2. Sell;
+  fill 0. 101. 1. Buy;
+  mid 0.5 nan;
+  mid 0.5 102.;
+  mid 2. 103.;
+  check ();
+  let trade_time = ref 0. and quote_time = ref 2. in
+  for _ = 1 to 160 do
+    if draw 2 = 0 then begin
+      trade_time := !trade_time +. step ();
+      fill !trade_time (float_of_int (draw 40 + 80)) (float_of_int (draw 20 + 1)) (pick sides)
+    end else begin
+      quote_time := !quote_time +. step ();
+      mid !quote_time (if draw 5 = 0 then nan else float_of_int (draw 40 + 80))
+    end
+  done;
+  mid 1e6 123.;
+  invalid (fun () -> resolve (!n - 1));
+  invalid (fun () -> resolve min_int);
+  invalid (fun () -> Markout.count m ~side:Unknown ~horizon:max_int);
+  invalid (fun () -> Float_u.to_float (Markout.get m ~fill:min_int ~horizon:0));
+  invalid (fun () -> Float_u.to_float (Markout.get m ~fill:(Markout.length m) ~horizon:0));
+  List.iter (fun (time, price, size) -> invalid (fun () -> Markout.add m ~time ~price ~size ~side:Sell))
+    [nan, 1., 1.; -1., 1., 1.; infinity, 1., 1.; 1e7, nan, 1.; 1e7, 1., 0.; 1e7, 1., infinity];
+  check ()
+
+let () =
+  List.iter (fun horizons -> invalid (fun () -> Markout.create ~horizons))
+    [[||]; [| -1. |]; [| nan |]; [| infinity |]];
+  for _ = 1 to 30 do markouts () done
