@@ -394,13 +394,15 @@ let group_parent t g = check_group t g; Groups.parent t.groups g
 let level_index t g = List.nth (Order.groups t.order) (Groups.level t.groups g - 1)
 let level_column t g = t.cols.(level_index t g)
 
-let group_key t g =
+let format_key ~plain t g =
   check_group t g;
   if g = 0 then invalid_arg "Datatable.group_key: totals";
   let c = level_column t g in
   match c.field with
   | Str _ -> Groups.key_str t.groups g
-  | Num _ -> Schema.format ~plain:false c.kind (Groups.key_num t.groups g)
+  | Num _ -> Schema.format ~plain c.kind (Groups.key_num t.groups g)
+
+let group_key t g = format_key ~plain:false t g
 
 let in_subtree t g e =
   let l = Groups.level t.groups g and gs = t.groups in
@@ -458,7 +460,7 @@ let last_text t g f =
 
 let header_text ~plain t g c =
   let col = t.cols.(c) in
-  if g > 0 && level_index t g = c then group_key t g
+  if g > 0 && level_index t g = c then format_key ~plain t g
   else
     match (Aggs.agg t.aggs c, col.field) with
     | None, _ -> ""

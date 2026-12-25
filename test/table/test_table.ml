@@ -672,6 +672,14 @@ let overflow_sum () =
   D.set_num t ~row:0 ~col:1 #0.;
   check "finite weighted total after overflow" (total () = 1e308 /. 7.)
 
+let plain_group () =
+  let t = small () in
+  D.set_num t ~row:0 ~col:2 #12345.;
+  D.set_group t [ 2 ];
+  let i = D.find t 0 - 1 in
+  check "group display" (D.cell_text t (D.row t i) 2 = "12,345");
+  check "group export" (Export.table ~rows:[ i ] ~cols:[| 2 |] t Csv = "qty\n12345\n")
+
 let () =
   List.iter
     (fun (name, f) ->
@@ -683,6 +691,7 @@ let () =
       ("outside", outside);
       ("source_length", source_length);
       ("overflow_sum", overflow_sum);
+      ("plain_group", plain_group);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
