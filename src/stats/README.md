@@ -33,7 +33,8 @@ let () =
 [Latency](latency.mli) divides each doubling of the value into
 `2^bits` equal buckets, following [HdrHistogram](https://hdrhistogram.github.io/HdrHistogram/).
 The leading bit selects the width. The next bits select the counter.
-Quantiles report the lower edge with at most `2^-bits` relative error.
+Quantiles report the upper edge, so they never understate a tail, with at
+most `2^-bits` relative error.
 Above the configured limit they report `Overflow`. The total count
 includes those values and cannot exceed 2,147,483,647 in the browser.
 Merge histograms of the same shape to combine shards, or clear between

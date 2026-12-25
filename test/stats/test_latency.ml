@@ -31,9 +31,9 @@ let check h bits limit samples =
     match quantile h q with
     | Empty -> assert (n = 0)
     | Overflow -> assert (sorted.(rank - 1) > limit)
-    | Value lo ->
+    | Value v ->
       let x = sorted.(rank - 1) in
-      assert (x <= limit && lo <= x && x - lo <= x lsr bits)
+      assert (x <= v && v <= limit && v - x <= x lsr bits)
   in
   List.iter sample [0.; 0.5; 0.9; 0.99; 1.];
   for k = 1 to n do sample ((float_of_int k -. 0.5) /. float_of_int n) done
@@ -81,4 +81,4 @@ let () =
   rejects (fun () -> merge ~dst:h h);
   assert (count h = 1 lsl (Sys.int_size - 2));
   assert (Colstore.Float_u.to_float (mean h) = float_of_int max_int);
-  match quantile h 1. with Value v -> assert (max_int - v <= max_int lsr 6) | _ -> assert false
+  assert (quantile h 1. = Value max_int)
