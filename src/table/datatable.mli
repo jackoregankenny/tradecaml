@@ -35,7 +35,7 @@
     sorts with [Array.stable_sort]); recomputing a {e stale} group (O(group),
     on its next read: after its min, max or last row leaves with nothing as
     extreme replacing it, after more removals than it has rows, or after
-    an infinite value leaves); text.
+    a removal leaves a non-finite sum); text.
 
     {2 Limits}
 
@@ -115,7 +115,10 @@ val set_group : t -> int list -> unit
 
 val set_agg : t -> col:int -> Schema.agg option -> unit
 (** The aggregate shown for a column in headers and the totals, over the
-    rows that pass the filters; [nan] values are skipped.
+    rows that pass the filters. [Count] counts rows, [Last] uses the
+    newest passing row even if missing, other aggregates skip [nan].
+    A weighted mean with zero total weight is [nan]. Sums and products
+    may overflow even for finite values.
     @raise Invalid_argument if it doesn't fit ({!Schema.agg_fits}). *)
 
 (** {2 Visible rows}

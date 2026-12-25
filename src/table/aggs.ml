@@ -164,7 +164,11 @@ let[@zero_alloc] [@inline] remove t r g =
     let x = value_of t t.v r s and w = value_of t t.w r s and i = at t g s 0 in
     if x = x then begin
       sums t i x w (-1.);
-      if not (finite x) || (w = w && not (finite (w *. x))) then churn := poisoned;
+      (* A finite input can also leave an overflowed accumulator behind.
+         Subtraction cannot recover it. Rebuild on the next read. *)
+      if not (finite (get t (i + sum)))
+         || (w = w && (not (finite (get t (i + wsum))) || not (finite (get t (i + wv)))))
+      then churn := poisoned;
       let k = Array.unsafe_get t.extreme s in
       if k >= 0 && x = get t (i + k) then bump t (i + k + 1) (-1.)
     end
