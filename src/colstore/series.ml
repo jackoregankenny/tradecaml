@@ -11,6 +11,7 @@ type t = {
   xs : Column.t;
   ys : Column.t;
   mutable len : int;
+  mutable reserved : int;  (* logical end of bulk reservations *)
   pyr : Pyramid.t;  (* min/max over ys *)
   mutable version : int;
   (* Physical position touched by each of the last [edit_ring] mutations
@@ -28,7 +29,7 @@ let create () =
   {
     xs = Column.create ();
     ys = Column.create ();
-    len = 0;
+    len = 0; reserved = 0;
     pyr = Pyramid.create ();
     version = 0;
     edits = Array.make edit_ring 0;
@@ -42,7 +43,7 @@ let iota_len = ref 0
 
 let ensure_iota n =
   if !iota_len < n then begin
-    let m = (n + 4095) land lnot 4095 in
+    let m = if n > max_int - 4095 then n else (n + 4095) land lnot 4095 in
     Column.reserve iota m;
     for i = !iota_len to m - 1 do
       Column.set iota i (float_of_int i)
@@ -51,7 +52,7 @@ let ensure_iota n =
   end
 
 let indexed () =
-  { xs = iota; ys = Column.create (); len = 0; pyr = Pyramid.create (); version = 0;
+  { xs = iota; ys = Column.create (); len = 0; reserved = 0; pyr = Pyramid.create (); version = 0;
     edits = Array.make edit_ring 0; shared_x = true }
 
 let length t = t.len
@@ -84,12 +85,14 @@ let min_edit_since t v =
 
 (* Summaries and edit record for logical indices [a, b), just written. *)
 let touched t a b =
+  if a < 0 || b < a || b > t.len then invalid_arg "Series.touched";
   let o = origin t in
   Pyramid.touch t.pyr t.ys ~lo:o ~hi:(o + t.len) (o + a) (o + b);
   bump t (o + a)
 
 let[@zero_alloc] append t x y =
   let n = t.len in
+  if n = max_int then invalid_arg "Series.append: length";
   if t.shared_x then begin
     if x <> float_of_int n then invalid_arg "Series.append: an indexed series takes x = length";
     ensure_iota (n + 1)
@@ -116,18 +119,23 @@ let[@zero_alloc] set_last t y = set_y t (t.len - 1) y
 let reserve t n =
   if not t.shared_x then invalid_arg "Series.reserve: indexed series only";
   ensure_iota n;
-  Column.reserve t.ys n
+  Column.reserve t.ys n;
+  t.reserved <- Int.max t.reserved n
 
 let commit t ~from ~len =
-  if not t.shared_x || from > t.len || len < t.len || from > len then invalid_arg "Series.commit";
+  if not t.shared_x || from < 0 || from > t.len || len < t.len || len > Int.max t.reserved t.len then
+    invalid_arg "Series.commit";
   t.len <- len;
   if from < len then touched t from len
 
 let front t k =
   if not t.shared_x then invalid_arg "Series.front: indexed series only";
+  if k < 0 || k > max_int - t.len then invalid_arg "Series.front: length";
+  let reserved = Int.min t.reserved (max_int - k) + k in
+  ensure_iota (Int.max reserved (t.len + k));
   Column.prepend t.ys k;
+  t.reserved <- reserved;
   t.len <- t.len + k;
-  ensure_iota t.len;
   bump t max_int
 
 let of_arrays xs ys =
