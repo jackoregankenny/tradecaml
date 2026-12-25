@@ -138,6 +138,7 @@ let[@zero_alloc] fill t b i ~merge =
 
 let reset t b =
   t.owner <- b;
+  t.up <- true;
   t.nrec <- 0;
   t.cells <- [||];
   t.last_p <- min_int;
