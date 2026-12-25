@@ -3,3 +3,8 @@
  (modules test_dates)
  (deps offsets.txt)
  (libraries tradecaml.cal stdlib_upstream_compatible))
+
+(test
+ (name test_calendar)
+ (modules test_calendar)
+ (libraries tradecaml.cal stdlib_upstream_compatible))
