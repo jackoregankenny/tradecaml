@@ -390,9 +390,18 @@ let random_streams =
                      | None -> clamp !top)
                 | _ -> clamp !top);
         visible := want;
+        let v = D.view t in
+        let spans = List.filter_map span !ranges in
+        let rows, columns = Selection.chosen selection t layout in
+        let chosen i = List.exists (fun (lo, hi, _, _) -> lo <= i && i <= hi) spans in
         (D.top t = !top || QCheck.Test.fail_reportf "after %s: top %d want %d" (show_op op) (D.top t) !top)
         && Selection.current selection t = Option.fold ~none:(-1) ~some:selected !current
-        && Selection.spans selection t layout = List.filter_map span !ranges
+        && Selection.spans selection t layout = spans
+        && rows = List.filter chosen (List.init n Fun.id)
+        && columns = (if spans = [] then [||] else [| 0; 1; 2; 3; 4 |])
+        && v.sort = m.sort && v.groups = m.group && v.aggs = m.aggs
+        && v.search = String.concat " " m.search && compare v.filters m.filters = 0
+        && List.for_all (fun r -> D.find t r = position (R r)) (List.init (Source.length m.src) Fun.id)
         && repaint t seen !top !height
         && List.for_all
              (function
