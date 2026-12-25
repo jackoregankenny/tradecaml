@@ -102,3 +102,20 @@ in use. Do the same on switching tapes. Length and version alone cannot
 distinguish a single prepended print from an append, and equal timestamps
 are legal. A replay also picks up changes to the first tick direction
 and all subsequent activity bar boundaries.
+
+### Cost per new trade
+
+One native run of `scripts/bench.sh flow_bench` on an Apple M4 Pro.
+Each study processed two million warmup trades, then two million more in
+one timed update. The tape has 400 trades per second with four prints at
+each time and about half the sides unknown. The counters include output
+growth and measurement overhead. Input construction is outside the timing.
+
+| Study | ns/trade | words/trade |
+|---|---:|---:|
+| Flow, one-second grid | 21.75 | 0.00820 |
+| Flow, start column | 21.25 | 0.00820 |
+| Vwap | 5.95 | 0.00001 |
+| Trade_bars, 100 prints | 15.55 | 0.11556 |
+| Trade_bars, 500 units | 15.56 | 0.11556 |
+| Trade_bars, 50 million notional | 15.40 | 0.11556 |
