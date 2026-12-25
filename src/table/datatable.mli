@@ -67,7 +67,7 @@ val appended : t -> unit
 val changed : t -> int -> unit
 (** A row's values changed: re-place it. Call it after changing one row and
     before changing the next (a moved row not yet re-placed can mislead the
-    search); use {!refresh} for bulk changes. *)
+    search); use {!refresh} for bulk changes. Unplaced rows are ignored. *)
 
 val set_num : t -> row:int -> col:int -> float# -> unit
 (** Write a cell through the table: the source is written and the row is
@@ -106,13 +106,13 @@ val set_search : t -> string -> unit
     the text columns. [""] for none. *)
 
 val set_sort : t -> (int * Schema.dir) list -> unit
-(** Columns by priority. Stable: ties keep source order (reversed
+(** Columns by priority. Unknown columns are skipped. Stable: ties keep source order (reversed
     newest-first). [nan] and [""] sort last either way. *)
 
 val set_group : t -> int list -> unit
 (** Group by these columns, outermost first. Groups are ordered by key,
     ascending unless the sort names the column; a header precedes its rows.
-    Groups come back expanded, with new ids ({!group_epoch}). *)
+    Unknown columns are skipped. Groups come back expanded, with new ids ({!group_epoch}). *)
 
 val set_agg : t -> col:int -> Schema.agg option -> unit
 (** The aggregate shown for a column in headers and the totals, over the
@@ -136,10 +136,11 @@ val row : t -> int -> int
 
 val window : t -> top:int -> int array -> int
 (** [window t ~top buf]: the entries from visible position [top] into
-    [buf], as many as fit; returns how many. The renderer's read. *)
+    [buf], as many as fit; returns how many. Returns zero past the end.
+    @raise Invalid_argument for a negative [top]. *)
 
 val find : t -> int -> int
-(** An entry's visible position, -1 if hidden. *)
+(** An entry's visible position, -1 if hidden or unknown. *)
 
 val version_of : t -> int -> int
 (** Changes whenever what an entry shows changes: a row's values, a
@@ -170,6 +171,7 @@ val agg_value : t -> group:int -> col:int -> float
 
 val collapsed : t -> int -> bool
 val set_collapsed : t -> int -> bool -> unit
+(** The totals and unknown groups are never collapsed. Setting them has no effect. *)
 
 (** {2 Viewport} *)
 
