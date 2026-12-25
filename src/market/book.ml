@@ -127,6 +127,9 @@ let level t k =
   end;
   t.levels.(k)
 
+(* reserve allocates a complete chunk of rows per entry. generate writes
+   [first,n) and reserves six trade fields per physical bar. Merges clamp
+   both children to the prepared level below. Public reads check both axes. *)
 (* Bytes and offset of entry [j] (a group number) of level [k]. *)
 let slot t k j =
   let lv = t.levels.(k) in
@@ -390,19 +393,29 @@ let rec ensure t k =
     end
   end
 
-let prepare t k = ensure t k
+let check_level k =
+  if k < 0 || k >= Sys.int_size - 1 then invalid_arg "Book: invalid level"
+
+let prepare t k =
+  check_level k;
+  if t.n = t.first then ignore (level t k : level) else ensure t k
 
 let entries t k =
+  check_level k;
   let lv = t.levels.(k) in
   (lv.va, lv.vb)
 
 let column t ~k ~j =
-  ensure t k;
+  prepare t k;
+  let lv = t.levels.(k) in
+  if j < lv.va || j >= lv.vb then invalid_arg "Book.column";
   slot t k j
 
 (* ---- Trades ---- *)
 
-let[@inline] trade_at t i m = ((i + t.org) * trades_per * 3) + (3 * m)
+let[@inline] trade_at t i m =
+  if i < t.first || i >= t.n || m < 0 || m >= trades_per then invalid_arg "Book: invalid print";
+  ((i + t.org) * trades_per * 3) + (3 * m)
 let trade_price t i m = Column.raw t.trades (trade_at t i m)
 let trade_size t i m = Column.raw t.trades (trade_at t i m + 1)
 let trade_buy t i m = Column.raw t.trades (trade_at t i m + 2) > 0.5

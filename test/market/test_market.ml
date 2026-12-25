@@ -220,3 +220,16 @@ let () =
   invalid (fun () -> of_arrays (Float.Array.create 0));
   let one = of_arrays a in
   assert (Bars.index_at_or_after one 1. = 0 && Bars.index_at_or_after one 2. = 1)
+
+let () =
+  let t = Book.create () and b = Bars.create () in
+  Book.prepare t 2;
+  assert (Book.entries t 2 = (0,0));
+  List.iter (fun k -> invalid (fun () -> Book.prepare t k)) [-1; Sys.int_size - 1; max_int];
+  append b 0. 5.;
+  Book.sync t b;
+  List.iter (fun j -> invalid (fun () -> Book.column t ~k:1 ~j)) [-1; 1; max_int];
+  List.iter (fun (i,m) ->
+    invalid (fun () -> Book.trade_size t i m);
+    invalid (fun () -> Book.trade_price t i m);
+    invalid (fun () -> Book.trade_buy t i m)) [-1,0; 1,0; 0,-1; 0,Book.trades_per]
