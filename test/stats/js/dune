@@ -1,0 +1,19 @@
+; stats under js_of_ocaml: what the browser runs. Build the alias
+;   scripts/build.sh @test/stats/js/js
+; to compile it, check the bundle links no polymorphic compare or Printf
+; runtime, and run it under Node (32-bit ints, histogram boundaries).
+
+(executable
+ (name stats_js)
+ (modes js byte)
+ (libraries tradecaml.stats tradecaml.colstore))
+
+(rule
+ (alias js)
+ (deps stats_js.bc-for-jsoo stats_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o stats_js.pretty.js stats_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' stats_js.pretty.js")
+   (run node stats_js.bc.js))))
