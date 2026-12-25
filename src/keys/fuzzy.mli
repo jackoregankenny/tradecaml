@@ -55,4 +55,6 @@ val top : t -> k:int -> string array -> int array
 (** Indices of the [k] best matches, best first; ties go to the shorter
     candidate, then the lower index. O(n log k) heap updates over the
     table, on top of the scores. The result allocates, and so does a heap
-    of 3k ints on the first call with a [k] that large. *)
+    of 3k ints on the first call with a [k] that large. Nonpositive [k]
+    returns no matches. Larger limits are capped at the table length.
+    @raise Invalid_argument if the capped heap cannot fit in an array. *)

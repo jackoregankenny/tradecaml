@@ -459,5 +459,12 @@ let () =
   check "R13 oc: overview chart over focus" (a > Fuzzy.score f "focus")
 
 let () =
+  let f = Fuzzy.create () in
+  let all = [| "aa"; "a"; "a" |] in
+  let top k = try Fuzzy.top f ~k all = [| 1; 2; 0 |] with Invalid_argument _ -> false in
+  check "top: oversized limit on fresh heap" (top (max_int / 2 + 1));
+  check "top: max_int after reuse" (top max_int)
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
