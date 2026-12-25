@@ -561,6 +561,29 @@ let () =
   check "first command wins" (Command.exec r "note chart" = Ok () && !last = [ Text "chart" ]);
   check "literal quotes" (Command.exec r "note \"a  b\"" = Ok () && !last = [ Text "\"a  b\"" ])
 
+(* The cheat sheet should list precisely the winners when each bound
+   sequence is played from rest, with no intermediate firing. *)
+let reachable =
+  let open QCheck in
+  let seq = Gen.(map (String.concat " ") (list_size (int_range 1 4) (oneof_list [ "a"; "b" ]))) in
+  Test.make ~count:500 ~name:"keymap: bindings agree with replay"
+    (make Gen.(list_size (int_range 1 20) (pair (oneof_list [ ""; "inner"; "outer" ]) seq)))
+    (fun bindings ->
+      let km = Keymap.create ~timeout:1. () and scope = [ "inner"; "outer" ] in
+      List.iteri (fun i (scope, s) -> Keymap.bind km ~scope (k s) (string_of_int i)) bindings;
+      let shown = Keymap.bindings km ~scope in
+      let rec plays name = function
+        | [] -> false
+        | c :: rest ->
+            match Keymap.feed km ~scope ~now:0. c with
+            | Pending -> plays name rest
+            | Fired winner -> rest = [] && winner = name
+            | Unbound -> false
+      in
+      List.for_all (fun (b : Keymap.binding) ->
+          Keymap.cancel km;
+          List.mem b shown = plays b.action b.keys) (Keymap.all km))
+
 let () =
-  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
+  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model; reachable ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"

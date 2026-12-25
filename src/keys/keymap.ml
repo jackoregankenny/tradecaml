@@ -165,12 +165,13 @@ type t = {
   mutable defaults : binding list;
   mutable overrides : (string * string * seq list) list;  (* scope, action, keys as written *)
   mutable all : binding list option;  (* defaults marked, then overrides; None when stale *)
+  mutable shown : (string list * binding list) option;  (* last cheat sheet, invalidated with [all] *)
   mutable typed : seq;
   mutable last : float;
 }
 
 let create ?(platform = Other) ~timeout () =
-  { platform; timeout; defaults = []; overrides = []; all = None; typed = []; last = 0. }
+  { platform; timeout; defaults = []; overrides = []; all = None; shown = None; typed = []; last = 0. }
 
 let check what s =
   let whitespace = function ' ' | '\t' | '\r' | '\n' | '\011' | '\012' -> true | _ -> false in
@@ -198,6 +199,7 @@ let all t =
   | None ->
       let mark b = if overridden t b then { b with origin = Replaced } else b in
       let l = List.map mark t.defaults @ List.concat_map (apply t) t.overrides in
+      t.shown <- None;
       t.all <- Some l;
       l
 
@@ -227,7 +229,7 @@ let feed t ~scope ~now k =
 
 let cancel t = t.typed <- []
 
-let bindings t ~scope =
+let reachable t scope =
   let related a b = starts a.keys b.keys || starts b.keys a.keys in
   let visible shown s =
     (* An inner extension can suppress a shorter key in this scope,
@@ -246,6 +248,16 @@ let bindings t ~scope =
     List.filter wins candidates
   in
   List.fold_left (fun shown s -> shown @ visible shown s) [] (stack scope)
+
+(* A palette reads the same scope stack on every keystroke. *)
+let bindings t ~scope =
+  ignore (all t);
+  match t.shown with
+  | Some (stack, shown) when List.equal String.equal stack scope -> shown
+  | _ ->
+      let shown = reachable t scope in
+      t.shown <- Some (scope, shown);
+      shown
 
 type conflict =
   | Same of { scope : string; keys : seq; actions : string * string }
