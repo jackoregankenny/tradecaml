@@ -20,7 +20,7 @@
 type mode = Volume | Tpo
 
 type entry = {
-  mutable id : int;  (* session id, or min_int: empty slot *)
+  mutable id : int;  (* cache slot, or min_int when empty *)
   mutable step : float;
   mutable first : int;  (* physical bar positions [first, last) *)
   mutable last : int;
@@ -86,8 +86,11 @@ let choose_lengths bars =
   else if spacing < 2. *. day then (len.session <- 7. *. day; len.period <- day; len.offset <- monday)
   else (len.session <- 28. *. day; len.period <- 7. *. day; len.offset <- monday)
 
-let[@inline] session_id t = int_of_float (Float.floor ((t -. len.offset) /. len.session))
-let[@inline] session_start id = (float_of_int id *. len.session) +. len.offset
+(* Keep the full day number in a float. Only the cache slot wraps, not
+   the session start or its successor, even past 2^31 UTC days. *)
+let[@inline] session_id t = Float.floor ((t -. len.offset) /. len.session)
+let[@inline] cache_id id = int_of_float (Float.rem id (float_of_int slots)) land (slots - 1)
+let[@inline] session_start id = (id *. len.session) +. len.offset
 
 (* ---- Volume per row, as in Profile ---- *)
 
@@ -243,7 +246,7 @@ let draw_volume o (e : entry) =
 
 (* TPO of logical bars [i, j): periods' ranges into rows, then blocks in
    period order from the session's left edge. *)
-let draw_tpo o bars ~id i j =
+let draw_tpo o bars ~(id : float#) i j =
   let step = geo.step and x0 = geo.sx0 and x1 = geo.sx1 and line = geo.line in
   Bars.price_range bars i j range;
   if range.lo <= range.hi then begin
@@ -255,7 +258,7 @@ let draw_tpo o bars ~id i j =
     Float.Array.fill o.counts 0 rows 0.;
     Float.Array.fill o.zeros 0 rows 0.;
     Float.Array.fill o.fill 0 rows 0.;
-    let start = session_start id in
+    let start = session_start (Float_u.to_float id) in
     let periods = int_of_float (Float.ceil (len.session /. len.period)) in
     (* Pass 1: counts per row. *)
     let a = ref i in
@@ -336,7 +339,7 @@ let compute bars (v : View.t) (r : View.rect) ~mode ~log ~row_px ~min_px ~line o
         let id = session_id (Column.get times !i) in
         geo.target <- session_start id;
         let first = at_target bars in
-        geo.target <- session_start (id + 1);
+        geo.target <- session_start (id +. 1.);
         let j = Int.max (!i + 1) (at_target bars) in
         let x0 = px first and x1 = px j in
         reserve o 1;
@@ -352,10 +355,13 @@ let compute bars (v : View.t) (r : View.rect) ~mode ~log ~row_px ~min_px ~line o
         | Volume ->
             (* The forming session changes every tick: build it each frame
                rather than caching it. *)
+            (* Entries compare physical endpoints too, so different sessions
+               mapping to the same cache slot cannot reuse one another. *)
+            let id = cache_id id in
             let e = if j = n then (build o.live bars ~id ~step first j; o.live)
               else lookup o bars ~id ~step first j in
             draw_volume o e
-        | Tpo -> draw_tpo o bars ~id first j);
+        | Tpo -> draw_tpo o bars ~id:(Float_u.of_float id) first j);
         o.drawn <- o.drawn + 1
         end;
         i := j
@@ -393,4 +399,4 @@ let tpo_rows bars ~step i j =
 let session_bounds bars i =
   choose_lengths bars;
   let id = session_id (Bars.time bars i) in
-  (Bars.index_at_or_after bars (session_start id), Bars.index_at_or_after bars (session_start (id + 1)))
+  (Bars.index_at_or_after bars (session_start id), Bars.index_at_or_after bars (session_start (id +. 1.)))

@@ -378,3 +378,13 @@ let () =
   Series.commit s ~from:0 ~len:500;
   draw 1;
   assert (Histogram.length h = 500 && Float.Array.length (Histogram.rects h) >= 500 * Candles.stride)
+
+let () =
+  List.iter (fun day ->
+    let b = Bars.create () in
+    let midnight = day *. 86400. in
+    List.iter (append b) [midnight -. 60.; midnight; midnight +. 60.];
+    assert (Sessions.session_bounds b 0 = (0,1));
+    assert (Sessions.session_bounds b 1 = (1,3));
+    let _, counts = Sessions.tpo_rows b ~step:1. 1 3 in
+    assert (counts = [|1; 1; 1|])) [-1.; 24_856.; 2_147_483_648.]
