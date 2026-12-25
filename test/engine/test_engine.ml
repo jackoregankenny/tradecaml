@@ -157,3 +157,40 @@ let sample_capacity () =
   done
 
 let () = sample_capacity ()
+
+let profile_frames () =
+  let out = Profile.out () and b = Bars.create () in
+  let r = Scale.View.{ left = 0.; top = 0.; width = 300.; height = 200. } in
+  let v = Scale.View.{ x0 = 0.; x1 = 1.; y0 = 0.; y1 = 20. } in
+  let check bars =
+    Profile.compute bars v r ~log:false ~row_px:10. ~width:80. ~line:1. out;
+    let total = ref 0. in
+    for i = 0 to Bars.length bars - 1 do
+      if float_of_int i +. 0.5 > v.x0 && float_of_int i -. 0.5 < v.x1 then
+        total := !total +. Bars.volume bars i
+    done;
+    assert (Float.abs (Profile.total out -. !total) < 1e-8);
+    if !total = 0. then begin
+      assert (Profile.poc out = min_int && Profile.va_hi out < Profile.va_lo out);
+      assert (Profile.length out = 0)
+    end
+  in
+  append b 0.;
+  check b;
+  check (Bars.create ());
+  let rng = Random.State.make [| 17 |] in
+  for i = 1 to 200 do
+    (match Random.State.int rng 4 with
+    | 0 -> append b (float_of_int i)
+    | 1 -> Bars.tick b ~price:10. ~volume:1.
+    | 2 ->
+        let older = Bars.create () in
+        append older (Bars.first_time b -. 1.);
+        Bars.prepend b older
+    | _ -> Bars.set b (Random.State.int rng (Bars.length b)) ~open_:10. ~high:11. ~low:9. ~close:10. ~volume:0.);
+    v.x0 <- float_of_int (Random.State.int rng (Bars.length b + 10) - 5);
+    v.x1 <- v.x0 +. float_of_int (1 + Random.State.int rng 20);
+    if Random.State.bool rng then check b
+  done
+
+let () = profile_frames ()
