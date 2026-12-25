@@ -173,11 +173,13 @@ let fok_extreme_limits =
     QCheck.(triple bool (int_range (-2000) 20000) (int_range 1 20))
     (fun (buy, price, qty) ->
       let b = Lob.create () in
+      let price = if qty mod 2 = 0 then price else if buy then min_int + 1 else max_int - 1 in
       ignore (Lob.limit b ~id:1 ~side:(side (not buy)) ~price ~qty:10 ~tif:Day);
       let any, never = if buy then (max_int, min_int) else (min_int, max_int) in
       let none = Lob.limit b ~id:2 ~side:(side buy) ~price:never ~qty ~tif:Fok in
+      let ioc = Lob.limit b ~id:4 ~side:(side buy) ~price:never ~qty ~tif:Ioc in
       let got = Lob.limit b ~id:3 ~side:(side buy) ~price:any ~qty ~tif:Fok in
-      none = 0 && got = if qty <= 10 then qty else 0)
+      none = 0 && ioc = 0 && got = if qty <= 10 then qty else 0)
 
 let invalid f = match f () with exception Invalid_argument _ -> true | _ -> false
 

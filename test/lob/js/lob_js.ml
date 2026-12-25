@@ -8,6 +8,8 @@ let () =
   let sell id price qty = Lob.limit b ~id ~side:Sell ~price ~qty ~tif:Day in
   assert (sell min_int low 1 = 0);
   assert (sell 0 high max_int = 0);
+  assert (Lob.limit b ~id:1 ~side:Buy ~price:min_int ~qty:1 ~tif:Ioc = 0);
+  assert (Lob.limit b ~id:1 ~side:Buy ~price:min_int ~qty:1 ~tif:Fok = 0);
   assert (invalid (fun () -> sell 1 high 1));
   assert (invalid (fun () -> Lob.amend b ~id:min_int ~price:high ~qty:1));
   assert (invalid (fun () -> Lob.amend b ~id:min_int ~price:max_int ~qty:1));
