@@ -2,4 +2,10 @@
 ; `dune test` so it can't go stale.
 (tests
  (names lob_example)
+ (modules lob_example)
  (libraries tradecaml))
+
+(test
+ (name cal_example)
+ (modules cal_example)
+ (libraries tradecaml.cal stdlib_upstream_compatible))
