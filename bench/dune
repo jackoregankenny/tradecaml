@@ -29,3 +29,9 @@
  (foreign_stubs (language c) (names table_clock))
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.table tradecaml.colstore unix))
+
+(executable
+ (name cal_bench)
+ (modules cal_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.cal stdlib_upstream_compatible unix))
