@@ -6,15 +6,25 @@
 #
 # Every build, test and benchmark on this machine takes one lock, so several
 # checkouts never compile at once and nothing compiles during a benchmark.
-switch=${TRADECAML_SWITCH:-$PWD/.oxcaml}
-if [ ! -d "$switch/_opam" ]; then
+if [ -n "${TRADECAML_SWITCH:-}" ]; then
+  switch=$TRADECAML_SWITCH
+elif [ -d .oxcaml/_opam ]; then
+  switch=$PWD/.oxcaml
+elif [ -n "${OPAMSWITCH:-}" ]; then
+  switch=$OPAMSWITCH
+elif [ -n "${OPAM_SWITCH_PREFIX:-}" ]; then
+  switch= # Already selected by opam env or opam exec.
+else
   switch=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.oxcaml
+  if [ ! -d "$switch/_opam" ]; then
+    echo "error: no OxCaml switch found; see docs/building.md" >&2
+    exit 1
+  fi
 fi
-if [ ! -d "$switch/_opam" ]; then
-  echo "error: no OxCaml switch found; see docs/building.md" >&2
-  exit 1
+if [ -n "$switch" ]; then
+  opam_env=$(opam env --shell=sh --switch="$switch" --set-switch)
+  eval "$opam_env"
 fi
-eval "$(opam env --switch="$switch" --set-switch)"
 
 lock=${TMPDIR:-/tmp}/tradecaml-build.lock
 if command -v lockf >/dev/null; then locked() { lockf -k "$lock" "$@"; }
