@@ -71,7 +71,7 @@ let touch t a b =
 
 let[@zero_alloc] [@inline] append t ~time ~open_ ~high ~low ~close ~volume =
   let n = t.len in
-  if n > 0 && time <= Column.get t.time (n - 1) then
+  if not (Float.is_finite time) || (n > 0 && time <= Column.get t.time (n - 1)) then
     invalid_arg "Bars.append: time must be increasing";
   let reserve c = Column.reserve c (n + 1) in
   reserve t.time; reserve t.o; reserve t.h; reserve t.l; reserve t.c; reserve t.v;

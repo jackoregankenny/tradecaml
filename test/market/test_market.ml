@@ -98,3 +98,19 @@ let book_frames () =
   check ()
 
 let () = book_frames ()
+
+let bar_times () =
+  let b = Bars.create () and rng = Random.State.make [| 22 |] in
+  let check time =
+    let n = Bars.length b and v = Bars.version b in
+    let valid = Float.is_finite time && (n = 0 || time > Bars.last_time b) in
+    match append b time 1. with
+    | () -> assert (valid && Bars.length b = n + 1 && Bars.last_time b = time)
+    | exception Invalid_argument _ -> assert (not valid && Bars.length b = n && Bars.version b = v)
+  in
+  List.iter check [ nan; neg_infinity; 2_200_000_000.; infinity; nan ];
+  for _ = 1 to 200 do
+    check (Bars.last_time b +. float_of_int (Random.State.int rng 7 - 3))
+  done
+
+let () = bar_times ()
