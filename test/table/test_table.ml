@@ -656,6 +656,22 @@ let source_length () =
   check "log grows by add_row" (raises (fun () -> Source.set_length log 1));
   check "no mismatched log capacity" (raises (fun () -> Source.set_texts log 1 [||]))
 
+let overflow_sum () =
+  let t = small () in
+  D.set_num t ~row:0 ~col:1 #1e308;
+  D.set_num t ~row:1 ~col:1 #1e308;
+  D.set_agg t ~col:1 (Some Sum);
+  let total () = D.agg_value t ~group:0 ~col:1 in
+  check "overflow" (total () = infinity);
+  D.set_num t ~row:0 ~col:1 #0.;
+  check "finite total after overflow" (total () = 1e308);
+  D.set_num t ~row:0 ~col:1 #1e308;
+  D.set_num t ~row:0 ~col:2 #1.;
+  D.set_num t ~row:1 ~col:2 #1.;
+  D.set_agg t ~col:1 (Some (Wmean 2));
+  D.set_num t ~row:0 ~col:1 #0.;
+  check "finite weighted total after overflow" (total () = 1e308 /. 7.)
+
 let () =
   List.iter
     (fun (name, f) ->
@@ -666,6 +682,7 @@ let () =
       ("invalid_layout", invalid_layout);
       ("outside", outside);
       ("source_length", source_length);
+      ("overflow_sum", overflow_sum);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
