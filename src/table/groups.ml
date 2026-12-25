@@ -1,5 +1,8 @@
 (* Groups are columns of arrays by id. [table] holds group ids (-1 empty),
-   at most half full; a group's slot is found by hashing (parent, key). *)
+   at most half full; a group's slot is found by hashing (parent, key).
+   The power-of-two mask bounds each probe. Group arrays grow together
+   before issuing an id in [0,n). The root has level 0, each child adds
+   one level up to the field count. Only non-root ids index fields. *)
 
 type t = {
   src : Source.t;

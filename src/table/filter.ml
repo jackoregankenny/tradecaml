@@ -1,5 +1,6 @@
 (* [needles] holds each Contains predicate lower-cased once, so matching
-   never allocates; [active] lists the filtered columns. *)
+   never allocates; [active] and [text_cols] are subsets of schema indices.
+   [preds] and [needles] each have one slot per schema column. *)
 
 type t = {
   cols : Schema.column array;

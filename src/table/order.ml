@@ -1,4 +1,7 @@
-(* Directions are ints (1 / -1) so comparing multiplies instead of matching. *)
+(* Directions are ints (1 / -1) so comparing multiplies instead of matching.
+   Sort and group setters keep only schema indices and build a direction
+   per key. Comparisons visit levels through the shallower entry's depth,
+   so a header always has the ancestor being read. *)
 
 type t = {
   cols : Schema.column array;

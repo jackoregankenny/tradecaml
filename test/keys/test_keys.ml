@@ -459,5 +459,131 @@ let () =
   check "R13 oc: overview chart over focus" (a > Fuzzy.score f "focus")
 
 let () =
-  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
+  let f = Fuzzy.create () in
+  let all = [| "aa"; "a"; "a" |] in
+  let top k = try Fuzzy.top f ~k all = [| 1; 2; 0 |] with Invalid_argument _ -> false in
+  check "top: oversized limit on fresh heap" (top (max_int / 2 + 1));
+  check "top: max_int after reuse" (top max_int)
+
+let () =
+  let km = Keymap.create ~timeout:1. () in
+  Keymap.bind km (k "g") "first";
+  Keymap.bind km (k "g") "second";
+  Keymap.bind km (k "g c") "chart";
+  let names scope = List.map (fun (b : Keymap.binding) -> b.action) (Keymap.bindings km ~scope) in
+  check "cheat sheet omits exact and prefix losers" (names [] = [ "first" ]);
+  Keymap.bind km ~scope:"inner" (k "g g") "top";
+  check "inner extension suppresses short key and lets sibling through" (names [ "inner" ] = [ "top"; "chart" ])
+
+let () =
+  let km = Keymap.create ~timeout:1. () in
+  let r = Command.create ~keymap:km () in
+  let register ?scope chords title =
+    Command.register r (Command.make ?scope ~chords ~title "test" ignore)
+  in
+  register [ k "a" ] "original";
+  let rejected f = match f () with () -> false | exception Invalid_argument _ -> true in
+  check "reject partial registration" (rejected (fun () -> register [ k "b"; [] ] "replacement"));
+  check "failed registration keeps command and keys"
+    (match Command.search r "test" with
+     | [| { command = { title = "original"; _ }; keys = [ seq ]; _ } |] -> Keymap.equal seq (k "a")
+     | _ -> false);
+  check "reject invalid scope" (rejected (fun () -> register ~scope:"*" [ k "b" ] "bad"));
+  check "failed scope keeps keys" (Keymap.feed km ~scope:[] ~now:0. (key "a") = Fired "test");
+  check "reject line breaks in names" (rejected (fun () -> Command.register r (Command.make "bad\nname" ignore)))
+
+let () =
+  let callback = ref ignore in
+  let symbols _ ~limit:_ = !callback (); [| "BTC"; "BTCEUR" |] in
+  let r = Command.create ~symbols () in
+  Command.register r (Command.make "chart" ~args:[ arg "symbol" Symbol ] ignore);
+  callback := (fun () -> Command.unregister r "chart"; ignore (Command.search r "x"));
+  let c = Command.complete ~limit:1 r "chart bt" in
+  check "nested search leaves symbol highlights intact" (c.values.(0).hits = [| 0; 1 |]);
+  check "completion respects limit" (Array.length c.values = 1);
+  check "unregistered during completion" (Command.search r "chart" = [||])
+
+let () =
+  let r = Command.create () and chosen = ref [] in
+  let args = [ arg "interval" (Choice [| "1m"; "1M" |]) ] in
+  Command.register r (Command.make ~args "chart" (fun vs -> chosen := vs));
+  let first = (Command.complete r "chart 1M").values.(0).text in
+  check "executing exact completion keeps the chosen case"
+    (first = "1M" && Command.exec r ("chart " ^ first) = Ok () && !chosen = [ Choice "1M" ])
+
+let () =
+  let km = Keymap.create ~timeout:1. () in
+  let rejected ?scope name keys =
+    match Keymap.override km ?scope name keys with () -> false | exception Invalid_argument _ -> true
+  in
+  check "reject override lost as a comment" (rejected ~scope:"#desk" "test" [ k "a" ]);
+  check "reject carriage return in override" (rejected "a\rb" []);
+  check "reject empty action and empty sequence" (rejected "" [] && rejected "test" [ [] ]);
+  check "rejections leave overrides untouched" (Keymap.save km = "")
+
+(* Every short query and candidate, including ties and bytes that cannot
+   be folded. Reuse the same scratch after matches and misses. *)
+let () =
+  let rec strings n =
+    if n = 0 then [ "" ]
+    else "" :: List.concat_map (fun s -> List.map (fun p -> p ^ s) [ "a"; "A"; "-"; "\255" ]) (strings (n - 1))
+  in
+  let f = Fuzzy.create () and candidates = strings 5 in
+  List.iter
+    (fun q ->
+      Fuzzy.set_query f q;
+      List.iter
+        (fun c ->
+          let score = Fuzzy.score f c in
+          check "exhaustive score" (score = reference q c);
+          if score > 0 then begin
+            let pos = Fuzzy.positions f in
+            check "exhaustive placement" (List.mem (Array.to_list pos) (placements q c 0 0));
+            check "exhaustive optimal" (q = "" || placement c pos + (if prefix q c then 32 else 0) = score)
+          end)
+        candidates)
+    (strings 3)
+
+let () =
+  let km = Keymap.create ~platform:Other ~timeout:1. () in
+  Keymap.bind km (k "Mod-k c") "chart";
+  Keymap.bind km ~scope:"watch" (k "Ctrl-k c") "close";
+  Keymap.bind km (k "g g") "top";
+  let feed scope now c = Keymap.feed km ~scope ~now c in
+  check "Mod on Other" (feed [] 0. (key ~ctrl:true "k") = Pending);
+  check "release Ctrl, change focus at timeout" (feed [ "watch" ] 1. (key "c") = Fired "close");
+  check "repeat counts twice" (feed [] 2. (key "g") = Pending && feed [] 2. (key "g") = Fired "top");
+  check "expired prefix" (feed [] 3. (key "g") = Pending && feed [] 4.1 (key "g") = Pending);
+  let r = Command.create () and last = ref [] in
+  let run vs = last := vs in
+  Command.register r (Command.make "note" ~args:[ arg "text" Text ] run);
+  Command.register r (Command.make "chart" ~args:[ arg "symbol" Symbol ] run);
+  check "first command wins" (Command.exec r "note chart" = Ok () && !last = [ Text "chart" ]);
+  check "literal quotes" (Command.exec r "note \"a  b\"" = Ok () && !last = [ Text "\"a  b\"" ])
+
+(* The cheat sheet should list precisely the winners when each bound
+   sequence is played from rest, with no intermediate firing. *)
+let reachable =
+  let open QCheck in
+  let seq = Gen.(map (String.concat " ") (list_size (int_range 1 4) (oneof_list [ "a"; "b" ]))) in
+  Test.make ~count:500 ~name:"keymap: bindings agree with replay"
+    (make Gen.(list_size (int_range 1 20) (pair (oneof_list [ ""; "inner"; "outer" ]) seq)))
+    (fun bindings ->
+      let km = Keymap.create ~timeout:1. () and scope = [ "inner"; "outer" ] in
+      List.iteri (fun i (scope, s) -> Keymap.bind km ~scope (k s) (string_of_int i)) bindings;
+      let shown = Keymap.bindings km ~scope in
+      let rec plays name = function
+        | [] -> false
+        | c :: rest ->
+            match Keymap.feed km ~scope ~now:0. c with
+            | Pending -> plays name rest
+            | Fired winner -> rest = [] && winner = name
+            | Unbound -> false
+      in
+      List.for_all (fun (b : Keymap.binding) ->
+          Keymap.cancel km;
+          List.mem b shown = plays b.action b.keys) (Keymap.all km))
+
+let () =
+  let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model; reachable ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
