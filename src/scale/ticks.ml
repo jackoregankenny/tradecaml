@@ -206,7 +206,14 @@ let ticks_of_unit ~unit_ ~x0 ~x1 =
   List.rev !acc
 
 let time ~x0 ~x1 ~px_per_sec ~min_px =
-  Array.of_list (ticks_of_unit ~unit_:(choose_unit ~span:(x1 -. x0) ~px_per_sec ~min_px) ~x0 ~x1)
+  let unit_ = choose_unit ~span:(x1 -. x0) ~px_per_sec ~min_px in
+  (* Calendar units have variable lengths. Check the actual spacing too. *)
+  let last = ref neg_infinity in
+  let spaced tick =
+    if (tick.t -. !last) *. px_per_sec < min_px then false
+    else (last := tick.t; true)
+  in
+  Array.of_list (List.filter spaced (ticks_of_unit ~unit_ ~x0 ~x1))
 
 (* Label for a bar at time [t] standing in for a tick of [weight]: the bar's
    own year, month, day or time of day. *)
