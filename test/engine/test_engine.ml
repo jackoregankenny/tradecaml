@@ -194,3 +194,48 @@ let profile_frames () =
   done
 
 let () = profile_frames ()
+
+let track_intervals () =
+  let tr = Track.create ~name:"fills" ~overlay:true Track.Step in
+  let b = Bars.create () and times = ref [] in
+  let add time =
+    times := time :: !times;
+    Track.add tr ~time time
+  in
+  let check interval =
+    Track.sync tr b ~interval;
+    let s = Track.placed tr and n = Bars.length b in
+    let placed = ref 0 in
+    List.iter (fun time ->
+      let bar = ref (-1) in
+      for i = 0 to n - 1 do if Bars.time b i <= time then bar := i done;
+      let fraction = if !bar < 0 then 1. else (time -. Bars.time b !bar) /. interval in
+      if !bar < n - 1 || fraction < 1. then begin
+        let x = float_of_int !bar -. 0.5 +. Float.min fraction 1. in
+        assert (!placed < Series.length s);
+        assert (Series.x s !placed = x && Series.y s !placed = time);
+        incr placed
+      end) (List.rev !times);
+    assert (Series.length s = !placed)
+  in
+  let start = 2_200_000_000. in
+  add (start +. 30.);
+  check 60.;
+  append b start;
+  check 60.;
+  check 120.;
+  check 15.;
+  let rng = Random.State.make [| 47 |] in
+  for _ = 1 to 160 do
+    (match Random.State.int rng 4 with
+    | 0 -> append b (Bars.last_time b +. 120.)
+    | 1 ->
+        let older = Bars.create () in
+        append older (Bars.first_time b -. 120.);
+        Bars.prepend b older
+    | _ -> add (List.hd !times +. float_of_int (Random.State.int rng 150)));
+    if Random.State.bool rng then check (15. *. float_of_int (1 + Random.State.int rng 8))
+  done;
+  check 60.
+
+let () = track_intervals ()

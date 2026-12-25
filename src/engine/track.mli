@@ -38,7 +38,8 @@ val length : t -> int
 val sync : t -> Bars.t -> interval:float -> unit
 (** Place new points on the bars ([interval]: seconds per bar). Cheap when
     nothing changed; places everything again when the bars are different
-    ones or history arrived in front. *)
+    ones, the interval changes or history arrived in front. Non-positive
+    intervals and NaN use one second. *)
 
 val placed : t -> Series.t
 (** Placed points: x is the position on the bar axis (bar [i] spans
