@@ -73,9 +73,11 @@ let[@zero_alloc] add t tape j =
 
 let[@zero_alloc] compute t tape ~from =
   let n = Trades.length tape in
+  (* Spreads trade below zero, but negative notional would never close a bar. *)
+  let least = match t.threshold with Notional _ -> 0. | Trades _ | Volume _ -> Float.neg_infinity in
   for i = from to n - 1 do
     let p = Trades.price tape i and size = Trades.size tape i in
-    if not (Float.is_finite (Trades.time tape i) && p >= 0. && size >= 0. && Float.is_finite (p *. size)) then
+    if not (Float.is_finite (Trades.time tape i) && Float.is_finite p && p >= least && size >= 0. && Float.is_finite (p *. size)) then
       invalid_arg "Trade_bars: invalid trade"
   done;
   if from = 0 then begin t.len <- 0; t.forming <- false end;

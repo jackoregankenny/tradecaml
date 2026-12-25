@@ -212,7 +212,14 @@ let edges () =
   invalid (fun () -> Vwap.rebuild v bad);
   assert (Flow.length f = 3 && Flow.cvd f 2 = 1e30);
   assert (Trade_bars.length b = 2 && Trade_bars.volume b 1 = 1e30);
-  assert (Vwap.price v = 2. && Vwap.volume v = 1e30)
+  assert (Vwap.price v = 2. && Vwap.volume v = 1e30);
+  (* A spread below zero: fine by volume, meaningless by notional. *)
+  let spread = Trades.create () and by_volume = Trade_bars.create (Volume 2.) in
+  Trades.append spread ~time:0. ~price:(-2.) ~size:1. ~side:Sell;
+  Trades.append spread ~time:1. ~price:(-1.) ~size:1. ~side:Buy;
+  Trade_bars.update by_volume spread;
+  assert (Trade_bars.low by_volume 0 = -2. && Trade_bars.closed by_volume 0);
+  invalid (fun () -> Trade_bars.update (Trade_bars.create (Notional 1.)) spread)
 
 let growth () =
   let tape = Trades.create () and b = Trade_bars.create (Trades 1) in
