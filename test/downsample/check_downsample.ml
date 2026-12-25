@@ -96,3 +96,16 @@ let () =
     v.x1 <- v.x0 +. (float_of_int !scale *. r.width);
     check s
   done
+
+let () =
+  let s = Series.create () and v = View.create () and r = View.rect () and o = Lod.out () in
+  r.width <- 1.; r.height <- 1.;
+  List.iter (fun y -> Series.append s 0. y) [2.; -1.; 3.; 5.; 1.];
+  Lod.set_log o true;
+  Lod.compute s v r o;
+  let gap = ref false in
+  for i = 0 to Lod.length o - 1 do
+    if Float.Array.get (Lod.points o) (2 * i) = Lod.break then gap := true;
+    assert (Float.is_finite (Float.Array.get (Lod.points o) (2 * i + 1)))
+  done;
+  assert !gap

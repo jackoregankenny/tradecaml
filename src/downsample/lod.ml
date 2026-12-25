@@ -335,6 +335,10 @@ let extremes o up =
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (a *. pm.sy));
     Float.Array.unsafe_set o.pts (k + 2) col.x;
     Float.Array.unsafe_set o.pts (k + 3) (pm.oy -. (b *. pm.sy));
+    if o.log && acc.alo <= 0. then begin
+      if Float.is_nan a then (Float.Array.unsafe_set o.pts k break; Float.Array.unsafe_set o.pts (k + 1) 0.);
+      if Float.is_nan b then (Float.Array.unsafe_set o.pts (k + 2) break; Float.Array.unsafe_set o.pts (k + 3) 0.)
+    end;
     o.n <- o.n + 2
   end
 
