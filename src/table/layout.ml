@@ -34,6 +34,7 @@ let mem c l = List.exists (Int.equal c) l
 let dedup l = List.rev (List.fold_left (fun seen c -> if mem c seen then seen else c :: seen) [] l)
 
 let reorder t first =
+  List.iter (fun c -> if c < 0 || c >= Array.length t.order_ then invalid_arg "Layout.reorder: column") first;
   let first = dedup first in
   let rest = List.filter (fun c -> not (mem c first)) (Array.to_list t.order_) in
   List.iteri (fun i c -> t.order_.(i) <- c) (first @ rest);
