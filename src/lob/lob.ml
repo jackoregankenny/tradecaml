@@ -285,10 +285,6 @@ let[@zero_alloc] record t ~taker ~maker ~price ~qty =
   Array.unsafe_set t.t_qty k qty;
   t.nt <- k + 1
 
-(* In the maker's priority order, trade at or above this threshold.
-   A buy at min_int cannot cross any ask and min_int cannot be negated. *)
-let[@inline] threshold buy limit = if not buy then limit else if limit = min_int then max_int else -limit
-
 let[@zero_alloc] available l limit qty =
   let need = ref qty and k = ref (start l) in
   while !need > 0 && !k >= 0 do
@@ -326,7 +322,7 @@ let[@inline] check_price price =
   if price = min_int || price = max_int then invalid_arg "Lob: resting price out of range"
 
 let[@zero_alloc] day t ~id ~buy ~price ~qty =
-  let f = take t ~id ~buy ~limit:(threshold buy price) ~qty in
+  let f = take t ~id ~buy ~limit:(priority (not buy) price) ~qty in
   if f < qty then rest t ~id ~buy ~price ~qty:(qty - f);
   f
 
@@ -340,8 +336,11 @@ let[@zero_alloc] limit t ~id ~side ~price ~qty ~tif =
       check_price price;
       if t.used = max_orders then invalid_arg "Lob.limit: order capacity exceeded";
       day t ~id ~buy ~price ~qty
-  | Fok when not (available (ladder_of t (not buy)) (threshold buy price) qty) -> 0
-  | Ioc | Fok -> take t ~id ~buy ~limit:(threshold buy price) ~qty
+  (* No price can cross this buy. Negating min_int is impossible,
+     and even max_int is a live priority for asks at min_int + 1. *)
+  | Ioc | Fok when buy && price = min_int -> 0
+  | Fok when not (available (ladder_of t (not buy)) (priority (not buy) price) qty) -> 0
+  | Ioc | Fok -> take t ~id ~buy ~limit:(priority (not buy) price) ~qty
 
 let[@zero_alloc] market t ~id ~side ~qty =
   if qty <= 0 then invalid_arg "Lob.market: quantity must be positive";
