@@ -2,3 +2,8 @@
  (name test_flow)
  (modules test_flow)
  (libraries micro md colstore))
+
+(test
+ (name test_joins)
+ (modules test_joins)
+ (libraries micro md colstore))
