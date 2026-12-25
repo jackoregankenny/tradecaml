@@ -38,7 +38,7 @@ let create ~horizons =
 
 let[@zero_alloc] length t = Trades.length t.fills
 
-let[@zero_alloc] add t ~time ~price ~size ~side =
+let[@zero_alloc] [@inline always] add t ~time ~price ~size ~side =
   if length t = max_int || not (Float.is_finite time && Float.is_finite price && Float.is_finite size && size > 0.)
   then invalid_arg "Markout.add: invalid fill";
   Trades.append t.fills ~time ~price ~size ~side

@@ -14,6 +14,18 @@ let run name n f =
   Printf.printf "%-35s %7.2f ns/op  %8.4f words/op  (%7.4f minor)\n%!"
     name (elapsed *. 1e9 /. float_of_int n) (words /. float_of_int n) ((minor -. minor0) /. float_of_int n)
 
+(* Check the callers too: reading column values into an out-of-line
+   float argument could otherwise box them before the checked call. *)
+let[@zero_alloc] sample s times mids n =
+  for i = 0 to n - 1 do Sampler.add s ~time:(Column.get times i) (Column.get mids i) done
+
+let[@zero_alloc] mark m times mids n =
+  for i = 0 to n - 1 do
+    let side = if i land 1 = 0 then Md.Trades.Buy else Sell in
+    Markout.add m ~time:(Column.get times i) ~price:(Column.get mids i) ~size:1. ~side;
+    Markout.resolve m ~times ~mids ~n:(i + 1)
+  done
+
 let () =
   let n = 500_000 in
   let times = Column.create () and mids = Column.create () in
@@ -32,14 +44,8 @@ let () =
   run "Asof.join, per query" n (fun () -> Asof.join times ~n ~queries:times ~m:n ~dst);
   assert (dst.(n - 1) = n - 1);
   let s = Sampler.create ~width:0.1 () in
-  run "Sampler.add, 20 events/bucket" n (fun () ->
-      for i = 0 to n - 1 do Sampler.add s ~time:(Column.get times i) (Column.get mids i) done);
+  run "Sampler.add, 20 events/bucket" n (fun () -> sample s times mids n);
   assert (Sampler.length s = n / 20);
   let m = Markout.create ~horizons:[| 1.; 10.; 60. |] in
-  run "Markout.add + resolve, 3 horizons" n (fun () ->
-      for i = 0 to n - 1 do
-        let side = if i land 1 = 0 then Md.Trades.Buy else Sell in
-        Markout.add m ~time:(Column.get times i) ~price:100. ~size:1. ~side;
-        Markout.resolve m ~times ~mids ~n:(i + 1)
-      done);
+  run "Markout.add + resolve, 3 horizons" n (fun () -> mark m times mids n);
   assert (Markout.count m ~side:Buy ~horizon:2 = (n / 2) - 6000)
