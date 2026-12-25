@@ -214,6 +214,9 @@ let sum_rows o k0 k1 =
     Float.Array.unsafe_set o.sd j !d
   done
 
+(* value_area checks both input lengths. A positive total guarantees
+   a POC in [0,n), and expansion must take an available neighbour even
+   when a missing value would defeat a comparison with the sentinel. *)
 (* POC and value area of rows [0, n) given as up and down volume (or a
    count and zeros): from the POC, take the busier of the next row above and
    below until 70% is in. Results in [va] and [va_total]. *)
@@ -224,6 +227,7 @@ let va = { poc = -1; lo = 0; hi = -1 }
 let va_total = { sum = 0. }
 
 let value_area u d n =
+  if n < 0 || n > Float.Array.length u || n > Float.Array.length d then invalid_arg "Profile.value_area";
   let total = ref 0. and best = ref (-1.) in
   va.poc <- -1;
   for k = 0 to n - 1 do
@@ -247,7 +251,7 @@ let value_area u d n =
       let below =
         if !lo > 0 then Float.Array.unsafe_get u (!lo - 1) +. Float.Array.unsafe_get d (!lo - 1) else -1.
       in
-      if above >= below then (incr hi; acc := !acc +. above) else (decr lo; acc := !acc +. below)
+      if !lo = 0 || (!hi < n - 1 && above >= below) then (incr hi; acc := !acc +. above) else (decr lo; acc := !acc +. below)
     done;
     va.lo <- !lo;
     va.hi <- !hi
