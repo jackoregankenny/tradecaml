@@ -21,8 +21,8 @@ val version : t -> int
 val min_edit_since : t -> int -> int
 (** [min_edit_since t v] is the lowest index appended or edited after
     version [v], as an index now: [max_int] when nothing changed, [0] when
-    more than 64 mutations happened (callers should then assume everything
-    changed). {!front} isn't reported: compare {!origin}. *)
+    more than 64 mutations happened, the version is in the future or
+    the sign changed (callers should then assume everything changed). {!front} isn't reported: compare {!origin}. *)
 
 val origin : t -> int
 (** Physical position of point 0 (see {!Column}). *)

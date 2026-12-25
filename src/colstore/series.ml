@@ -73,7 +73,7 @@ let bump t p =
    0 if too much changed to tell (or [v] is from the future). *)
 let min_edit_since t v =
   if v = t.version then max_int
-  else if v > t.version || t.version - v > edit_ring then 0
+  else if v > t.version || (v < 0 && t.version >= 0) || t.version - v > edit_ring then 0
   else begin
     let m = ref max_int in
     for u = v + 1 to t.version do

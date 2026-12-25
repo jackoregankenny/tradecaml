@@ -164,3 +164,16 @@ let () =
   for i = 0 to 16384 do Column.set (Series.unsafe_ys s) i 0. done;
   Series.commit s ~from:0 ~len:16385;
   assert (Series.last_x s = 16384.)
+
+let () =
+  let s = Series.indexed () in
+  Series.front s 3;
+  assert (Series.min_edit_since s (-1) = 0);
+  for i = 0 to 2 do Column.set (Series.unsafe_ys s) i 0. done;
+  Series.touched s 0 3;
+  assert (Series.min_edit_since s min_int = 0);
+  assert (Series.min_edit_since s (Series.version s + 1) = 0);
+  for _ = 1 to 64 do Series.set_last s 7. done;
+  assert (Series.min_edit_since s 2 = 2);
+  assert (Series.min_edit_since s 1 = 0);
+  assert (Series.min_edit_since s (Series.version s) = max_int)
