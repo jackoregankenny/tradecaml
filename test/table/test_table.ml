@@ -616,6 +616,13 @@ let invalid_view () =
   D.set_num t ~row:0 ~col:1 #10.;
   check "old placement still valid" (actual t = [ R 0; R 1; R 2; R 3 ])
 
+let invalid_layout () =
+  let l = Layout.create cols in
+  let before = Layout.order l in
+  check "reject reorder" (raises (fun () -> Layout.reorder l [ 2; max_int ]));
+  check "order unchanged" (Layout.order l = before);
+  check "reject move" (raises (fun () -> Layout.move l ~col:(-1) ~to_:0) && Layout.order l = before)
+
 let () =
   List.iter
     (fun (name, f) ->
@@ -623,6 +630,7 @@ let () =
       with e -> Printf.printf "FAIL %s: %s\n%!" name (Printexc.to_string e); exit 1)
     [ ("edit_scroll", edit_scroll);
       ("invalid_view", invalid_view);
+      ("invalid_layout", invalid_layout);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
