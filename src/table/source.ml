@@ -11,10 +11,13 @@ let nums s = Array.length s.ncols
 let texts s = Array.length s.tcols
 let set_texts s f a = s.tcols.(f) <- a
 
-let[@inline always] num s f r = Column.get (Array.unsafe_get s.ncols f) r
-let[@inline always] text s f r = Array.unsafe_get (Array.unsafe_get s.tcols f) r
-let[@zero_alloc] [@inline] set_num s ~row ~field v = Column.set (Array.unsafe_get s.ncols field) row v
-let[@zero_alloc] set_text s ~row ~field v = Array.unsafe_set (Array.unsafe_get s.tcols field) row v
+let[@inline always] check_row s r =
+  if r < 0 || r >= s.length then invalid_arg "Source: row out of range"
+
+let[@inline always] num s f r = check_row s r; Column.get s.ncols.(f) r
+let[@inline always] text s f r = check_row s r; s.tcols.(f).(r)
+let[@zero_alloc] [@inline] set_num s ~row ~field v = check_row s row; Column.set s.ncols.(field) row v
+let[@zero_alloc] set_text s ~row ~field v = check_row s row; s.tcols.(field).(row) <- v
 
 let[@zero_alloc] [@inline never] grow_texts s n =
   for f = 0 to texts s - 1 do
@@ -32,7 +35,7 @@ let[@zero_alloc] add_row s =
     Column.set c r Float.nan
   done;
   for f = 0 to texts s - 1 do
-    set_text s ~row:r ~field:f ""
+    s.tcols.(f).(r) <- ""
   done;
   s.length <- r + 1;
   r

@@ -47,7 +47,7 @@ type t = {
   mutable epoch : int; (* regroupings: header ids before one mean nothing after *)
 }
 
-let columns t = t.cols
+let columns t = Array.copy t.cols
 let group_epoch t = t.epoch
 
 let[@zero_alloc] stamp t r =
@@ -214,7 +214,7 @@ let[@zero_alloc] after_write t r used = if r < t.known then if used then changed
 
 (* Writing the value a cell already holds does nothing: feeds repeat. *)
 let[@zero_alloc] set_num t ~row ~col v =
-  match (Array.unsafe_get t.cols col).field with
+  match t.cols.(col).field with
   | Str _ -> invalid_arg "Datatable.set_num: a text column"
   | Num f ->
       let x = Float_u.to_float v in
@@ -224,7 +224,7 @@ let[@zero_alloc] set_num t ~row ~col v =
       end
 
 let[@zero_alloc] set_text t ~row ~col v =
-  match (Array.unsafe_get t.cols col).field with
+  match t.cols.(col).field with
   | Num _ -> invalid_arg "Datatable.set_text: a numeric column"
   | Str f ->
       if not (Value.text_eq (Source.text t.src f row) v) then begin
@@ -302,6 +302,7 @@ let check_names cols =
     cols
 
 let create ?(order = Oldest_first) ?(block = 64) cols src =
+  let cols = Array.copy cols in
   check_names cols;
   Array.iter (Schema.check ~nums:(Source.nums src) ~texts:(Source.texts src)) cols;
   let newest = match order with Newest_first -> true | Oldest_first -> false in
@@ -385,12 +386,17 @@ let[@zero_alloc] version_of t e =
 
 (* ---- Groups ---- *)
 
-let group_level t g = Groups.level t.groups g
-let group_parent t g = Groups.parent t.groups g
+let check_group t g =
+  if g < 0 || g >= Groups.count t.groups then invalid_arg "Datatable: group out of range"
+
+let group_level t g = check_group t g; Groups.level t.groups g
+let group_parent t g = check_group t g; Groups.parent t.groups g
 let level_index t g = List.nth (Order.groups t.order) (Groups.level t.groups g - 1)
 let level_column t g = t.cols.(level_index t g)
 
 let group_key t g =
+  check_group t g;
+  if g = 0 then invalid_arg "Datatable.group_key: totals";
   let c = level_column t g in
   match c.field with
   | Str _ -> Groups.key_str t.groups g
@@ -462,7 +468,7 @@ let header_text ~plain t g c =
 
 let cell_text ?(plain = false) t e c =
   let col = t.cols.(c) in
-  if e < 0 then header_text ~plain t (-1 - e) c
+  if e < 0 then (check_group t (-1 - e); header_text ~plain t (-1 - e) c)
   else
     match col.field with
     | Str f -> Source.text t.src f e

@@ -623,6 +623,25 @@ let invalid_layout () =
   check "order unchanged" (Layout.order l = before);
   check "reject move" (raises (fun () -> Layout.move l ~col:(-1) ~to_:0) && Layout.order l = before)
 
+let outside () =
+  let src = Source.log ~nums:1 ~texts:1 () in
+  ignore (Source.add_row src);
+  let schema = Schema.[| column "s" Text (Str 0); column "x" Bar (Num 0) |] in
+  let t = D.create schema src in
+  check "unused capacity is not a row" (raises (fun () -> D.set_text t ~row:1 ~col:0 "bad"));
+  List.iter (fun i ->
+      check "source read" (raises (fun () -> Source.num src 0 i));
+      check "source write" (raises (fun () -> Source.set_text src ~row:0 ~field:i "bad"));
+      check "bad column" (raises (fun () -> D.set_num t ~row:0 ~col:i #1.));
+      check "bad row" (raises (fun () -> D.set_text t ~row:i ~col:0 "bad"));
+      check "bad group" (raises (fun () -> D.group_level t i) && raises (fun () -> D.group_parent t i));
+      check "bad entry" (raises (fun () -> D.cell_text t i 0)))
+    [ min_int; max_int; 2 ];
+  schema.(0) <- schema.(1);
+  (D.columns t).(0) <- schema.(1);
+  D.set_text t ~row:0 ~col:0 "ok";
+  check "immutable schema" (D.cell_text t 0 0 = "ok")
+
 let () =
   List.iter
     (fun (name, f) ->
@@ -631,6 +650,7 @@ let () =
     [ ("edit_scroll", edit_scroll);
       ("invalid_view", invalid_view);
       ("invalid_layout", invalid_layout);
+      ("outside", outside);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
