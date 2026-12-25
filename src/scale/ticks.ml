@@ -225,14 +225,17 @@ let label_at ~unit_ ~weight t =
       | _ -> pad2 hh ^ ":" ^ pad2 mm)
 
 let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
+  if i0 < 0 then invalid_arg "Ticks.bars: negative index";
   if i1 <= i0 || not (px_per_bar > 0.) then [||]
   else begin
     (* Typical bar interval: the median of a few sampled gaps, so session
        breaks don't make the bars look longer than they are. *)
     let samples = Int.min 15 (i1 - i0) in
+    let span = i1 - i0 - 1 and divisor = Int.max 1 (samples - 1) in
     let gaps =
       Array.init samples (fun s ->
-          let i = i0 + (s * (i1 - i0 - 1) / Int.max 1 (samples - 1)) in
+          (* Divide before multiplying so the sample stays in [i0, i1). *)
+          let i = i0 + (s * (span / divisor)) + (s * (span mod divisor) / divisor) in
           time (i + 1) -. time i)
     in
     Array.sort Float.compare gaps;
