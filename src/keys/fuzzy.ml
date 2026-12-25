@@ -199,7 +199,9 @@ let[@zero_alloc] select t table k =
   !n
 
 let top t ~k table =
+  let k = Int.min k (Array.length table) in
   if k <= 0 then [||]
+  else if k > Sys.max_array_length / 3 then invalid_arg "Fuzzy.top: heap too large"
   else begin
     if 3 * k > Array.length t.heap then t.heap <- Array.make (3 * k) 0;
     let n = select t table k in
