@@ -150,6 +150,14 @@ let () =
   assert (Series.last_x s = 2. && Series.last_y s = 7.)
 
 let () =
+  let s = Series.create () in
+  invalid (fun () -> Series.append s nan 0.);
+  Series.append s 1. nan;
+  invalid (fun () -> Series.append s nan 2.);
+  invalid (fun () -> Series.append s 0. 1.);
+  assert (Series.version s = 1 && Series.last_x s = 1. && Float.is_nan (Series.last_y s))
+
+let () =
   let s = Series.indexed () in
   Series.reserve s 16384;
   Series.front s 1;

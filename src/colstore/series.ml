@@ -98,7 +98,7 @@ let[@zero_alloc] append t x y =
     ensure_iota (n + 1)
   end
   else begin
-    if n > 0 && x < Column.get t.xs (n - 1) then invalid_arg "Series.append: x must be non-decreasing";
+    if Float.is_nan x || (n > 0 && x < Column.get t.xs (n - 1)) then invalid_arg "Series.append: x must be non-decreasing";
     Column.reserve t.xs (n + 1);
     Column.set t.xs n x
   end;
