@@ -109,3 +109,19 @@ let () =
     assert (Float.is_finite (Float.Array.get (Lod.points o) (2 * i + 1)))
   done;
   assert !gap
+
+let () =
+  let s = Series.create () and v = View.create () and r = View.rect () and o = Lod.out () in
+  v.x0 <- 1700000000.;
+  v.x1 <- Float.next_after v.x0 infinity;
+  r.width <- 8.; r.height <- 1.;
+  for _ = 1 to 25 do Series.append s v.x0 1. done;
+  for _ = 1 to 25 do Series.append s v.x1 0. done;
+  Lod.compute s v r o;
+  assert (Lod.visible o = 50);
+  assert (Lod.length o = 8);
+  assert (Float.Array.get (Lod.points o) 0 = 0.);
+  assert (Float.Array.get (Lod.points o) 14 = 8.);
+  v.x1 <- infinity;
+  Lod.compute s v r o;
+  assert (Lod.length o = 0)
