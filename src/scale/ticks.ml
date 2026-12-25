@@ -5,6 +5,8 @@
 
 let[@inline] nice_step raw =
   if not (raw > 0.) then 1.
+  else if raw <= 1e-323 then raw
+  else if raw > 1e308 then Float.max_float
   else
     let b = 10. ** Float.floor (log10 raw) in
     let f = raw /. b in
@@ -12,27 +14,41 @@ let[@inline] nice_step raw =
     *. b
 
 let decimals_for step =
-  if step >= 1. then 0 else Int.max 0 (int_of_float (Float.ceil (-.log10 step -. 1e-9)))
+  if not (step > 0. && step < 1.) then 0 else Int.max 0 (int_of_float (Float.ceil (-.log10 step -. 1e-9)))
 
 type numeric = { step : float; decimals : int; values : float array }
 
 let numeric ~lo ~hi ~count =
-  let step = nice_step ((hi -. lo) /. float_of_int (Int.max 1 count)) in
-  let first = Float.ceil (lo /. step) in
-  let last = Float.floor (hi /. step) in
-  let n = Int.max 0 (int_of_float (last -. first) + 1) in
-  let n = Int.min n 1000 in
-  { step; decimals = decimals_for step;
-    values = Array.init n (fun i -> (first +. float_of_int i) *. step) }
+  if not (Float.is_finite lo && Float.is_finite hi && lo <= hi) then
+    { step = nan; decimals = 0; values = [||] }
+  else begin
+    let count = float_of_int (Int.max 1 (Int.min 1000 count)) in
+    let span = hi -. lo in
+    let raw = if Float.is_finite span then span /. count else (hi /. count) -. (lo /. count) in
+    let step = nice_step (if raw = 0. then span else raw) in
+    let first = Float.ceil (lo /. step) and last = Float.floor (hi /. step) in
+    (* Bound the difference before conversion. Near the precision limit,
+       adjacent multiples can round to the same tick or outside the view. *)
+    let n = int_of_float (Float.min 1000. (Float.max 0. (last -. first +. 1.))) in
+    let values = Array.make n 0. and used = ref 0 in
+    for i = 0 to n - 1 do
+      let x = (first +. float_of_int i) *. step in
+      if x >= lo && x <= hi && (!used = 0 || values.(!used - 1) < x) then begin
+        values.(!used) <- x;
+        incr used
+      end
+    done;
+    { step; decimals = decimals_for step; values = if !used = n then values else Array.sub values 0 !used }
+  end
 
 (* Log scale: positions evenly spaced in log space, each rounded to a nice
    value near the local step, so labels stay round and spacing stays even on
    screen. [lo] and [hi] are prices (> 0). *)
 let log ~lo ~hi ~count =
-  if not (lo > 0. && hi > lo) then { step = nan; decimals = 0; values = [||] }
+  if not (lo > 0. && hi > lo && Float.is_finite hi) then { step = nan; decimals = 0; values = [||] }
   else begin
     let a = Stdlib.log lo and b = Stdlib.log hi in
-    let n = Int.max 2 count in
+    let n = Int.max 2 (Int.min 999 count) in
     let d = (b -. a) /. float_of_int n in
     let acc = ref [] and decimals = ref 0 and last = ref neg_infinity in
     for k = 0 to n do
