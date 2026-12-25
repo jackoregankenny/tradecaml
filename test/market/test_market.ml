@@ -245,3 +245,61 @@ let () =
     assert (start <= time && time < start +. 604800.);
     assert (Float.rem (start +. 259200.) 604800. = 0.))
     [-604801.; -1.; 2_147_483_648.; 2_200_000_000_000.]
+
+(* Start with zero-volume bars, then replay each observed volume delta
+   by physical bar and price. Prepending must preserve every live cell. *)
+let footprint_frames () =
+  let fp = Footprint.create () and b = Bars.create () in
+  let rng = Random.State.make [| 555 |] in
+  let history = Bars.create () in
+  append history 0. 5.;
+  Footprint.sync fp history;
+  Bars.tick history ~price:4. ~volume:1.;
+  Footprint.sync fp history;
+  let fresh time = Bars.append b ~time ~open_:0. ~high:0. ~low:0. ~close:0. ~volume:0. in
+  fresh 0.;
+  Footprint.sync fp b;
+  let prices = Hashtbl.create 32 and up = ref true and prev = ref 0. and vol = ref 0. in
+  let check () =
+    Footprint.sync fp b;
+    let last = Bars.length b - 1 in
+    let close = Bars.last_close b and v = Bars.volume b last in
+    if v > !vol then begin
+      if close <> !prev then up := close > !prev;
+      let key = last + Bars.origin b, int_of_float close, !up in
+      let was = Option.value (Hashtbl.find_opt prices key) ~default:0. in
+      Hashtbl.replace prices key (was +. v -. !vol)
+    end;
+    prev := close;
+    vol := v;
+    let total = ref 0. in
+    for i = -Bars.origin b to last do
+      Footprint.fill fp b i ~merge:1;
+      for k = 0 to Footprint.rows fp - 1 do
+        let expected side =
+          Option.value (Hashtbl.find_opt prices (i + Bars.origin b, Footprint.row0 fp + k, side)) ~default:0.
+        in
+        assert (Footprint.ask fp k = expected true && Footprint.bid fp k = expected false);
+        total := !total +. Footprint.ask fp k +. Footprint.bid fp k
+      done
+    done;
+    assert (!total = Hashtbl.fold (fun _ x sum -> x +. sum) prices 0.)
+  in
+  Bars.tick b ~price:0. ~volume:1.;
+  check ();
+  for i = 1 to 100 do
+    (match Random.State.int rng 6 with
+    | 0 -> check (); fresh (float_of_int i); vol := 0.
+    | 1 ->
+        let older = Bars.create () in
+        append older (-.float_of_int i) 0.;
+        Bars.prepend b older
+    | 2 ->
+        let j = Bars.length b - 1 in
+        Bars.set b j ~open_:0. ~high:5. ~low:(-5.) ~close:0. ~volume:(1. +. Bars.volume b j)
+    | _ -> Bars.tick b ~price:(float_of_int (Random.State.int rng 11 - 5)) ~volume:1.);
+    if Random.State.bool rng then check ()
+  done;
+  check ()
+
+let () = footprint_frames ()

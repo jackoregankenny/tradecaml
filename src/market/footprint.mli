@@ -22,7 +22,8 @@ val create : unit -> t
 val sync : t -> Bars.t -> unit
 (** Record what traded in the last bar since the last call; call once per
     frame. Other bars (a new symbol or interval) start over and pick a new
-    {!tick}: a nice step about a fourteenth of the recent bars' range. *)
+    {!tick}. The initial side is ask until a price move establishes it.
+    The tick is a nice step about a fourteenth of the recent bars' range. *)
 
 val tick : t -> float
 (** Price per row: row [r] holds prices in [\[r * tick, (r + 1) * tick)]. *)
