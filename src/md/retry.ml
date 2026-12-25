@@ -13,7 +13,7 @@ let policy ?(base = 0.5) ?(cap = 30.) ?(factor = 2.) ?(jitter = 0.5) ?(max_attem
 
 let default = policy ()
 
-let delay p ~attempt ~rand =
+let[@inline] delay p ~attempt ~rand =
   let n = float_of_int (Int.max 0 attempt) in
   let power = p.factor ** n in
   (* The power alone can overflow even when a tiny base keeps the
@@ -28,5 +28,5 @@ let delay p ~attempt ~rand =
   let r = if rand > 1. then 1. else if rand >= 0. then rand else 0. in
   Float.min p.cap raw *. (1. -. (p.jitter *. r))
 
-let at p ~attempt ~now ~rand = now +. delay p ~attempt ~rand
+let[@inline] at p ~attempt ~now ~rand = now +. delay p ~attempt ~rand
 let[@zero_alloc] give_up p ~attempt = p.max_attempts <> max_int && Int.max 0 attempt >= p.max_attempts
