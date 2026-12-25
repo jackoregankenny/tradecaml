@@ -128,4 +128,6 @@ let () =
       ignore (Sys.opaque_identity !acc);
       ns () - s)
   in
-  dist "window + version_of, 50 rows (us)" 1e3 lat
+  dist "window + version_of, 50 rows (us)" 1e3 lat;
+  D.set_viewport t ~top:(D.rows t / 2) ~height:50;
+  updates t n "  ... with a max, scrolled" 100_000
