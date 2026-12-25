@@ -45,7 +45,9 @@ val set_query : t -> string -> unit
 
 val score : t -> string -> int [@@zero_alloc]
 (** [0] for no match, otherwise positive (higher is better). The empty
-    query matches everything with [1]. *)
+    query matches everything with [1]. Prefix matches use O(m) time.
+    @raise Invalid_argument if a prefix score would exceed [max_int] or
+    a non-prefix match needs more than [Sys.max_array_length] cells. *)
 
 val positions : t -> int array
 (** The byte offsets the last positive {!score} matched, increasing: for
