@@ -303,3 +303,16 @@ let footprint_frames () =
   check ()
 
 let () = footprint_frames ()
+
+let () =
+  let b = Bars.create () and fp = Footprint.create () in
+  append b 2_200_000_000. 3.;
+  Footprint.sync fp b;
+  Footprint.fill fp b 0 ~merge:1;
+  invalid (fun () -> Footprint.ask fp 1);
+  invalid (fun () -> Footprint.bid fp (-1));
+  invalid (fun () -> Footprint.fill fp b 0 ~merge:0);
+  invalid (fun () -> Footprint.fill fp b 1 ~merge:1);
+  List.iter (fun p ->
+    Bars.set b 0 ~open_:p ~high:p ~low:p ~close:p ~volume:0.;
+    invalid (fun () -> Footprint.fill fp b 0 ~merge:1)) [nan; infinity; max_float]

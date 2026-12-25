@@ -30,13 +30,17 @@ val tick : t -> float
 
 val fill : t -> Bars.t -> int -> merge:int -> unit
 (** The footprint of bar [i], in rows of [merge] ticks: output row [k] is
-    price row [row0 + k] of size [merge * tick]. Allocation-free. *)
+    price row [row0 + k] of size [merge * tick]. Allocation-free after
+    buffer growth. [merge] must be positive, the bar index in bounds
+    and absolute price row numbers below [max_int / 4]. Invalid inputs
+    raise [Invalid_argument], including non-finite prices in synthesis. *)
 
 val row0 : t -> int
 val rows : t -> int
 val bid : t -> int -> float
 val ask : t -> int -> float
-(** Volume of output row [k] after {!fill}. *)
+(** Volume of output row [k] after {!fill}.
+    @raise Invalid_argument unless [0 <= k < rows]. *)
 
 val recorded : t -> int
 (** Bars recorded from live trades. *)
