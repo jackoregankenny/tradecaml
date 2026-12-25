@@ -21,7 +21,8 @@ val update : t -> Md.Trades.t -> unit [@@zero_alloc]
     closes its bar in full. This preserves prints and bounds work even for
     a huge trade. No excess carries forward. Amortised O(1) per new trade,
     allocating only on growth. Zero sizes still contribute to OHLC.
-    Prices and sizes must be non-negative, times and price times size finite,
+    Sizes must be non-negative, times, prices and price times size finite, and
+    prices non-negative for {!Notional} bars (a spread can trade below zero),
     or [Invalid_argument] is raised. Per-bar sums must fit a float. *)
 
 val rebuild : t -> Md.Trades.t -> unit [@@zero_alloc]
