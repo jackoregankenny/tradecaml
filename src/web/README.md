@@ -1,6 +1,6 @@
 [← all libraries](../../README.md#libraries)
 
-# `web` · `tradecaml.web`
+# `web` · `tradecaml-web`
 
 The browser layer: canvases, WebGPU and input. js_of_ocaml only.
 

@@ -4,7 +4,7 @@
  (name main)
  (modes js)
  (enabled_if (= %{env:TRADECAML_BONSAI=0} 1))
- (libraries tradecaml tradecaml_web tradecaml_bonsai bonsai_web)
+ (libraries tradecaml tradecaml-web tradecaml-bonsai core bonsai_web)
  (preprocess
   (pps ppx_jane bonsai.ppx_bonsai)))
 
