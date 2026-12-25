@@ -124,3 +124,37 @@ let () =
   Bars.prepend b (Gen.bars ~start:0. 1);
   Indicator.update ind b;
   assert (!called = 3)
+
+let drift () =
+  let n = 1_000_000 and p = 20 in
+  let src = Column.create () and dst = Column.create () and rng = Random.State.make [| 75 |] in
+  Column.reserve src n;
+  Column.reserve dst n;
+  for i = 0 to n - 1 do
+    Column.set src i (1e9 +. float_of_int (Random.State.int rng 100) /. 100.)
+  done;
+  let check name f reference =
+    f ~src ~dst ~first:0 ~p ~from:0 ~n;
+    let worst = ref 0. in
+    for i = p - 1 to n - 1 do
+      if i mod 97 = 0 then begin
+        let a = i - p + 1 in
+        let sum fn =
+          let s = ref 0. in
+          for j = a to i do s := !s +. fn (Column.get src j) (float_of_int (j - a + 1)) done;
+          !s
+        in
+        let mean = sum (fun x _ -> x) /. float_of_int p in
+        let expected = reference sum mean in
+        worst := Float.max !worst (Float.abs (Column.get dst i -. expected))
+      end
+    done;
+    if not (!worst <= 1e-6) then failwith (name ^ " error " ^ string_of_float !worst);
+    ()
+  in
+  check "sma" Kernel.sma (fun _ mean -> mean);
+  check "wma" Kernel.wma (fun sum _ -> sum ( *. ) /. 210.);
+  check "stdev" Kernel.stdev (fun sum mean ->
+    sqrt (sum (fun x _ -> let d = x -. mean in d *. d) /. float_of_int p))
+
+let () = drift ()
