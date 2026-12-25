@@ -1,8 +1,6 @@
-; Optional: built only when Bonsai is installed (see bonsai/README.md).
 (library
  (name tradecaml_bonsai)
- (public_name tradecaml.bonsai)
- (optional)
- (libraries tradecaml tradecaml_web bonsai_web js_of_ocaml)
+ (public_name tradecaml-bonsai)
+ (libraries tradecaml tradecaml-web core bonsai_web js_of_ocaml)
  (preprocess
   (pps ppx_jane bonsai.ppx_bonsai js_of_ocaml-ppx)))
