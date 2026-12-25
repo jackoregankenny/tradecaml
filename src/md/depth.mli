@@ -44,7 +44,7 @@ val create : ?max_span:int -> unit -> t
 
 val set : t -> side:side -> price:int -> size:int -> unit [@@zero_alloc]
 (** The size at a price; [0] removes the level. O(1), plus the gap to the
-    next level when the best is removed.
+    next level on best removal, or O(span) on trim, growth or eviction.
     @raise Invalid_argument for a negative size, or a price beyond
     [±(max_int lsr 2)]. *)
 
@@ -76,8 +76,8 @@ val level : t -> side -> int -> int [@@zero_alloc]
     to walk levels in order, use {!next}. *)
 
 val cum : t -> side -> int -> int [@@zero_alloc]
-(** [cum d side n]: total size of the [n] best levels. O(n + gap). The
-    total must fit an [int], 2{^31} lots in the browser. *)
+(** [cum d side n]: total size of the [n] best levels. O(n + gap).
+    @raise Invalid_argument if the total exceeds [max_int] lots. *)
 
 val imbalance : t -> levels:int -> float# [@@zero_alloc]
 (** [(b - a) / (b + a)] over the [levels] best bids [b] and asks [a]: in
@@ -96,7 +96,8 @@ val microprice : t -> float# [@@zero_alloc]
 
 val version : t -> int [@@zero_alloc]
 (** Counts every {!set} that changed a size, every {!clear}, and every
-    eviction. *)
+    eviction. Wraps after [max_int]. Check changes before a full counter
+    cycle (2{^32} increments in the browser). *)
 
 val changed_lo : t -> since:int -> int [@@zero_alloc]
 val changed_hi : t -> since:int -> int [@@zero_alloc]
