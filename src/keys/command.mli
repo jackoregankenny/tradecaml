@@ -123,7 +123,9 @@ val complete : ?limit:int -> ?scope:string list -> registry -> string -> complet
     ranked as in {!search}. A first word completes as a command or a
     symbol, choices and [Word]s complete from their values (ties go to
     the one matching the case typed, so ["1M"] offers [1M] before [1m]),
-    and symbols complete through [symbols]. *)
+    and symbols complete through [symbols]. A nonpositive limit returns
+    no suggestions. The parsed command reflects the registry at entry,
+    even if the symbol callback unregisters it. *)
 
 val exec : registry -> string -> (unit, string) result
 (** Parse a whole line, convert every argument (a missing one takes its

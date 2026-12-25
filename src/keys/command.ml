@@ -160,9 +160,14 @@ let values fz typed limit vs =
 let symbols r typed limit =
   match r.symbols with
   | None -> [||]
+  | Some _ when limit <= 0 -> [||]
   | Some f ->
+      (* The callback can itself search this registry, reusing [r.fz]. *)
+      let candidates = f typed ~limit in
       Fuzzy.set_query r.fz typed;
-      Array.map (fun text -> { text; hits = hits r.fz text }) (f typed ~limit)
+      Array.init (Int.min limit (Array.length candidates)) (fun i ->
+          let text = candidates.(i) in
+          { text; hits = hits r.fz text })
 
 (* Commands are scored first and only the winners decorated: positions and
    keys cost more than a score, and the keymap is read once. *)
