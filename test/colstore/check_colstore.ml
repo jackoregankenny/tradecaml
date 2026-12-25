@@ -76,3 +76,60 @@ let () =
   Column.raw_set c min_int 4.;
   invalid (fun () -> Column.reserve_raw c 0 1);
   assert (Column.raw c min_int = 4.)
+
+let series () =
+  let s = Series.indexed () and a = ref [||] and r = Series.range () in
+  for _ = 1 to 350 do
+    let n = Array.length !a and batch = Array.init (1 + Random.int 100) (fun _ -> value ()) in
+    let k = Array.length batch and version = Series.version s in
+    let first =
+      match Random.int 4 with
+      | 0 ->
+          Series.front s k;
+          Array.iteri (Column.set (Series.unsafe_ys s)) batch;
+          Series.touched s 0 k;
+          a := Array.append batch !a;
+          0
+      | 1 ->
+          Series.reserve s (n + k);
+          Array.iteri (fun i -> Column.set (Series.unsafe_ys s) (n + i)) batch;
+          Series.commit s ~from:n ~len:(n + k);
+          a := Array.append !a batch;
+          n
+      | 2 when n > 0 ->
+          let i = Random.int n in
+          Series.set_y s i batch.(0);
+          !a.(i) <- batch.(0);
+          i
+      | _ ->
+          Series.append s (float_of_int n) batch.(0);
+          a := Array.append !a [|batch.(0)|];
+          n
+    in
+    assert (Series.min_edit_since s version = first);
+    let len = Array.length !a in
+    assert (Series.length s = len);
+    Array.iteri (fun i y ->
+        assert (Series.x s i = float_of_int i);
+        assert (Float.equal y (Series.y s i))) !a;
+    let i = Random.int (len + 128) - 64 and bits = Random.int 14 in
+    Series.minmax_group s i bits r;
+    extrema !a i (i + (1 lsl bits)) r;
+    Series.minmax s min_int max_int r;
+    extrema !a 0 len r
+  done
+
+let () =
+  series ();
+  let s = Series.indexed () and r = Series.range () in
+  Series.minmax_group s (max_int - 15) 4 r;
+  assert (r.lo = infinity && r.hi = neg_infinity);
+  invalid (fun () -> Series.minmax_group s 0 (-1) r);
+  invalid (fun () -> Series.minmax_group s 0 (Sys.int_size - 1) r);
+  Series.front s 1;
+  Column.set (Series.unsafe_ys s) 0 42.;
+  Series.touched s 0 1;
+  Series.minmax s 0 min_int r;
+  assert (r.lo = infinity && r.hi = neg_infinity);
+  Series.minmax_group s (-1) 4 r;
+  assert (r.lo = 42. && r.hi = 42.)
