@@ -1,0 +1,14 @@
+(executable
+ (name lob_js)
+ (modes js byte)
+ (libraries tradecaml.lob))
+
+(rule
+ (alias js)
+ (deps lob_js.bc-for-jsoo lob_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o lob_js.pretty.js lob_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' lob_js.pretty.js")
+   (run node lob_js.bc.js))))
