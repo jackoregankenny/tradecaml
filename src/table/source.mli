@@ -27,15 +27,16 @@ val nums : t -> int
 val texts : t -> int
 
 val num : t -> int -> int -> float
-(** [num s field row]. *)
+(** [num s field row]. Reads and writes require an existing field and
+    a row in [0 .. length - 1], otherwise they raise [Invalid_argument]. *)
 
 val text : t -> int -> int -> string
 (** [text s field row]. *)
 
 val set_num : t -> row:int -> field:int -> float -> unit
 val set_text : t -> row:int -> field:int -> string -> unit
-(** Write a field. For {!of_columns} the row must have been reserved in
-    the column (or be inside the text array). *)
+(** Write an existing field. To append to caller-owned columns, write
+    them directly before calling {!set_length}. *)
 
 val set_texts : t -> int -> string array -> unit
 (** Replace a text field's array, e.g. with a longer one. *)

@@ -56,6 +56,7 @@ val create : ?order:order -> ?block:int -> Schema.column array -> Source.t -> t
     ({!Schema.check}) or two columns with one name. *)
 
 val columns : t -> Schema.column array
+(** A fresh copy of the schema, O(columns). *)
 
 (** {2 Source changes} *)
 
@@ -72,9 +73,10 @@ val set_num : t -> row:int -> col:int -> float# -> unit
     re-placed if the column takes part in a filter, the order or an
     aggregate. Writing the value the cell holds does nothing. The float is
     unboxed ([Float_u.of_float]) so the call allocates nothing.
-    @raise Invalid_argument for a text column. *)
+    @raise Invalid_argument for a text column or an unknown source row or column. *)
 
 val set_text : t -> row:int -> col:int -> string -> unit
+(** As {!set_num}, for a text column. *)
 
 val refresh : t -> unit
 (** Rebuild from the source, O(n log n). Groups come back expanded. *)
@@ -146,7 +148,9 @@ val version_of : t -> int -> int
 
 (** {2 Groups}
 
-    Group 0 is the whole table: its aggregates are the totals. *)
+    Group 0 is the whole table: its aggregates are the totals.
+    Level, parent and key queries raise [Invalid_argument] for unknown
+    groups. The totals have parent -1 and no key (also [Invalid_argument]). *)
 
 val group_level : t -> int -> int
 (** 1 for the outermost level, 0 for the totals. *)
@@ -183,4 +187,5 @@ val top : t -> int
 val cell_text : ?plain:bool -> t -> int -> int -> string
 (** [cell_text t entry col], formatted by the column's kind ([plain]: no
     thousands separators). A header shows its key in its level's column
-    and aggregates in aggregated ones. *)
+    and aggregates in aggregated ones.
+    @raise Invalid_argument for an unknown source row, group or column. *)

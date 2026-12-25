@@ -19,7 +19,8 @@ let totals dt cols =
   if Array.exists shown cols then [ Array.mapi cell cols ] else []
 
 let table ?rows ~cols dt fmt =
-  let names = Array.map (fun c -> (Datatable.columns dt).(c).Schema.name) cols in
+  let schema = Datatable.columns dt in
+  let names = Array.map (fun c -> schema.(c).Schema.name) cols in
   let all = Option.is_none rows in
   let rows = Option.value rows ~default:(List.init (Datatable.rows dt) Fun.id) in
   let body = List.map (fun i -> Array.map (Datatable.cell_text ~plain:true dt (Datatable.row dt i)) cols) rows in
