@@ -466,5 +466,15 @@ let () =
   check "top: max_int after reuse" (top max_int)
 
 let () =
+  let km = Keymap.create ~timeout:1. () in
+  Keymap.bind km (k "g") "first";
+  Keymap.bind km (k "g") "second";
+  Keymap.bind km (k "g c") "chart";
+  let names scope = List.map (fun (b : Keymap.binding) -> b.action) (Keymap.bindings km ~scope) in
+  check "cheat sheet omits exact and prefix losers" (names [] = [ "first" ]);
+  Keymap.bind km ~scope:"inner" (k "g g") "top";
+  check "inner extension suppresses short key and lets sibling through" (names [ "inner" ] = [ "top"; "chart" ])
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"

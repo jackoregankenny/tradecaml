@@ -228,7 +228,22 @@ let cancel t = t.typed <- []
 
 let bindings t ~scope =
   let related a b = starts a.keys b.keys || starts b.keys a.keys in
-  let visible shown s = List.filter (fun b -> not (List.exists (related b) shown)) (in_scope t s) in
+  let visible shown s =
+    (* An inner extension can suppress a shorter key in this scope,
+       leaving its siblings reachable. Remove those shadows first. *)
+    let candidates = List.filter (fun b -> not (List.exists (related b) shown)) (in_scope t s) in
+    let wins b =
+      let rec scan earlier = function
+        | [] -> true
+        | a :: rest when a == b -> scan false rest
+        | a :: rest ->
+            if starts a.keys b.keys && (earlier || not (equal a.keys b.keys)) then false
+            else scan earlier rest
+      in
+      scan true candidates
+    in
+    List.filter wins candidates
+  in
   List.fold_left (fun shown s -> shown @ visible shown s) [] (stack scope)
 
 type conflict =
