@@ -26,7 +26,7 @@ type kind =
   | Symbol
   | Int  (** decimal digits, with an optional sign *)
   | Float  (** decimal, finite: no [nan], [inf] or hex *)
-  | Choice of string array  (** matched ignoring case *)
+  | Choice of string array  (** exact spelling first, then the first ASCII case-insensitive match *)
   | Text  (** the rest of the line, when it is the last argument *)
   | Word of { what : string; values : string list; valid : string -> bool }
       (** one word the caller defines, such as an interval from
@@ -95,7 +95,9 @@ type parsed = {
 val parse : registry -> string -> parsed
 (** The command's name comes first, or second after a symbol when the
     command's first argument is a [Symbol]: [BTCUSDT chart 5m] is
-    [chart BTCUSDT 5m]. *)
+    [chart BTCUSDT 5m]. A command in the first position wins if both
+    words name commands. Spaces and tabs separate words, quotes are
+    literal. A final [Text] takes the remaining words and internal spacing. *)
 
 type command_hit = {
   command : t;  (** its [name] replaces the input from [start] *)

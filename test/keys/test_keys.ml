@@ -504,5 +504,13 @@ let () =
   check "unregistered during completion" (Command.search r "chart" = [||])
 
 let () =
+  let r = Command.create () and chosen = ref [] in
+  let args = [ arg "interval" (Choice [| "1m"; "1M" |]) ] in
+  Command.register r (Command.make ~args "chart" (fun vs -> chosen := vs));
+  let first = (Command.complete r "chart 1M").values.(0).text in
+  check "executing exact completion keeps the chosen case"
+    (first = "1M" && Command.exec r ("chart " ^ first) = Ok () && !chosen = [ Choice "1M" ])
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
