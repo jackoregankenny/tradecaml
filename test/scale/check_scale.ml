@@ -59,3 +59,10 @@ let () =
     float_of_int i /. float_of_int max_int *. 86400.
   in
   ignore (Ticks.bars ~i0:0 ~i1:max_int ~time ~index_at:(fun _ -> 0) ~px_per_bar:1e-8 ~min_px:30.)
+
+let () =
+  let seconds y m = float_of_int (Ticks.days_of_civil y m 1) *. 86400. in
+  let ticks = Ticks.time ~x0:(seconds 2025 1) ~x1:(seconds 2025 5) ~px_per_sec:(1. /. 86400.) ~min_px:30. in
+  assert (Array.length ticks >= 3);
+  Array.iteri (fun i (tick : Ticks.time_tick) ->
+      if i > 0 then assert (tick.t -. ticks.(i - 1).t >= 30. *. 86400.)) ticks
