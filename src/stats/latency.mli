@@ -43,8 +43,8 @@ type quantile = Empty | Value of int | Overflow
 val quantile : t -> float -> quantile
 (** O(B). Rank [max 1 (ceil (q * count))] from 1, computed in double
     precision. [Overflow] if that sample exceeds [limit]. Otherwise
-    [Value lo] is the lower bucket edge. For sample x,
-    [0 <= x - lo <= x / 2^bits], including exact zero.
+    [Value v] is the bucket's upper edge, or {!max} if that is less, so a
+    tail is never understated: for sample x, [0 <= v - x <= x / 2^bits].
     @raise Invalid_argument unless [0 <= q <= 1]. *)
 
 val iter : t -> f:(lo:int -> hi:int -> count:int -> unit) -> unit

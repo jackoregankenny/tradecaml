@@ -118,7 +118,7 @@ let quantile t q =
         left := !left - t.buckets.(!i);
         incr i
       done;
-      let #(lo, _) = bounds t !i in
-      Value lo
+      let #(_, hi) = bounds t !i in
+      Value (Int.min hi t.greatest)
     end
   end
