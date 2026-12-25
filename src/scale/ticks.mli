@@ -59,7 +59,8 @@ val bars :
     snapped to the first bar at or after them ([index_at]), at least
     [min_px] apart, the stronger boundary winning a collision. In the result
     [t] is the bar index (as a float) and the label is the bar's own date or
-    time, so a tick that lands after a weekend reads Monday's date. *)
+    time, so a tick that lands after a weekend reads Monday's date.
+    Negative [i0] raises [Invalid_argument]. *)
 
 val format_time : with_time:bool -> float -> string
 (** e.g. ["Tue 14 Mar '23  09:31"]. *)

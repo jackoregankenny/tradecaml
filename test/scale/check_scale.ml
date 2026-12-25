@@ -52,3 +52,10 @@ let () =
     [nan; infinity; neg_infinity; 1e20; -1e20];
   let wide = Ticks.time ~x0:0. ~x1:1e10 ~px_per_sec:1. ~min_px:1. in
   assert (Array.length wide > 0 && Array.length wide < 20000)
+
+let () =
+  let time i =
+    assert (i >= 0);
+    float_of_int i /. float_of_int max_int *. 86400.
+  in
+  ignore (Ticks.bars ~i0:0 ~i1:max_int ~time ~index_at:(fun _ -> 0) ~px_per_bar:1e-8 ~min_px:30.)
