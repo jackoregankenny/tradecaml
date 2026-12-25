@@ -1,6 +1,6 @@
 (** Columnar OHLCV bars with O(log n) range extrema.
 
-    Times are seconds since the Unix epoch and must strictly increase. They
+    Times are finite seconds since the Unix epoch and must strictly increase. They
     label the bars but don't position them: a candle chart places bar [i] at
     x = [i], so session gaps (nights, weekends, holidays) take no space. *)
 
@@ -45,7 +45,7 @@ val last_close : t -> float
 
 val append :
   t -> time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
-(** @raise Invalid_argument if [time] isn't after the last bar's. *)
+(** @raise Invalid_argument if [time] isn't finite or isn't after the last bar's. *)
 
 val set :
   t -> int -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
