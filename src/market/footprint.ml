@@ -101,10 +101,11 @@ let[@inline] synth t ~seed ~o ~h ~l ~c ~volume =
 
 (* Fold rows into rows of [m] ticks, in place: row k goes to a row <= k. *)
 let[@zero_alloc] merge_rows t m =
-  let r0 = t.r0 / m in
-  let n = ((t.r0 + t.rows - 1) / m) - r0 + 1 in
+  let group r = if r >= 0 then r / m else ((r + 1) / m) - 1 in
+  let r0 = group t.r0 in
+  let n = group (t.r0 + t.rows - 1) - r0 + 1 in
   for k = 0 to t.rows - 1 do
-    let j = ((t.r0 + k) / m) - r0 in
+    let j = group (t.r0 + k) - r0 in
     if j <> k then begin
       Float.Array.unsafe_set t.bid j (Float.Array.unsafe_get t.bid j +. Float.Array.unsafe_get t.bid k);
       Float.Array.unsafe_set t.ask j (Float.Array.unsafe_get t.ask j +. Float.Array.unsafe_get t.ask k);

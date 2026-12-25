@@ -161,3 +161,35 @@ let () =
   append empty 1. 0.;
   Book.sync book empty;
   assert (Book.rows book > 0)
+
+(* Rebin the unmerged footprint with mathematical floor division. *)
+let merged_rows () =
+  let fp = Footprint.create () and b = Bars.create () in
+  let rng = Random.State.make [| 76 |] in
+  for i = 0 to 99 do
+    let low = float_of_int (Random.State.int rng 40 - 30) in
+    let high = low +. 14. in
+    Bars.append b ~time:(float_of_int i) ~open_:low ~high ~low ~close:high ~volume:1000.
+  done;
+  Footprint.sync fp b;
+  for i = 0 to Bars.length b - 1 do
+    let merge = 2 + Random.State.int rng 12 in
+    let group r = int_of_float (Float.floor (float_of_int r /. float_of_int merge)) in
+    Footprint.fill fp b i ~merge:1;
+    let first = Footprint.row0 fp in
+    let lo = group first and hi = group (first + Footprint.rows fp - 1) in
+    let sum get =
+      let a = Array.make (hi - lo + 1) 0. in
+      for k = 0 to Footprint.rows fp - 1 do
+        let j = group (first + k) - lo in
+        a.(j) <- a.(j) +. get fp k
+      done;
+      a
+    in
+    let bid = sum Footprint.bid and ask = sum Footprint.ask in
+    Footprint.fill fp b i ~merge;
+    assert (Footprint.row0 fp = lo && Footprint.rows fp = hi - lo + 1);
+    Array.iteri (fun k v -> assert (Footprint.bid fp k = v && Footprint.ask fp k = ask.(k))) bid
+  done
+
+let () = merged_rows ()
