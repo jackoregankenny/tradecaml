@@ -166,12 +166,15 @@ val set_collapsed : t -> int -> bool -> unit
 (** {2 Viewport} *)
 
 val set_viewport : t -> top:int -> height:int -> unit
-(** The rows on screen; stops following. *)
+(** The rows on screen. Stops following, clamps [top] to a visible
+    position (0 if empty) and negative [height] to zero. *)
 
 val set_follow : t -> bool -> unit
 (** Keep the newest rows in view as rows arrive. When not following, rows
     arriving or leaving above the screen move {!top}, so the rows on screen
-    stay put. *)
+    stay put. On edits a scrolled viewport tracks its first entry while
+    visible, otherwise it keeps its position clamped to the remaining rows.
+    Disabling follow when already stopped has no effect. *)
 
 val top : t -> int
 
