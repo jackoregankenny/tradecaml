@@ -77,10 +77,11 @@ val minmax_group : t -> int -> int -> range -> unit
 
 val lower_bound : t -> float# -> int -> int -> int
 (** First index in [\[lo, hi)] with x >= v, or [hi]. [v] is unboxed so
-    that passing it doesn't allocate. *)
+    that passing it doesn't allocate. Raises [Invalid_argument] unless
+    [0 <= lo <= hi <= length t]. *)
 
 val upper_bound : t -> float# -> int -> int -> int
-(** First index in [\[lo, hi)] with x > v, or [hi]. *)
+(** First index in [\[lo, hi)] with x > v, or [hi]. Same range check as {!lower_bound}. *)
 
 val nearest : t -> float -> int
 (** Index of the point whose x is closest to [v]; [-1] when empty. *)

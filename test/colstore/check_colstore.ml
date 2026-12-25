@@ -177,3 +177,13 @@ let () =
   assert (Series.min_edit_since s 2 = 2);
   assert (Series.min_edit_since s 1 = 0);
   assert (Series.min_edit_since s (Series.version s) = max_int)
+
+let () =
+  let s = Series.create () in
+  List.iter (fun x -> Series.append s x 0.) [0.; 1.; 1.];
+  let search bound =
+    List.iter (fun (lo, hi) -> invalid (fun () -> bound lo hi))
+      [4, 4; -1, -1; -1, 2; 0, 4; 2, 1; min_int, max_int]
+  in
+  search (Series.lower_bound s (Float_u.of_float 0.));
+  search (Series.upper_bound s (Float_u.of_float 0.))
