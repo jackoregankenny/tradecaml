@@ -44,7 +44,8 @@ val reversal : int
 (** Boxes to reverse a P&F column (3). *)
 
 val thick : t -> int -> bool
-(** Kagi: whether segment [i] starts thick. *)
+(** Kagi: whether segment [i] starts thick. Both accessors raise
+    [Invalid_argument] on other styles or indices outside {!bars}. *)
 
 val switch : t -> int -> float
 (** Kagi: the price where segment [i] changes thickness, or [nan]. *)
