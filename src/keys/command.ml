@@ -49,7 +49,12 @@ let unregister r name =
   end
 
 let register r (c : t) =
-  if String.equal c.name "" || String.exists is_space c.name then invalid_arg ("Command.register: " ^ c.name);
+  let whitespace = function ' ' | '\t' | '\r' | '\n' | '\011' | '\012' -> true | _ -> false in
+  if String.equal c.name "" || String.exists whitespace c.name then invalid_arg ("Command.register: " ^ c.name);
+  (* Validate the whole replacement before removing any existing keys. *)
+  if List.exists List.is_empty c.chords
+     || (not (List.is_empty c.chords) && (String.equal c.scope "*" || String.exists whitespace c.scope))
+  then invalid_arg "Command.register: invalid binding";
   let used = match find r c.name with Some e -> e.used | None -> 0 in
   unregister r c.name;
   r.entries <- { cmd = c; used } :: r.entries;
