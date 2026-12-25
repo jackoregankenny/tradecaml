@@ -51,9 +51,10 @@ type order =
 
 val create : ?order:order -> ?block:int -> Schema.column array -> Source.t -> t
 (** Places the source's rows. [block] (default 64, at least 4) is the
-    entries per block; tests make it small.
+    entries per block. The initial pool of eight blocks must fit in
+    [Sys.max_array_length] entries.
     @raise Invalid_argument for a column that doesn't fit the source
-    ({!Schema.check}) or two columns with one name. *)
+    ({!Schema.check}), two columns with one name or an invalid block size. *)
 
 val columns : t -> Schema.column array
 (** A fresh copy of the schema, O(columns). *)

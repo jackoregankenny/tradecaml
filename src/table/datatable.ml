@@ -13,7 +13,11 @@
       group's header goes in, hidden); if r passes, count it into each
       group up to the totals (a group whose passing count leaves zero shows
       its header); insert r by binary search under [Order.compare]; show it
-      unless a group above is collapsed. Taking it out undoes this. *)
+      unless a group above is collapsed. Taking it out undoes this.
+
+   Row arrays are reserved together before [known] advances. Schema fields
+   are checked against the source once and the column array is private.
+   Each leaf is root or an id from the current grouping. *)
 
 type order = Oldest_first | Newest_first
 

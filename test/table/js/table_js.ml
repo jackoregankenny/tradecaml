@@ -53,3 +53,11 @@ let () =
   Source.set_num src ~row ~field:0 200.;
   D.appended t;
   assert (D.top t = D.rows t - 1)
+
+let () =
+  (* The initial eight-block pool would wrap to zero cells. Reject this
+     at creation, before an insertion could write past the empty array. *)
+  let src = Source.log ~nums:0 ~texts:0 () in
+  assert (match D.create ~block:(max_int / 4 + 1) [||] src with
+    | exception Invalid_argument _ -> true
+    | _ -> false)
