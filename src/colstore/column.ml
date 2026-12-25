@@ -16,7 +16,10 @@ type t = {
 
 let no_chunk = Float.Array.create 0
 
-let create ?(bits = 12) () = { dir = [||]; base = 0; origin = 0; ca = 0; cb = 0; bits; mask = (1 lsl bits) - 1 }
+let create ?(bits = 12) () =
+  if bits < 0 || bits >= Sys.int_size - 1 || 1 lsl bits > Sys.max_floatarray_length then
+    invalid_arg "Column.create: chunk size";
+  { dir = [||]; base = 0; origin = 0; ca = 0; cb = 0; bits; mask = (1 lsl bits) - 1 }
 
 let[@inline] raw c p =
   Float.Array.unsafe_get (Array.unsafe_get c.dir ((p asr c.bits) + c.base)) (p land c.mask)
@@ -31,15 +34,14 @@ let[@inline] get c i = raw c (i + c.origin)
 let[@inline] set c i v = raw_set c (i + c.origin) v
 
 let grow_dir c first last =
-  let len = Array.length c.dir in
-  let lo = Int.min first (-c.base) and hi = Int.max last (len - 1 - c.base) in
-  let span = hi - lo + 1 in
-  let room = Int.max 4 (span / 2) in
-  let front = if first + c.base < 0 then room else 0 in
-  let back = if last + c.base >= len then room else 0 in
-  let dir = Array.make (front + span + back) no_chunk in
-  let base = front - lo in
-  Array.blit c.dir 0 dir (base - c.base) len;
+  (* Only allocated ids need slots. In particular a first reservation can
+     be far from zero. The offset [base] is used modulo the int width. *)
+  let span = last - first + 1 in
+  if span <= 0 || span > Sys.max_array_length then invalid_arg "Column.reserve_raw: span";
+  let room = Int.min (Int.max 4 (span / 2)) ((Sys.max_array_length - span) / 2) in
+  let dir = Array.make (room + span + room) no_chunk in
+  let base = room - first in
+  if c.ca < c.cb then Array.blit c.dir (c.ca + c.base) dir (c.ca + base) (c.cb - c.ca);
   c.dir <- dir;
   c.base <- base
 
@@ -51,11 +53,20 @@ let[@zero_alloc assume] [@inline never] extend c first last =
   let empty = c.ca = c.cb in
   let lo = if empty then first else Int.min first c.ca
   and hi = if empty then last else Int.max last (c.cb - 1) in
-  if lo + c.base < 0 || hi + c.base >= Array.length c.dir then grow_dir c lo hi;
-  for id = lo to hi do
-    if Float.Array.length (Array.unsafe_get c.dir (id + c.base)) = 0 then
+  if empty || hi - lo < 0 || lo + c.base < 0 || hi + c.base < 0 || hi + c.base >= Array.length c.dir then
+    grow_dir c lo hi;
+  (* Slots for [lo, hi] now exist. Skip the entire old run, even for
+     single-value chunks, so repeated growth stays amortised linear. *)
+  let allocate a b =
+    for id = a to b do
       Array.unsafe_set c.dir (id + c.base) (Float.Array.create (1 lsl c.bits))
-  done;
+    done
+  in
+  if empty then allocate lo hi
+  else begin
+    if lo < c.ca then allocate lo (c.ca - 1);
+    allocate c.cb hi
+  end;
   c.ca <- lo;
   c.cb <- hi + 1
 
@@ -65,11 +76,14 @@ let reserve_raw c a b =
     if first < c.ca || last >= c.cb || c.ca = c.cb then extend c first last
   end
 
-let reserve c n = reserve_raw c c.origin (c.origin + n)
+let reserve c n =
+  if n < 0 then invalid_arg "Column.reserve";
+  reserve_raw c c.origin (c.origin + n)
 
 let prepend c k =
-  c.origin <- c.origin - k;
-  reserve_raw c c.origin (c.origin + k)
+  if k < 0 || c.origin < min_int + k then invalid_arg "Column.prepend";
+  reserve_raw c (c.origin - k) c.origin;
+  c.origin <- c.origin - k
 
 let origin c = c.origin
 

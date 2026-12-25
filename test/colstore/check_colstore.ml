@@ -1,0 +1,78 @@
+open Colstore
+
+let invalid f =
+  match f () with
+  | exception Invalid_argument _ -> ()
+  | _ -> failwith "expected Invalid_argument"
+
+let value () =
+  match Random.int 32 with
+  | 0 -> nan
+  | 1 -> infinity
+  | 2 -> neg_infinity
+  | _ -> Random.float 2000. -. 1000.
+
+let extrema a i j (r : Pyramid.range) =
+  let lo = ref infinity and hi = ref neg_infinity in
+  for k = Int.max 0 i to Int.min (Array.length a) j - 1 do
+    if a.(k) < !lo then lo := a.(k);
+    if a.(k) > !hi then hi := a.(k)
+  done;
+  assert (r.lo = !lo && r.hi = !hi)
+
+(* Logical indices move, physical positions don't. *)
+let columns bits =
+  let c = Column.create ~bits () and p = Pyramid.create () and r = Pyramid.range () in
+  let a = ref [||] and origin = ref 0 in
+  for step = 0 to 180 do
+    let n = Array.length !a and batch = Array.init (1 + Random.int 37) (fun _ -> value ()) in
+    let k = Array.length batch in
+    let i, j =
+      if step = 0 || Random.bool () then begin
+        Column.prepend c k;
+        origin := !origin - k;
+        a := Array.append batch !a;
+        0, k
+      end
+      else if Random.bool () then begin
+        Column.reserve c (n + k);
+        a := Array.append !a batch;
+        n, n + k
+      end
+      else begin
+        let i = Random.int n in
+        !a.(i) <- value ();
+        i, i + 1
+      end
+    in
+    let len = Array.length !a in
+    for m = i to j - 1 do Column.set c m !a.(m) done;
+    assert (Column.origin c = !origin);
+    Pyramid.touch p c ~lo:!origin ~hi:(!origin + len) (!origin + i) (!origin + j);
+    Array.iteri (fun m y ->
+        assert (Float.equal y (Column.get c m));
+        assert (Float.equal y (Column.raw c (!origin + m)))) !a;
+    for _ = 1 to 5 do
+      let i = Random.int (len + 1) in
+      let j = i + Random.int (len - i + 1) in
+      Pyramid.minmax p c (!origin + i) (!origin + j) r;
+      extrema !a i j r
+    done
+  done
+
+let () =
+  Random.init 1382;
+  List.iter columns [0; 1; 3; 4; 5; 12];
+  let c = Column.create ~bits:0 () in
+  Column.reserve_raw c (max_int - 2) max_int;
+  Column.raw_set c (max_int - 1) 7.;
+  assert (Column.raw c (max_int - 1) = 7.);
+  invalid (fun () -> Column.prepend c (-1));
+  assert (Column.origin c = 0);
+  invalid (fun () -> Column.create ~bits:(-1) ());
+  invalid (fun () -> Column.create ~bits:Sys.int_size ());
+  let c = Column.create ~bits:0 () in
+  Column.reserve_raw c min_int (min_int + 3);
+  Column.raw_set c min_int 4.;
+  invalid (fun () -> Column.reserve_raw c 0 1);
+  assert (Column.raw c min_int = 4.)
