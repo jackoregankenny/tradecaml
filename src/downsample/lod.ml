@@ -2,8 +2,8 @@
 
    Produces the pixel-space polyline for a series in a view. When the view
    holds more points than ~2 per pixel column, each column is reduced to at
-   most four vertices (first, min, max, last: the M4 reduction), which is
-   indistinguishable from drawing every point.
+   most four vertices (first, min, max, last: the M4 reduction), grouping
+   bins by their centres rather than splitting them across pixels.
 
    Points are binned in data space: at level L, bin k holds the points with x
    in [k*2^L, (k+1)*2^L). The level is the largest whose bins are no wider
@@ -290,11 +290,11 @@ let[@zero_alloc] build o (s : Series.t) ~lv ~nb =
     dst
   end
 
-(* Per-frame pixel mapping, float-only so it isn't boxed: x px = ox + x * sx,
+(* Per-frame pixel mapping, float-only so it isn't boxed: x px = ox + (x - x0) * sx,
    y px = oy - y * sy. *)
-type map = { mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
+type map = { mutable x0 : float; mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
 
-let pm = { ox = 0.; sx = 0.; oy = 0.; sy = 0. }
+let pm = { x0 = 0.; ox = 0.; sx = 0.; oy = 0.; sy = 0. }
 
 (* Point i, whose y is [y], as a vertex. *)
 let[@inline] raw_y o xs i y =
@@ -305,7 +305,7 @@ let[@inline] raw_y o xs i y =
     Float.Array.unsafe_set o.pts (k + 1) 0.
   end
   else begin
-    Float.Array.unsafe_set o.pts k (pm.ox +. (Column.get xs i *. pm.sx));
+    Float.Array.unsafe_set o.pts k (pm.ox +. ((Column.get xs i -. pm.x0) *. pm.sx));
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (y *. pm.sy))
   end;
   o.n <- o.n + 1
@@ -335,6 +335,10 @@ let extremes o up =
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (a *. pm.sy));
     Float.Array.unsafe_set o.pts (k + 2) col.x;
     Float.Array.unsafe_set o.pts (k + 3) (pm.oy -. (b *. pm.sy));
+    if o.log && acc.alo <= 0. then begin
+      if Float.is_nan a then (Float.Array.unsafe_set o.pts k break; Float.Array.unsafe_set o.pts (k + 1) 0.);
+      if Float.is_nan b then (Float.Array.unsafe_set o.pts (k + 2) break; Float.Array.unsafe_set o.pts (k + 3) 0.)
+    end;
     o.n <- o.n + 2
   end
 
@@ -346,7 +350,13 @@ let column o xs ys (l : level) j j2 a b =
   else begin
     let first = Column.get ys a and last = Column.get ys (b - 1) in
     raw_y o xs a first;
-    if j2 = j + 1 then begin
+    if j = j2 || a <> Array.unsafe_get l.bnd j || b <> Array.unsafe_get l.bnd j2 then begin
+      (* The cache is view-independent. A clipped edge needs its own extrema. *)
+      Series.minmax o.owner a b mm;
+      acc.alo <- mm.lo;
+      acc.ahi <- mm.hi
+    end
+    else if j2 = j + 1 then begin
       acc.alo <- Float.Array.unsafe_get l.lo j;
       acc.ahi <- Float.Array.unsafe_get l.hi j
     end
@@ -366,17 +376,34 @@ let column o xs ys (l : level) j j2 a b =
     raw_y o xs (b - 1) last
   end
 
+(* When adding one to a bin number loses precision, group directly by
+   screen column. An empty bin span tells [column] to query the pyramid. *)
+let direct o xs ys i0 i1 =
+  let a = ref i0 in
+  while !a < i1 do
+    let x = Float.floor (pm.ox +. ((Column.get xs !a -. pm.x0) *. pm.sx)) in
+    let b = ref (!a + 1) in
+    while !b < i1 && pm.ox +. ((Column.get xs !b -. pm.x0) *. pm.sx) < x +. 1. do incr b done;
+    col.x <- x +. 0.5;
+    column o xs ys o.spare 0 0 !a !b;
+    a := !b
+  done
+
 let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- false;
   o.reused <- 0;
   let len = Series.length s in
-  if len > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0 then begin
+  let width = (v.x1 -. v.x0) /. r.width in
+  if len > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0
+     && Float.is_finite width && width > 0. && Float.is_finite (r.width /. (v.x1 -. v.x0))
+     && Float.abs r.left < 0x1p51 then begin
     let xs = Series.unsafe_xs s and ys = Series.unsafe_ys s in
     pm.sx <- r.width /. (v.x1 -. v.x0);
     pm.sy <- r.height /. (v.y1 -. v.y0);
-    pm.ox <- r.left -. (v.x0 *. pm.sx);
+    pm.x0 <- v.x0;
+    pm.ox <- r.left;
     pm.oy <- r.top +. (v.y1 *. pm.sy);
     let i0 = Series.lower_bound s (Float_u.of_float v.x0) 0 len in
     let i1 = Series.upper_bound s (Float_u.of_float v.x1) i0 len in
@@ -398,7 +425,7 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
           Float.Array.unsafe_set pts (k + 1) 0.
         end
         else begin
-          Float.Array.unsafe_set pts k (pm.ox +. (Column.get xs i *. pm.sx));
+          Float.Array.unsafe_set pts k (pm.ox +. ((Column.get xs i -. pm.x0) *. pm.sx));
           Float.Array.unsafe_set pts (k + 1) (pm.oy -. (y *. pm.sy))
         end;
         incr n
@@ -414,34 +441,37 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
         o.owner <- s;
         o.org <- Series.origin s
       end;
-      let lv = level_of (Float_u.of_float ((v.x1 -. v.x0) /. r.width)) in
+      if i0 > 0 then raw o xs ys (i0 - 1);
+      let lv = level_of (Float_u.of_float width) in
       let w = Float.ldexp 1. lv in
       let ka = Float.floor (v.x0 /. w) in
-      let nb = int_of_float (Float.floor (v.x1 /. w) -. ka) + 1 in
-      key.bka <- ka;
-      let l = build o s ~lv ~nb in
-      let bnd = l.bnd in
-      let first_i = Array.unsafe_get bnd 0 and last_i = Array.unsafe_get bnd nb in
-      if first_i > 0 then raw o xs ys (first_i - 1);
-      (* Bins are one or two to a pixel column: draw each column's bins as
-         one, the column being the one holding the bin's centre. *)
-      let ws = w *. pm.sx and c0 = pm.ox +. ((ka +. 0.5) *. w *. pm.sx) in
-      cur.j <- 0;
-      while cur.j < nb do
-        let j = cur.j in
-        let a = Array.unsafe_get bnd j in
-        if Array.unsafe_get bnd (j + 1) = a then cur.j <- j + 1
-        else begin
-          let x = Float.floor (c0 +. (float_of_int j *. ws)) in
-          let e = x +. 1. in
-          cur.j2 <- j + 1;
-          while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
-          col.x <- x +. 0.5;
-          column o xs ys l j cur.j2 a (Array.unsafe_get bnd cur.j2);
-          cur.j <- cur.j2
-        end
-      done;
-      if last_i < len then raw o xs ys last_i
+      let kb = Float.floor (v.x1 /. w) in
+      if not (ka > -0x1p52 && kb < 0x1p52) then direct o xs ys i0 i1
+      else begin
+        let nb = int_of_float (kb -. ka) + 1 in
+        key.bka <- ka;
+        let l = build o s ~lv ~nb in
+        let bnd = l.bnd in
+        (* Bins are one or two to a pixel column: draw each column's bins as
+           one, the column being the one holding the bin's centre. *)
+        let ws = w *. pm.sx and c0 = pm.ox +. ((((ka +. 0.5) *. w) -. pm.x0) *. pm.sx) in
+        cur.j <- 0;
+        while cur.j < nb do
+          let j = cur.j in
+          let a = Array.unsafe_get bnd j in
+          if Array.unsafe_get bnd (j + 1) = a then cur.j <- j + 1
+          else begin
+            let x = Float.floor (c0 +. (float_of_int j *. ws)) in
+            let e = x +. 1. in
+            cur.j2 <- j + 1;
+            while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
+            col.x <- x +. 0.5;
+            column o xs ys l j cur.j2 (Int.max i0 a) (Int.min i1 (Array.unsafe_get bnd cur.j2));
+            cur.j <- cur.j2
+          end
+        done;
+      end;
+      if i1 < len then raw o xs ys i1
     end
   end
 
@@ -475,6 +505,7 @@ let[@inline] vert o x y =
   end
 
 let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o =
+  if group <= 0 || group land (group - 1) <> 0 then invalid_arg "Lod.compute_grouped: group";
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- group > 1;
@@ -488,10 +519,13 @@ let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~gr
     gq.oy <- r.top +. (v.y1 *. gq.sy);
     let k = ref 0 in
     while 1 lsl !k < group do incr k done;
-    let k = !k and g = Int.max 1 group in
-    (* One group beyond each edge so the line runs off the plot. *)
-    let i0 = Int.max 0 (int_of_float (Float.floor v.x0) - g) in
-    let i1 = Int.min (len - 1) (int_of_float (Float.ceil v.x1) + g) in
+    let k = !k and g = group in
+    (* Only the phase matters. A nonpositive offset keeps i + origin in range. *)
+    let origin = -((-origin) land (g - 1)) in
+    (* Include a group beyond each edge, clipping before converting to int. *)
+    let left = Float.floor v.x0 -. float_of_int g and right = Float.ceil v.x1 +. float_of_int g in
+    let i0 = if left >= float_of_int len then len else if left <= 0. then 0 else int_of_float left in
+    let i1 = if right < 0. then -1 else if right >= float_of_int len then len - 1 else int_of_float right in
     if i0 <= i1 then begin
       o.visible <- i1 - i0 + 1;
       let j0 = (i0 + origin) asr k and j1 = (i1 + origin) asr k in
@@ -499,8 +533,8 @@ let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~gr
       if need > Float.Array.length o.pts then o.pts <- Grow.floats (need + (need / 2));
       for j = j0 to j1 do
         let start = (j lsl k) - origin in
-        let first = Int.max 0 start and last = Int.min (len - 1) (start + g - 1) in
-        let cx = gq.ox +. ((float_of_int (first + last) *. 0.5) *. gq.sx) in
+        let first = Int.max 0 start and last = if start > len - g then len - 1 else start + g - 1 in
+        let cx = gq.ox +. (((float_of_int first +. float_of_int last) *. 0.5) *. gq.sx) in
         if g = 1 then begin
           let y = Column.get ys first in
           if y = y then vert o cx y else gap o

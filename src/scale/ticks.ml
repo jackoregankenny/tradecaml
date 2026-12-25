@@ -5,6 +5,8 @@
 
 let[@inline] nice_step raw =
   if not (raw > 0.) then 1.
+  else if raw <= 1e-323 then raw
+  else if raw > 1e308 then Float.max_float
   else
     let b = 10. ** Float.floor (log10 raw) in
     let f = raw /. b in
@@ -12,27 +14,41 @@ let[@inline] nice_step raw =
     *. b
 
 let decimals_for step =
-  if step >= 1. then 0 else Int.max 0 (int_of_float (Float.ceil (-.log10 step -. 1e-9)))
+  if not (step > 0. && step < 1.) then 0 else Int.max 0 (int_of_float (Float.ceil (-.log10 step -. 1e-9)))
 
 type numeric = { step : float; decimals : int; values : float array }
 
 let numeric ~lo ~hi ~count =
-  let step = nice_step ((hi -. lo) /. float_of_int (Int.max 1 count)) in
-  let first = Float.ceil (lo /. step) in
-  let last = Float.floor (hi /. step) in
-  let n = Int.max 0 (int_of_float (last -. first) + 1) in
-  let n = Int.min n 1000 in
-  { step; decimals = decimals_for step;
-    values = Array.init n (fun i -> (first +. float_of_int i) *. step) }
+  if not (Float.is_finite lo && Float.is_finite hi && lo <= hi) then
+    { step = nan; decimals = 0; values = [||] }
+  else begin
+    let count = float_of_int (Int.max 1 (Int.min 1000 count)) in
+    let span = hi -. lo in
+    let raw = if Float.is_finite span then span /. count else (hi /. count) -. (lo /. count) in
+    let step = nice_step (if raw = 0. then span else raw) in
+    let first = Float.ceil (lo /. step) and last = Float.floor (hi /. step) in
+    (* Bound the difference before conversion. Near the precision limit,
+       adjacent multiples can round to the same tick or outside the view. *)
+    let n = int_of_float (Float.min 1000. (Float.max 0. (last -. first +. 1.))) in
+    let values = Array.make n 0. and used = ref 0 in
+    for i = 0 to n - 1 do
+      let x = (first +. float_of_int i) *. step in
+      if x >= lo && x <= hi && (!used = 0 || values.(!used - 1) < x) then begin
+        values.(!used) <- x;
+        incr used
+      end
+    done;
+    { step; decimals = decimals_for step; values = if !used = n then values else Array.sub values 0 !used }
+  end
 
 (* Log scale: positions evenly spaced in log space, each rounded to a nice
    value near the local step, so labels stay round and spacing stays even on
    screen. [lo] and [hi] are prices (> 0). *)
 let log ~lo ~hi ~count =
-  if not (lo > 0. && hi > lo) then { step = nan; decimals = 0; values = [||] }
+  if not (lo > 0. && hi > lo && Float.is_finite hi) then { step = nan; decimals = 0; values = [||] }
   else begin
     let a = Stdlib.log lo and b = Stdlib.log hi in
-    let n = Int.max 2 count in
+    let n = Int.max 2 (Int.min 999 count) in
     let d = (b -. a) /. float_of_int n in
     let acc = ref [] and decimals = ref 0 and last = ref neg_infinity in
     for k = 0 to n do
@@ -78,7 +94,13 @@ let civil_of_days z =
   ((if m <= 2 then y + 1 else y), m, d)
 
 let day = 86400.
-let days_of_time t = int_of_float (Float.floor (t /. day))
+(* Keep whole seconds exact and leave headroom for the civil-date offsets
+   on 32-bit ints. Validate before any float-to-int conversion or loop. *)
+let valid_time t = Float.abs t <= 1e9 *. day
+
+let days_of_time t =
+  if not (valid_time t) then invalid_arg "Ticks: time outside calendar range";
+  int_of_float (Float.floor (t /. day))
 let time_of_days d = float_of_int d *. day
 
 let days_in_month y m =
@@ -116,10 +138,11 @@ let approx_seconds = function
   | Months m -> float_of_int m *. 30.44 *. day
   | Years y -> float_of_int y *. 365.25 *. day
 
-let choose_unit ~px_per_sec ~min_px =
+let choose_unit ~span ~px_per_sec ~min_px =
   let rec go i =
     if i >= Array.length candidates - 1 then candidates.(i)
-    else if approx_seconds candidates.(i) *. px_per_sec >= min_px then candidates.(i)
+    else if approx_seconds candidates.(i) >= span /. 10000.
+            && approx_seconds candidates.(i) *. px_per_sec >= min_px then candidates.(i)
     else go (i + 1)
   in
   go 0
@@ -144,6 +167,7 @@ let label_for ~unit_ t =
 
 (* Every tick of [unit_] in [x0, x1], in time order. *)
 let ticks_of_unit ~unit_ ~x0 ~x1 =
+  if not (valid_time x0 && valid_time x1) then invalid_arg "Ticks: time outside calendar range";
   let acc = ref [] in
   let add t = if t >= x0 && t <= x1 then acc := label_for ~unit_ t :: !acc in
   (match unit_ with
@@ -182,7 +206,14 @@ let ticks_of_unit ~unit_ ~x0 ~x1 =
   List.rev !acc
 
 let time ~x0 ~x1 ~px_per_sec ~min_px =
-  Array.of_list (ticks_of_unit ~unit_:(choose_unit ~px_per_sec ~min_px) ~x0 ~x1)
+  let unit_ = choose_unit ~span:(x1 -. x0) ~px_per_sec ~min_px in
+  (* Calendar units have variable lengths. Check the actual spacing too. *)
+  let last = ref neg_infinity in
+  let spaced tick =
+    if (tick.t -. !last) *. px_per_sec < min_px then false
+    else (last := tick.t; true)
+  in
+  Array.of_list (List.filter spaced (ticks_of_unit ~unit_ ~x0 ~x1))
 
 (* Label for a bar at time [t] standing in for a tick of [weight]: the bar's
    own year, month, day or time of day. *)
@@ -201,21 +232,25 @@ let label_at ~unit_ ~weight t =
       | _ -> pad2 hh ^ ":" ^ pad2 mm)
 
 let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
+  if i0 < 0 then invalid_arg "Ticks.bars: negative index";
   if i1 <= i0 || not (px_per_bar > 0.) then [||]
   else begin
     (* Typical bar interval: the median of a few sampled gaps, so session
        breaks don't make the bars look longer than they are. *)
     let samples = Int.min 15 (i1 - i0) in
+    let span = i1 - i0 - 1 and divisor = Int.max 1 (samples - 1) in
     let gaps =
       Array.init samples (fun s ->
-          let i = i0 + (s * (i1 - i0 - 1) / Int.max 1 (samples - 1)) in
+          (* Divide before multiplying so the sample stays in [i0, i1). *)
+          let i = i0 + (s * (span / divisor)) + (s * (span mod divisor) / divisor) in
           time (i + 1) -. time i)
     in
     Array.sort Float.compare gaps;
     let interval = gaps.(samples / 2) in
     if not (interval > 0.) then [||]
     else begin
-      let unit_ = choose_unit ~px_per_sec:(px_per_bar /. interval) ~min_px in
+      let x0 = time i0 and x1 = time i1 in
+      let unit_ = choose_unit ~span:(x1 -. x0) ~px_per_sec:(px_per_bar /. interval) ~min_px in
       let kept = ref [] in
       List.iter
         (fun (k : time_tick) ->
@@ -230,7 +265,7 @@ let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
                 if tick.weight > prev.weight then kept := tick :: rest
             | _ -> kept := tick :: !kept
           end)
-        (ticks_of_unit ~unit_ ~x0:(time i0) ~x1:(time i1));
+        (ticks_of_unit ~unit_ ~x0 ~x1);
       Array.of_list (List.rev !kept)
     end
   end
