@@ -1,9 +1,10 @@
 (** Level-of-detail polyline extraction (M4).
 
-    Reduces the visible part of a series to at most four vertices per pixel
-    column (first, min, max, last), which renders identically to drawing every
-    point. Points are binned in data space at power-of-two widths no wider
-    than a pixel, so panning is shimmer-free and bins are cached per width:
+    Reduces the visible part of a series to at most four vertices per group
+    (first, min, max, last), plus one neighbour at each edge. Groups combine
+    bins whose centres fall in the same pixel. A bin straddling a pixel edge
+    can therefore move an extremum to the adjacent pixel. Bins have power-of-two
+    widths no wider than a pixel and are cached per width:
     panning only computes the bins scrolling into view, zooming reuses them
     until the width changes level (and then merges pairs of the finer level's
     bins), and appends only recompute the bins they touch. *)
