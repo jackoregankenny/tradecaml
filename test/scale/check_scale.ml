@@ -43,3 +43,12 @@ let () =
     let hi = lo +. Float.ldexp (Float.abs lo) (Random.int 65 - 55) in
     check lo hi (1 + Random.int 50)
   done
+
+let () =
+  let invalid f = match f () with exception Invalid_argument _ -> () | _ -> assert false in
+  List.iter (fun t ->
+      invalid (fun () -> Ticks.format_time ~with_time:true t);
+      invalid (fun () -> Ticks.time ~x0:t ~x1:t ~px_per_sec:1. ~min_px:1.))
+    [nan; infinity; neg_infinity; 1e20; -1e20];
+  let wide = Ticks.time ~x0:0. ~x1:1e10 ~px_per_sec:1. ~min_px:1. in
+  assert (Array.length wide > 0 && Array.length wide < 20000)

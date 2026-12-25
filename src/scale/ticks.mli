@@ -1,5 +1,8 @@
 (** Axis ticks: "nice" numeric steps and calendar-aware time steps.
-    Times are seconds since the Unix epoch, in UTC. *)
+    Times are seconds since the Unix epoch, in UTC. Calendar labels and tick
+    generation raise [Invalid_argument] for nonfinite dates or endpoints
+    more than a billion days from the epoch. Very wide windows use coarser
+    calendar units to bound the number of candidates. *)
 
 val nice_step : float -> float
 (** Round a positive step up, saturating at [Float.max_float]. Nonpositive
