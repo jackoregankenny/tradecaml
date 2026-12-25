@@ -476,5 +476,22 @@ let () =
   check "inner extension suppresses short key and lets sibling through" (names [ "inner" ] = [ "top"; "chart" ])
 
 let () =
+  let km = Keymap.create ~timeout:1. () in
+  let r = Command.create ~keymap:km () in
+  let register ?scope chords title =
+    Command.register r (Command.make ?scope ~chords ~title "test" ignore)
+  in
+  register [ k "a" ] "original";
+  let rejected f = match f () with () -> false | exception Invalid_argument _ -> true in
+  check "reject partial registration" (rejected (fun () -> register [ k "b"; [] ] "replacement"));
+  check "failed registration keeps command and keys"
+    (match Command.search r "test" with
+     | [| { command = { title = "original"; _ }; keys = [ seq ]; _ } |] -> Keymap.equal seq (k "a")
+     | _ -> false);
+  check "reject invalid scope" (rejected (fun () -> register ~scope:"*" [ k "b" ] "bad"));
+  check "failed scope keeps keys" (Keymap.feed km ~scope:[] ~now:0. (key "a") = Fired "test");
+  check "reject line breaks in names" (rejected (fun () -> Command.register r (Command.make "bad\nname" ignore)))
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"

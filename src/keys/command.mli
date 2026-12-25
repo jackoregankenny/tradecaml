@@ -70,7 +70,9 @@ val create : ?keymap:Keymap.t -> ?symbols:(string -> limit:int -> string array) 
 
 val register : registry -> t -> unit
 (** Replaces a command of the same name.
-    @raise Invalid_argument for a name that is empty or has whitespace. *)
+    @raise Invalid_argument for an empty name, whitespace in the name, an
+    empty key sequence or an invalid binding scope. On failure the
+    previous registration and its keys are unchanged. *)
 
 val unregister : registry -> string -> unit
 
