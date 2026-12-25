@@ -1,0 +1,137 @@
+open Engine
+open Market
+open Colstore
+
+let append b time =
+  Bars.append b ~time ~open_:10. ~high:11. ~low:9. ~close:10. ~volume:3.
+
+let rects a n b m =
+  assert (n = m);
+  for i = 0 to Candles.stride * n - 1 do
+    assert (Float.equal (Float.Array.get a i) (Float.Array.get b i))
+  done
+
+let frames () =
+  let rng = Random.State.make [| 921 |] in
+  let candles = Candles.out () and sessions = Sessions.out () and profile = Profile.out () in
+  let derived = Style.derived () in
+  let r = Scale.View.{ left = 0.; top = 0.; width = 300.; height = 200. } in
+  let v = Scale.View.{ x0 = -0.5; x1 = 1.; y0 = -20.; y1 = 20. } in
+  let check b =
+    let n = Bars.length b and org = Bars.origin b in
+    v.x0 <- float_of_int (Random.State.int rng (n / 2 + 1)) -. 0.5;
+    v.x1 <- float_of_int n +. 0.5;
+    let min_px = float_of_int (1 + Random.State.int rng 40) in
+    let draw o = Candles.compute b v ~price:r ~volume:r ~min_px ~wick:1. o in
+    let fresh = Candles.out () in
+    draw candles;
+    draw fresh;
+    let count o = Candles.candle_rects o + Candles.volume_rects o in
+    rects (Candles.rects candles) (count candles) (Candles.rects fresh) (count fresh);
+    let g = Candles.group candles and s = Style.closes derived b in
+    assert (Series.length s = n && g = Candles.group fresh);
+    for i = 0 to n - 1 do
+      assert (Series.y s i = Bars.close b i);
+      let a = ((i + org) land (-g)) - org in
+      let z = Int.min n (a + g) and a = Int.max 0 a in
+      let lo = ref infinity and hi = ref neg_infinity and vol = ref 0. in
+      for j = a to z - 1 do
+        lo := Float.min !lo (Bars.low b j);
+        hi := Float.max !hi (Bars.high b j);
+        vol := !vol +. Bars.volume b j
+      done;
+      assert (Candles.group_low candles i = !lo && Candles.group_high candles i = !hi);
+      assert (Candles.group_open candles i = Bars.open_ b a && Candles.group_close candles i = Bars.close b (z - 1));
+      assert (Candles.group_volume candles i = !vol)
+    done;
+    let mode = if Random.State.bool rng then Sessions.Volume else Sessions.Tpo in
+    let draw o = Sessions.compute b v r ~mode ~log:false ~row_px:10. ~min_px:1. ~line:1. o in
+    let fresh = Sessions.out () in
+    draw sessions;
+    draw fresh;
+    rects (Sessions.rects sessions) (Sessions.length sessions) (Sessions.rects fresh) (Sessions.length fresh);
+    let draw o = Profile.compute b v r ~log:false ~row_px:10. ~width:80. ~line:1. o in
+    let fresh = Profile.out () in
+    draw profile;
+    draw fresh;
+    for k = -12 to 12 do
+      List.iter (fun row -> assert (Float.abs (row fresh k -. row profile k) < 1e-8)) Profile.[ row_up; row_down ]
+    done
+  in
+  let b = Bars.create () and other = Bars.create () in
+  check b;
+  let start = 2_200_000_000. in
+  append b start;
+  check b;
+  Bars.append other ~time:start ~open_:2. ~high:2. ~low:2. ~close:2. ~volume:5.;
+  check other;
+  check b;
+  for i = 1 to 380 do
+    let p = float_of_int (Random.State.int rng 31 - 15) in
+    (match Random.State.int rng 5 with
+    | 0 -> Bars.tick b ~price:p ~volume:1.
+    | 1 ->
+        let older = Bars.create () in
+        append older (Bars.first_time b -. 3600.);
+        Bars.prepend b older
+    | 2 -> Bars.set b (Random.State.int rng (Bars.length b)) ~open_:p ~high:p ~low:p ~close:p ~volume:0.
+    | _ -> append b (Bars.last_time b +. 3600.));
+    if i > 65 && Random.State.bool rng then check b
+  done;
+  check b
+
+let () = frames ()
+
+(* Forming prices are observations, even if a later tick undoes the
+   movement. Replay them as successive closes with only the new volume. *)
+let brick_frames () =
+  let rng = Random.State.make [| 111 |] in
+  let b = Bars.create () and replay = Bars.create () in
+  let make kind = Bricks.create ~box:2. kind in
+  let machines = List.map make Bricks.[ Renko; Kagi; Point_figure; Line_break ] in
+  let check () =
+    List.iter (fun t ->
+      let kind = Bricks.kind t in
+      let fresh = make kind in
+      Bricks.sync fresh (if kind = Line_break then b else replay);
+      Bricks.sync t b;
+      let a = Bricks.bars t and z = Bricks.bars fresh in
+      assert (Bars.length a = Bars.length z);
+      for j = 0 to Bars.length a - 1 do
+        List.iter (fun get -> assert (get a j = get z j)) Bars.[ open_; high; low; close; volume ];
+        if kind = Kagi then begin
+          assert (Bricks.thick t j = Bricks.thick fresh j);
+          assert (Float.equal (Bricks.switch t j) (Bricks.switch fresh j))
+        end
+      done) machines
+  in
+  check ();
+  let last = ref (-1) and volume = ref 0. in
+  for i = 0 to 99 do
+    let p = float_of_int (Random.State.int rng 19 - 9) in
+    if i = 0 || Random.State.bool rng then append b (float_of_int i);
+    Bars.tick b ~price:p ~volume:2.;
+    if Random.State.bool rng || i = 99 then begin
+      for j = Int.max 0 !last to Bars.length b - 1 do
+        let close = Bars.close b j and time = float_of_int (Bars.length replay) in
+        let dv = Bars.volume b j -. (if j = !last then !volume else 0.) in
+        Bars.append replay ~time ~open_:close ~high:close ~low:close ~close ~volume:dv
+      done;
+      last := Bars.length b - 1;
+      volume := Bars.volume b !last;
+      check ()
+    end
+  done;
+  Bars.set b 0 ~open_:2. ~high:2. ~low:2. ~close:2. ~volume:4.;
+  let older = Bars.create () in
+  append older (-1.);
+  Bars.prepend b older;
+  List.iter (fun t ->
+    let fresh = make (Bricks.kind t) in
+    Bricks.sync fresh b;
+    Bricks.sync t b;
+    let a = Bricks.bars t and z = Bricks.bars fresh in
+    assert (Bars.length a = Bars.length z);
+    for i = 0 to Bars.length a - 1 do assert (Bars.close a i = Bars.close z i) done) machines
+
+let () = brick_frames ()
