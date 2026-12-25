@@ -64,11 +64,13 @@ val range : unit -> range
 
 val minmax : t -> int -> int -> range -> unit
 (** [minmax t i j r] sets [r] to the extrema of y over indices [\[i, j)],
-    skipping NaN. Empty ranges give [lo = infinity], [hi = neg_infinity]. *)
+    clipped to the series, skipping NaN. Empty ranges give [lo = infinity], [hi = neg_infinity]. *)
 
 val minmax_group : t -> int -> int -> range -> unit
 (** [minmax_group t i bits r] is [minmax t i (i + 2^bits) r], in one read
-    when the range is aligned with the series' pyramid. *)
+    when the range is aligned with the series' pyramid. The upper endpoint
+    is clipped before addition. Raises [Invalid_argument] unless [2^bits]
+    is a representable positive int. *)
 
 val lower_bound : t -> float# -> int -> int -> int
 (** First index in [\[lo, hi)] with x >= v, or [hi]. [v] is unboxed so
