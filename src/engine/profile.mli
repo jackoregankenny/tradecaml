@@ -60,7 +60,8 @@ val va : va
 
 val value_area : Float.Array.t -> Float.Array.t -> int -> unit
 (** [value_area u d n]: POC and 70% value area of rows [\[0, n)] whose
-    sizes are [u.(k) +. d.(k)], into {!va}. *)
+    sizes are [u.(k) +. d.(k)], into {!va}.
+    @raise Invalid_argument if [n] is negative or exceeds either length. *)
 
 val kind_separator : float
 

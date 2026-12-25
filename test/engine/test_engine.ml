@@ -354,3 +354,15 @@ let () =
   List.iter (fun (t,i) ->
     invalid (fun () -> Bricks.thick t i);
     invalid (fun () -> Bricks.switch t i)) [t,-1; t,1; other,0]
+
+let () =
+  let u = Float.Array.make 3 2. and d = Float.Array.make 3 0. in
+  List.iter (fun n -> invalid (fun () -> Profile.value_area u d n)) [-1; 4; max_int];
+  invalid (fun () -> Profile.value_area u (Float.Array.create 0) 1);
+  Profile.value_area u d 0;
+  assert (Profile.va.poc = -1);
+  Profile.value_area u d 3;
+  assert (Profile.va.lo = 0 && Profile.va.hi = 2);
+  Float.Array.set u 1 nan;
+  Profile.value_area u d 3;
+  assert (Profile.va.lo = 0 && Profile.va.hi <= 2)
