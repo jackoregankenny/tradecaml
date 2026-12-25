@@ -232,7 +232,9 @@ let convert (a : arg) w : (Value.t, string) result =
   | Text -> Ok (Value.Text w)
   | Int -> need "an integer" (Option.map (fun i -> Value.Int i) (int_of w))
   | Float -> need "a number" (Option.map (fun f -> Value.Float f) (float_of w))
-  | Choice cs -> need ("one of " ^ String.concat ", " (Array.to_list cs)) (Option.map (fun c -> Value.Choice c) (Array.find_opt same cs))
+  | Choice cs ->
+      let choice = if Array.exists (String.equal w) cs then Some w else Array.find_opt same cs in
+      need ("one of " ^ String.concat ", " (Array.to_list cs)) (Option.map (fun c -> Value.Choice c) choice)
   | Word k -> need k.what (if k.valid w then Some (Value.Word w) else None)
 
 (* One value per argument: from its word, or its default. *)
