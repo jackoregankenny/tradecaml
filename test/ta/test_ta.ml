@@ -65,3 +65,48 @@ let incremental () =
   check b
 
 let () = incremental ()
+
+(* A warm-up beyond n means no output is defined. Start after a valid prefix
+   so even an implementation that wraps the seed reads reserved positions. *)
+let large_first () =
+  let src = Column.create () and dst = Column.create () in
+  let n = 20 in
+  Column.reserve src n;
+  Column.reserve dst n;
+  for i = 0 to n - 1 do Column.set src i (float_of_int i) done;
+  let rng = Random.State.make [| 81 |] in
+  for _ = 1 to 60 do
+    let p = 3 + Random.State.int rng 8 and first = max_int - Random.State.int rng 2 in
+    let from = p + Random.State.int rng 5 in
+    List.iter (fun kernel ->
+      for i = 0 to n - 1 do Column.set dst i 42. done;
+      kernel ~src ~dst ~first ~p ~from ~n;
+      for i = 0 to n - 1 do
+        let x = Column.get dst i in
+        assert (if i < from then x = 42. else Float.is_nan x)
+      done)
+      Kernel.[ sma; ema; rma; wma; stdev; highest; lowest ]
+  done
+
+let () = large_first ()
+
+let invalid f =
+  match f () with exception Invalid_argument _ -> () | _ -> failwith "expected Invalid_argument"
+
+let () =
+  let src = Column.create () and dst = Column.create () in
+  Column.reserve src 1;
+  Column.reserve dst 1;
+  Column.set src 0 7.;
+  List.iter (fun kernel ->
+    let call first p from n = kernel ~src ~dst ~first ~p ~from ~n in
+    call 0 1 0 0;
+    call 1 max_int 0 1;
+    assert (Float.is_nan (Column.get dst 0));
+    List.iter (fun (a,p,i,n) -> invalid (fun () -> call a p i n))
+      [0,0,0,1; 0,min_int,0,1; -1,1,0,1; 0,1,-1,1; 0,1,1,0]) windows;
+  Kernel.change ~src ~dst ~first:1 ~lag:max_int ~from:0 ~n:1;
+  assert (Float.is_nan (Column.get dst 0));
+  invalid (fun () -> Kernel.change ~src ~dst ~first:0 ~lag:(-1) ~from:0 ~n:1);
+  invalid (fun () -> Kernel.cumsum ~src ~dst ~first:(-1) ~from:0 ~n:1);
+  invalid (fun () -> Kernel.true_range ~high:src ~low:src ~close:src ~dst ~from:(-1) ~n:1)

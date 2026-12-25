@@ -18,7 +18,10 @@
     O(1) per kernel after an O(p) warm start. All are [[@zero_alloc]].
 
     Columns must be reserved up to [n] ({!Column.reserve}). [src] and
-    [dst] must be different columns. *)
+    [dst] must be different columns. A warm-up beyond the input fills
+    the requested range with [nan], even if the seed would exceed [max_int].
+    @raise Invalid_argument unless [0 <= from <= n], [first >= 0],
+    [lag >= 0] and [p >= 1] where applicable. *)
 
 val sma : src:Column.t -> dst:Column.t -> first:int -> p:int -> from:int -> n:int -> unit
 (** Simple moving average of the last [p] values. Defined from
