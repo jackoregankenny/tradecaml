@@ -1,0 +1,100 @@
+open Market
+
+let append b time p =
+  Bars.append b ~time ~open_:p ~high:p ~low:p ~close:p ~volume:1.
+
+let edit_ring () =
+  let b = Bars.create () and rng = Random.State.make [| 721 |] in
+  append b 0. 1.;
+  let v = ref (Bars.version b) and edited = ref [] in
+  let check () =
+    let want = if Bars.version b - !v > 64 then 0 else List.fold_left Int.min max_int !edited in
+    assert (Bars.min_edit_since b !v = want);
+    v := Bars.version b;
+    edited := [];
+    assert (Bars.min_edit_since b !v = max_int)
+  in
+  for i = 1 to 900 do
+    let n = Bars.length b and p = float_of_int i in
+    (match Random.State.int rng 4 with
+    | 0 -> append b p p; edited := n :: !edited
+    | 1 -> Bars.tick b ~price:p ~volume:1.; edited := (n - 1) :: !edited
+    | 2 ->
+        let j = Random.State.int rng n in
+        Bars.set b j ~open_:p ~high:p ~low:p ~close:p ~volume:0.;
+        edited := j :: !edited
+    | _ ->
+        let older = Bars.create () in
+        append older (-.p) p;
+        Bars.prepend b older;
+        edited := List.map succ !edited);
+    if Random.State.int rng 30 = 0 then check ()
+  done;
+  check ();
+  for _ = 1 to 64 do Bars.tick b ~price:1. ~volume:1. done;
+  assert (Bars.min_edit_since b !v = Bars.length b - 1);
+  Bars.tick b ~price:1. ~volume:1.;
+  assert (Bars.min_edit_since b !v = 0)
+
+let () = edit_ring ()
+
+(* Keep the grid and the initial walls fixed for byte-for-byte comparisons.
+   Across prepends walls have their own seed, so reduce the raw columns
+   independently and compare every merged group instead. *)
+let book_frames () =
+  let rng = Random.State.make [| 781 |] and book = Book.create () in
+  let b = Bars.create () in
+  append b 0. (-10.);
+  append b 1. 10.;
+  let check () =
+    Book.sync book b;
+    let n = Bars.length b and org = Bars.origin b in
+    assert (Book.length book = n && Book.origin book = org);
+    if org = 0 then begin
+      let fresh = Book.create () in
+      Book.sync fresh b;
+      for i = 0 to n - 1 do
+        let read t =
+          let bytes, off = Book.column t ~k:0 ~j:i in
+          Bytes.sub_string bytes off (Book.rows t)
+        in
+        assert (read fresh = read book);
+        for m = 0 to Book.trades_per - 1 do
+          assert (Book.trade_price fresh i m = Book.trade_price book i m);
+          assert (Book.trade_size fresh i m = Book.trade_size book i m);
+          assert (Book.trade_buy fresh i m = Book.trade_buy book i m)
+        done
+      done
+    end;
+    let k = 1 + Random.State.int rng 5 in
+    Book.prepare book k;
+    let a, z = Book.entries book k in
+    assert (a = org asr k && z = ((org + n - 1) asr k) + 1);
+    for j = a to z - 1 do
+      let bytes, off = Book.column book ~k ~j in
+      let expected = Bytes.make (Book.rows book) '\000' in
+      for p = Int.max org (j lsl k) to Int.min (org + n) ((j + 1) lsl k) - 1 do
+        let col, start = Book.column book ~k:0 ~j:p in
+        Bytes.iteri (fun r x -> if Bytes.get col (start + r) > x then Bytes.set expected r (Bytes.get col (start + r))) expected
+      done;
+      assert (Bytes.sub bytes off (Book.rows book) = expected)
+    done
+  in
+  check ();
+  for i = 2 to 180 do
+    let p = Random.State.float rng 16. -. 8. in
+    (match Random.State.int rng 4 with
+    | 0 when i > 90 ->
+        let older = Bars.create () in
+        append older (-.float_of_int i) p;
+        Bars.prepend b older
+    | 1 -> Bars.tick b ~price:p ~volume:1.
+    | 2 when Bars.length b > 2 ->
+        let j = 2 + Random.State.int rng (Bars.length b - 2) in
+        Bars.set b j ~open_:p ~high:p ~low:p ~close:p ~volume:3.
+    | _ -> append b (float_of_int i) p);
+    if Random.State.bool rng then check ()
+  done;
+  check ()
+
+let () = book_frames ()
