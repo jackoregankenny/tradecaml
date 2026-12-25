@@ -158,3 +158,20 @@ let drift () =
     sqrt (sum (fun x _ -> let d = x -. mean in d *. d) /. float_of_int p))
 
 let () = drift ()
+
+let missing_windows () =
+  let src = Column.create () and dst = Column.create () and fresh = Column.create () in
+  let n = 12 in
+  List.iter (fun c -> Column.reserve c n) [src; dst; fresh];
+  for i = 0 to n - 1 do Column.set src i (if i = 2 || i = 7 then nan else float_of_int i) done;
+  List.iter (fun f ->
+    List.iter (fun p ->
+      f ~src ~dst ~first:0 ~p ~from:0 ~n;
+      for i = p - 1 to n - 1 do
+        f ~src ~dst:fresh ~first:0 ~p ~from:i ~n:(i + 1);
+        let x = Column.get dst i in
+        assert (near x (Column.get fresh i));
+        assert (Float.is_nan x = ((i >= 2 && i < 2 + p) || (i >= 7 && i < 7 + p)))
+      done) [1; 3]) Kernel.[ sma; wma; stdev; highest; lowest ]
+
+let () = missing_windows ()

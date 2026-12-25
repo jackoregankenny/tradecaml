@@ -20,6 +20,8 @@
     Columns must be reserved up to [n] ({!Column.reserve}). [src] and
     [dst] must be different columns. A warm-up beyond the input fills
     the requested range with [nan], even if the seed would exceed [max_int].
+    For SMA, WMA, standard deviation and extrema, a window containing
+    a NaN gives NaN. Output resumes at the next complete window.
     @raise Invalid_argument unless [0 <= from <= n], [first >= 0],
     [lag >= 0] and [p >= 1] where applicable. *)
 
