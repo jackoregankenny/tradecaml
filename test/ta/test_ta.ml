@@ -175,3 +175,11 @@ let missing_windows () =
       done) [1; 3]) Kernel.[ sma; wma; stdev; highest; lowest ]
 
 let () = missing_windows ()
+
+let () =
+  let src = Column.create () and dst = Column.create () in
+  List.iter (fun c -> Column.reserve c 4) [src; dst];
+  List.iteri (Column.set src) [1.; 2.; 3.; 6.];
+  Kernel.ema ~src ~dst ~first:0 ~p:3 ~from:0 ~n:4;
+  assert (Float.is_nan (Column.get dst 1));
+  assert (Column.get dst 2 = 2. && Column.get dst 3 = 4.)
