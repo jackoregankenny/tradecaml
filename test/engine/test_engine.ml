@@ -320,3 +320,24 @@ let live_bars () =
   assert (Bars.length b = 1 && Bars.close b 0 = 4.)
 
 let () = live_bars ()
+
+let invalid f =
+  match f () with exception Invalid_argument _ -> () | _ -> failwith "expected Invalid_argument"
+
+let () =
+  let o = Candles.out () and b = Gen.bars 50 in
+  invalid (fun () -> Candles.group_open o 0);
+  let r = Scale.View.{ left = 0.; top = 0.; width = 10.; height = 100. } in
+  let v = Scale.View.{ x0 = 0.; x1 = 50.; y0 = 90.; y1 = 110. } in
+  let draw b = Candles.compute b v ~price:r ~volume:r ~min_px:5. ~wick:1. o in
+  draw b;
+  assert (Candles.group o > 1);
+  List.iter (fun f ->
+    invalid (fun () -> f o (-1)); invalid (fun () -> f o 50))
+    Candles.[ group_open; group_high; group_low; group_close; group_volume ];
+  r.width <- 0.;
+  let one = Gen.bars ~p0:2. 1 in
+  draw one;
+  assert (Candles.group_close o 0 = Bars.close one 0);
+  Candles.warm (Bars.create ()) o;
+  invalid (fun () -> Candles.group_close o 0)
