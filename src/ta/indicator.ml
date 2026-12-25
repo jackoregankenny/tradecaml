@@ -221,11 +221,16 @@ let extend_front t b k =
     custom_step t b ~from:a ~n:e;
     let same = ref (e > k) in
     Array.iteri (fun i c -> if not (close_enough was.(i) (Column.get c (e - 1))) then same := false) state;
-    if !same || e >= t.n then e else go e (Int.min t.n (e + step)) (2 * step)
+    if !same || e >= t.n then e
+    else go e (e + Int.min (t.n - e) step) (step + Int.min step (max_int - step))
   in
-  let e = go 0 (Int.min t.n (k + warmup t.spec + 1)) 256 in
+  let warm = warmup t.spec in
+  let e = go 0 (if warm >= t.n - k then t.n else k + warm + 1) 256 in
   Array.iter (fun s -> Series.touched s 0 e) t.outs
 
+(* Front extension reserves k new rows and recomputes batches with
+   0 < e <= t.n. Index each array within its own length in advance.
+   Built-ins read bars [0,n) and earlier state only after its seed. *)
 (* Bars [from, n) on the same bars as before: the per-tick path. *)
 let[@zero_alloc] advance t b ~from ~n =
   for k = 0 to Array.length t.hidden - 1 do

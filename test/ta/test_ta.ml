@@ -110,3 +110,17 @@ let () =
   invalid (fun () -> Kernel.change ~src ~dst ~first:0 ~lag:(-1) ~from:0 ~n:1);
   invalid (fun () -> Kernel.cumsum ~src ~dst ~first:(-1) ~from:0 ~n:1);
   invalid (fun () -> Kernel.true_range ~high:src ~low:src ~close:src ~dst ~from:(-1) ~n:1)
+
+let () =
+  let b = Gen.bars 2 and called = ref 0 in
+  let ind = Indicator.create (Custom {
+    name = "sum"; outputs = [| "sum", Line |]; hidden = 0; overlay = false;
+    range = None; levels = [||]; warmup = max_int;
+    compute = (fun b ~outs ~hidden:_ ~from ~n ->
+      called := n;
+      Kernel.cumsum ~src:(Bars.unsafe_close b) ~dst:outs.(0) ~first:0 ~from ~n)
+  }) in
+  Indicator.update ind b;
+  Bars.prepend b (Gen.bars ~start:0. 1);
+  Indicator.update ind b;
+  assert (!called = 3)
