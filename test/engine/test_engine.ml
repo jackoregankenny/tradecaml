@@ -406,3 +406,15 @@ let () =
   let b = Bars.create () in
   Bars.append b ~time:0. ~open_:1e9 ~low:1e9 ~high:1e9 ~close:1e9 ~volume:1.;
   assert (Sessions.volume_rows b ~step:1. 0 1 = (1_000_000_000, [|1.|]))
+
+let () =
+  List.iter (fun kind ->
+    let t = Bricks.create ~box:1. kind and b = Bars.create () in
+    List.iteri (fun i p ->
+      Bars.append b ~time:(2_200_000_000. +. float_of_int i) ~open_:p ~high:p ~low:p ~close:p ~volume:1.)
+      [2_147_483_646.; infinity; nan; 1e100; 2_147_483_649.];
+    Bricks.sync t b;
+    let out = Bricks.bars t in
+    assert (Bars.length out = (if kind = Renko then 3 else 1));
+    assert (Bars.open_ out 0 = 2_147_483_646. && Bars.last_close out = 2_147_483_649.))
+    Bricks.[ Renko; Point_figure ]
