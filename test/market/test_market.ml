@@ -316,3 +316,19 @@ let () =
   List.iter (fun p ->
     Bars.set b 0 ~open_:p ~high:p ~low:p ~close:p ~volume:0.;
     invalid (fun () -> Footprint.fill fp b 0 ~merge:1)) [nan; infinity; max_float]
+
+let () =
+  let book = Book.create () and b = Bars.create () in
+  for i = 0 to Book.cap - 1 do append b (float_of_int i) 0. done;
+  Book.sync book b;
+  Book.prepare book 3;
+  append b (float_of_int Book.cap) 0.;
+  Book.sync book b;
+  assert (Book.first book = 1);
+  invalid (fun () -> Book.trade_size book 0 0);
+  let bytes, off = Book.column book ~k:3 ~j:0 in
+  for r = 0 to Book.rows book - 1 do
+    let peak = ref 0. in
+    for i = 1 to 7 do peak := Float.max !peak (Book.depth book i r) done;
+    assert (float_of_int (Char.code (Bytes.get bytes (off + r))) /. 255. = !peak)
+  done

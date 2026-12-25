@@ -131,7 +131,7 @@ let level t k =
    [first,n) and reserves six trade fields per physical bar. Merges clamp
    both children to the prepared level below. Public reads check both axes. *)
 (* Bytes and offset of entry [j] (a group number) of level [k]. *)
-let slot t k j =
+let[@inline always] slot t k j =
   let lv = t.levels.(k) in
   let e = j - lv.jbase in
   (lv.chunks.(e / chunk), (e mod chunk) * t.rows)
@@ -339,7 +339,8 @@ let sync t bars =
     same && t.rows > 0 && (t.n < n || e = t.n - 1)
     && not (fits t bars (Int.max t.first (t.n - 1)) n)
   in
-  if (not same) || Bars.origin bars <> t.org || outside || t.rows = 0 || e < t.n - 1 then rebuild t bars
+  if (not same) || Bars.origin bars <> t.org || outside || t.rows = 0 || e < t.n - 1 || n - t.n >= cap
+  then rebuild t bars
   else if e = t.n - 1 && t.n > t.first then begin
     (* The last bar changed: redo it from the checkpoint. *)
     t.n <- t.n - 1;
@@ -351,6 +352,16 @@ let sync t bars =
     generate t bars i;
     if i < t.changed then t.changed <- i
   done;
+  if n - t.first > cap then begin
+    (* Drop expired bars from the first partial group at every zoom.
+       Its new left edge also invalidates the renderer's cached column. *)
+    t.first <- n - cap;
+    t.front <- t.first + t.org;
+    Array.iteri
+      (fun k lv ->
+        if k > 0 then lv.va <- Int.max lv.va (((t.front - 1) asr k) + 1))
+      t.levels
+  end;
   t.n <- n;
   t.owner <- bars;
   t.ver <- Bars.version bars;
