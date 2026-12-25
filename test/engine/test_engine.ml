@@ -366,3 +366,15 @@ let () =
   Float.Array.set u 1 nan;
   Profile.value_area u d 3;
   assert (Profile.va.lo = 0 && Profile.va.hi <= 2)
+
+let () =
+  let h = Histogram.out () and s = Series.indexed () in
+  let r = Scale.View.{ left = 0.; top = 0.; width = 500.; height = 100. } in
+  let v = Scale.View.{ x0 = -0.5; x1 = 499.5; y0 = -1.; y1 = 1. } in
+  let draw group = Histogram.compute s v r ~group ~origin:0 h in
+  List.iter (fun g -> invalid (fun () -> draw g)) [0; -1; 3; max_int];
+  Series.reserve s 500;
+  for i = 0 to 499 do Column.set (Series.unsafe_ys s) i 0.5 done;
+  Series.commit s ~from:0 ~len:500;
+  draw 1;
+  assert (Histogram.length h = 500 && Float.Array.length (Histogram.rects h) >= 500 * Candles.stride)
