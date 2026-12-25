@@ -1,0 +1,5 @@
+; One short program per library: what its README shows, compiled and run by
+; `dune test` so it can't go stale.
+(tests
+ (names lob_example)
+ (libraries tradecaml))

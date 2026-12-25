@@ -33,7 +33,9 @@ Demo URL params: `style` (any style name, e.g. `footprint`, `kagi`), `ind` (comm
 **Cool builds.** `scripts/build.sh`, `scripts/bundle.sh` and `bonsai/build.sh` run
 dune with `taskpolicy -b` (macOS background priority, efficiency cores only) and
 2 jobs, so builds are slower but the laptop stays cool. `JOBS=N` overrides the
-job count. For opam installs, use `OPAMJOBS=1 taskpolicy -b opam install ...`.
+job count. They also take a machine-wide lock, so checkouts never build at once
+and nothing compiles during `scripts/bench.sh <name>`, and from a git worktree
+they use the main checkout's switch ([`scripts/env.sh`](../scripts/env.sh)). For opam installs, use `OPAMJOBS=1 taskpolicy -b opam install ...`.
 
 **pipe2.** On a Mac whose Xcode SDK is newer than the running macOS (here SDK 27,
 macOS 26.6), OCaml's configure enables `pipe2`. The OS doesn't have it, so the

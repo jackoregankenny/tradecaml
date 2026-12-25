@@ -5,8 +5,8 @@
 set -e
 # Background priority + 2 jobs keeps the laptop cool (JOBS=N to override).
 cd "$(dirname "$0")/.."
-eval "$(opam env --switch="$PWD/.oxcaml" --set-switch)"
-taskpolicy -b dune build --root . -j "${JOBS:-2}" --profile release src/js/tradecaml_js.bc.js
+. scripts/env.sh
+cool dune build --root . -j "${JOBS:-2}" --profile release src/js/tradecaml_js.bc.js
 mkdir -p dist
 cp -f _build/default/src/js/tradecaml_js.bc.js dist/tradecaml.js
 chmod u+w dist/tradecaml.js
