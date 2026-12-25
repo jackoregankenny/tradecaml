@@ -41,8 +41,8 @@ type custom = {
   levels : float array;  (** reference lines *)
   warmup : int;
       (** Bars before a recursive value forgets where it started (the
-          longest period is a safe choice); used when history arrives in
-          front. *)
+          longest period is a safe choice), used when history arrives in
+          front. [max_int] requests a full recomputation. *)
   compute : Bars.t -> outs:Column.t array -> hidden:Column.t array -> from:int -> n:int -> unit;
       (** Fill every output and hidden column for bars [\[from, n)]. Columns
           are reserved up to [n]; values before [from] are what this
@@ -62,7 +62,9 @@ type t : value mod non_float
 (** Not [mutable_data]: a {!custom} spec holds a function. *)
 
 val create : spec -> t
-(** @raise Invalid_argument for non-positive periods. *)
+(** @raise Invalid_argument unless periods are in [1, 100000], the Bollinger
+    multiplier is positive and custom settings have at least one output,
+    nonnegative hidden count and nonnegative warm-up. *)
 
 val spec : t -> spec
 
