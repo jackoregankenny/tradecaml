@@ -36,15 +36,26 @@ let[@zero_alloc] blank dst ~start ~from ~n =
   for i = from to Int.min n start - 1 do set dst i nan done;
   Int.max from start
 
+(* Keep sums and the sliding mean near zero: subtract one price before
+   accumulating. This also keeps error in the plain sum from feeding the
+   weighted sum on every slide. *)
+let[@zero_alloc] centered_sum src j p (base : float#) : float# =
+  let s = ref 0. in
+  for m = j - p + 1 to j do
+    s := !s +. (get src m -. Float_u.to_float base)
+  done;
+  Float_u.of_float !s
+
 let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
-    let sum = ref (Float_u.to_float (window_sum src i0 p)) in
-    set dst i0 (!sum /. fp);
+    let base = get src i0 in
+    let sum = ref (Float_u.to_float (centered_sum src i0 p (Float_u.of_float base))) in
+    set dst i0 (base +. (!sum /. fp));
     for i = i0 + 1 to n - 1 do
-      sum := !sum +. get src i -. get src (i - p);
-      set dst i (!sum /. fp)
+      sum := !sum +. (get src i -. get src (i - p));
+      set dst i (base +. (!sum /. fp))
     done
   end
 
@@ -69,18 +80,19 @@ let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
   let denom = fp *. (fp +. 1.) /. 2. in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
+    let base = get src i0 in
     let s = ref 0. and w = ref 0. in
     for m = i0 - p + 1 to i0 do
-      let x = get src m in
+      let x = get src m -. base in
       s := !s +. x;
       w := !w +. (float_of_int (m - i0 + p) *. x)
     done;
-    set dst i0 (!w /. denom);
+    set dst i0 (base +. (!w /. denom));
     for i = i0 + 1 to n - 1 do
-      let x = get src i in
+      let x = get src i -. base in
       w := !w -. !s +. (fp *. x);
-      s := !s +. x -. get src (i - p);
-      set dst i (!w /. denom)
+      s := !s +. x -. (get src (i - p) -. base);
+      set dst i (base +. (!w /. denom))
     done
   end
 
@@ -90,14 +102,16 @@ let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
   if i0 < n then begin
-    let mean = ref (Float_u.to_float (window_sum src i0 p) /. fp) and m2 = ref 0. in
+    let base = get src i0 in
+    let sum = Float_u.to_float (centered_sum src i0 p (Float_u.of_float base)) in
+    let mean = ref (sum /. fp) and m2 = ref 0. in
     for m = i0 - p + 1 to i0 do
-      let d = get src m -. !mean in
+      let d = get src m -. base -. !mean in
       m2 := !m2 +. (d *. d)
     done;
     set dst i0 (sqrt (!m2 /. fp));
     for i = i0 + 1 to n - 1 do
-      let x_in = get src i and x_out = get src (i - p) in
+      let x_in = get src i -. base and x_out = get src (i - p) -. base in
       let old = !mean in
       mean := old +. ((x_in -. x_out) /. fp);
       m2 := Float.max 0. (!m2 +. ((x_in -. x_out) *. (x_in -. !mean +. x_out -. old)));
