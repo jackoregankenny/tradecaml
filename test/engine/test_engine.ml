@@ -135,3 +135,25 @@ let brick_frames () =
     for i = 0 to Bars.length a - 1 do assert (Bars.close a i = Bars.close z i) done) machines
 
 let () = brick_frames ()
+
+let sample_capacity () =
+  List.iter (fun cap ->
+    match Stats.create cap with
+    | exception Invalid_argument _ -> ()
+    | _ -> failwith "accepted a sample ring without a writable slot") [0; -1; min_int];
+  let rng = Random.State.make [| 10 |] in
+  for cap = 1 to 12 do
+    let s = Stats.create cap and samples = ref [] in
+    for _ = 1 to 100 do
+      if Random.State.int rng 12 = 0 then (Stats.clear s; samples := [])
+      else begin
+        let v = Random.State.float rng 100. in
+        Stats.add s v;
+        samples := List.filteri (fun i _ -> i < cap) (v :: !samples)
+      end;
+      assert (Stats.count s = List.length !samples);
+      assert (Stats.count_above s 50. = List.length (List.filter (fun v -> v > 50.) !samples))
+    done
+  done
+
+let () = sample_capacity ()
