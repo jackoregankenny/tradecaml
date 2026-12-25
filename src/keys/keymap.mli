@@ -125,7 +125,8 @@ val cancel : t -> unit
 
 val bindings : t -> scope:string list -> binding list
 (** What is reachable with this scope stack active, inner scopes first: a
-    cheat sheet, or the keys to show beside a command. *)
+    cheat sheet, or the keys to show beside a command. Within a scope
+    the first exact binding wins and hides its extensions. *)
 
 val all : t -> binding list
 (** Every binding in every scope, with its {!origin}: for a settings
