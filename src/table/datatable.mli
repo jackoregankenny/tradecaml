@@ -93,7 +93,7 @@ val view : t -> view
 
 val set_view : t -> view -> unit
 (** Replace the whole view, with one rebuild. Groups come back expanded.
-    @raise Invalid_argument as the setters below do. *)
+    @raise Invalid_argument as the setters below do, leaving the view unchanged. *)
 
 val set_filter : t -> col:int -> Schema.pred option -> unit
 (** @raise Invalid_argument for a predicate that doesn't fit the column. *)

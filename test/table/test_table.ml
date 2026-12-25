@@ -601,12 +601,28 @@ let edit_scroll () =
   D.set_follow t false;
   check "already stopped following" (D.top t = 1)
 
+let invalid_view () =
+  let t = small () in
+  let before = Saved.save t in
+  let v = D.view t in
+  v.aggs.(0) <- Some Sum;
+  check "bad aggregate rejected"
+    (raises (fun () -> D.set_view t { v with groups = [ 1 ]; sort = [ (1, Desc) ]; search = "x" }));
+  check "view unchanged" (Saved.save t = before);
+  let v = D.view t in
+  v.filters.(0) <- Some (Is "TSLA");
+  v.filters.(1) <- Some (Contains "bad");
+  check "bad filter rejected" (raises (fun () -> D.set_view t v) && Saved.save t = before);
+  D.set_num t ~row:0 ~col:1 #10.;
+  check "old placement still valid" (actual t = [ R 0; R 1; R 2; R 3 ])
+
 let () =
   List.iter
     (fun (name, f) ->
       try f (); Printf.printf "ok   %s\n%!" name
       with e -> Printf.printf "FAIL %s: %s\n%!" name (Printexc.to_string e); exit 1)
     [ ("edit_scroll", edit_scroll);
+      ("invalid_view", invalid_view);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
       ("owned growth", owned_growth); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]
