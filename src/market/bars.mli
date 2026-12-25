@@ -25,7 +25,7 @@ val version : t -> int
 val min_edit_since : t -> int -> int
 (** Lowest index appended or edited after version [v], as an index now:
     [max_int] when no existing bar changed, [0] when more than 64 mutations
-    happened. {!prepend} edits no existing bar and isn't reported: compare
+    happened or the version is outside the retained history. {!prepend} edits no existing bar and isn't reported: compare
     {!origin}. *)
 
 val origin : t -> int
@@ -61,7 +61,8 @@ val tick : t -> price:float -> volume:float -> unit
     extend to it, volume accumulates. *)
 
 val price_range : t -> int -> int -> Pyramid.range -> unit
-(** Lowest low and highest high over indices [\[i, j)]. *)
+(** Lowest low and highest high over indices [\[i, j)], clipped to the bars.
+    Empty ranges give [infinity, neg_infinity], as for [volume_range]. *)
 
 val volume_range : t -> int -> int -> Pyramid.range -> unit
 
