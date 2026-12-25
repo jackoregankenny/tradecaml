@@ -493,5 +493,16 @@ let () =
   check "reject line breaks in names" (rejected (fun () -> Command.register r (Command.make "bad\nname" ignore)))
 
 let () =
+  let callback = ref ignore in
+  let symbols _ ~limit:_ = !callback (); [| "BTC"; "BTCEUR" |] in
+  let r = Command.create ~symbols () in
+  Command.register r (Command.make "chart" ~args:[ arg "symbol" Symbol ] ignore);
+  callback := (fun () -> Command.unregister r "chart"; ignore (Command.search r "x"));
+  let c = Command.complete ~limit:1 r "chart bt" in
+  check "nested search leaves symbol highlights intact" (c.values.(0).hits = [| 0; 1 |]);
+  check "completion respects limit" (Array.length c.values = 1);
+  check "unregistered during completion" (Command.search r "chart" = [||])
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
