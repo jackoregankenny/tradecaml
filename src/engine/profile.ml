@@ -293,6 +293,10 @@ let range = Pyramid.range ()
 let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~line o =
   o.n <- 0;
   o.sn <- 0;
+  o.f.total <- 0.;
+  o.poc <- min_int;
+  o.va_lo <- 0;
+  o.va_hi <- -1;
   let n = Bars.length bars in
   let lo = if log then exp v.y0 else v.y0 and hi = if log then exp v.y1 else v.y1 in
   if n > 0 && r.width > 0. && r.height > 0. && v.x1 > v.x0 && hi > lo then begin

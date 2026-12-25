@@ -17,7 +17,8 @@ val compute :
 (** Profile of the bars overlapping the view, as rectangles growing left
     from the right edge of the rect: rows about [row_px] device px tall, the
     busiest [width] px wide, and a POC line [line] px thick across the rect.
-    [log]: the view's y is log price. *)
+    [log]: the view's y is log price. With no visible bars or no usable
+    prices, the total is zero and the value area is empty. *)
 
 (** {2 Output}
 
