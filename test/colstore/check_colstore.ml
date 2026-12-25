@@ -133,3 +133,26 @@ let () =
   assert (r.lo = infinity && r.hi = neg_infinity);
   Series.minmax_group s (-1) 4 r;
   assert (r.lo = 42. && r.hi = 42.)
+
+let () =
+  let s = Series.indexed () in
+  invalid (fun () -> Series.commit s ~from:0 ~len:1);
+  invalid (fun () -> Series.commit s ~from:(-1) ~len:0);
+  invalid (fun () -> Series.touched s (-1) 0);
+  invalid (fun () -> Series.touched s 0 1);
+  invalid (fun () -> Series.front s (-1));
+  assert (Series.length s = 0 && Series.origin s = 0 && Series.version s = 0);
+  Series.reserve s 2;
+  Series.front s 1;
+  invalid (fun () -> Series.front s max_int);
+  for i = 0 to 2 do Column.set (Series.unsafe_ys s) i 7. done;
+  Series.commit s ~from:0 ~len:3;
+  assert (Series.last_x s = 2. && Series.last_y s = 7.)
+
+let () =
+  let s = Series.indexed () in
+  Series.reserve s 16384;
+  Series.front s 1;
+  for i = 0 to 16384 do Column.set (Series.unsafe_ys s) i 0. done;
+  Series.commit s ~from:0 ~len:16385;
+  assert (Series.last_x s = 16384.)

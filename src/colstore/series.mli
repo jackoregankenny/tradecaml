@@ -40,20 +40,23 @@ val set_y : t -> int -> float -> unit
 
 val reserve : t -> int -> unit
 (** Indexed series only: make room for [n] values, for writing straight
-    into {!unsafe_ys} before a {!commit}. *)
+    into {!unsafe_ys} before a {!commit}. Negative [n] raises [Invalid_argument]. *)
 
 val commit : t -> from:int -> len:int -> unit
 (** Indexed series only: values from index [from] were written through
     {!unsafe_ys} and the series is now [len] long. Rebuilds the affected
-    summaries in bulk and records one edit at [from]. *)
+    summaries in bulk and records one edit at [from]. Raises [Invalid_argument]
+    unless [0 <= from <= length t <= len] and any growth has been reserved. *)
 
 val front : t -> int -> unit
 (** Indexed series only: [k] new points in front. Write indices [\[0, k)]
-    through {!unsafe_ys}, then call {!touched}. *)
+    through {!unsafe_ys}, then call {!touched}. Negative [k] or length overflow
+    raises [Invalid_argument]. *)
 
 val touched : t -> int -> int -> unit
 (** Values at indices [\[a, b)] were written through {!unsafe_ys}: update
-    their summaries and record one edit. *)
+    their summaries and record one edit. Raises [Invalid_argument] unless
+    [0 <= a <= b <= length t]. *)
 
 val set_last : t -> float -> unit
 
