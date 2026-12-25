@@ -101,13 +101,15 @@ let[@zero_alloc] rollover t target =
     start t (Float_u.of_float (k -. float_of_int left)) value
   done
 
-let[@zero_alloc] advance t ~time =
-  let k = bucket t.clock (Float_u.of_float time) in
+let[@zero_alloc] advance_to t time =
+  let k = bucket t.clock time in
   if t.len = 0 then (reserve t 1; start t k (Float_u.of_float nan))
   else if Float_u.to_float k > t.clock.bucket then rollover t k;
-  hold t (Float_u.of_float time)
+  hold t time
 
-let[@zero_alloc] add t ~time v =
+let[@zero_alloc] [@inline always] advance t ~time = advance_to t (Float_u.of_float time)
+
+let[@zero_alloc] [@inline always] add t ~time v =
   if Float.is_infinite v then invalid_arg "Sampler.add: infinite value";
   advance t ~time;
   let i = t.len - 1 in
