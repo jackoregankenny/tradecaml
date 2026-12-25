@@ -119,11 +119,11 @@ let[@inline] read t column i =
   if i < 0 || i >= t.len then invalid_arg "Sampler: index out of bounds";
   Column.get column i
 
-let time t = read t t.time
-let last t = read t t.last
-let min t = read t t.min
-let max t = read t t.max
-let mean t = read t t.mean
+let[@inline] time t i = read t t.time i
+let[@inline] last t i = read t t.last i
+let[@inline] min t i = read t t.min i
+let[@inline] max t i = read t t.max i
+let[@inline] mean t i = read t t.mean i
 let unsafe_time t = t.time
 let unsafe_last t = t.last
 let unsafe_min t = t.min
