@@ -175,6 +175,7 @@ let[@zero_alloc] minmax_group t i bits r =
 
 (* First index in [lo, hi) whose x is >= v, or hi. *)
 let[@zero_alloc] lower_bound t v lo hi =
+  if lo < 0 || hi > t.len || lo > hi then invalid_arg "Series: search range";
   let v = Float_u.to_float v in
   let lo = ref lo and hi = ref hi in
   while !lo < !hi do
@@ -185,6 +186,7 @@ let[@zero_alloc] lower_bound t v lo hi =
 
 (* First index in [lo, hi) whose x is > v, or hi. *)
 let[@zero_alloc] upper_bound t v lo hi =
+  if lo < 0 || hi > t.len || lo > hi then invalid_arg "Series: search range";
   let v = Float_u.to_float v in
   let lo = ref lo and hi = ref hi in
   while !lo < !hi do
