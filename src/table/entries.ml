@@ -2,7 +2,11 @@
    them) and [vis] (its visible count). [order] lists the live blocks in
    sequence and [bidx] inverts it; [fen] is a 1-based Fenwick tree over
    [vis] in order. [rw]/[gw] give a row's / header's block (-1 absent) and
-   [rv]/[gv] its visibility (0/1). *)
+   [rv]/[gv] its visibility (0/1). Live ids are reserved before insertion.
+   A nonnegative location means the entry occurs exactly once in that
+   block, so index_in stops within cnt. Fenwick descent starts only at a
+   rank below total and ends at a rank below the selected block's vis.
+   Block storage is checked before multiplying, so packed positions fit. *)
 
 type t = {
   cap : int;
@@ -25,7 +29,8 @@ type t = {
 }
 
 let create ~block:cap =
-  if cap < 4 then invalid_arg "Entries.create: blocks of fewer than 4";
+  let initial = Grow.next ~have:0 ~need:1 in
+  if cap < 4 || cap > Sys.max_array_length / initial then invalid_arg "Entries.create: invalid block size";
   { cap; items = [||]; cnt = [||]; vis = [||]; order = [||]; bidx = [||]; fen = [| 0 |]; free = [||]; nb = 0;
     nfree = 0; nids = 0; len = 0; total = 0; rw = [||]; rv = [||]; gw = [||]; gv = [||] }
 
@@ -52,6 +57,7 @@ let[@zero_alloc] [@inline never] grow_ids t rows groups =
 
 let[@zero_alloc] [@inline never] grow_blocks t =
   let n = next t.cnt (t.nids + 1) in
+  if n > Sys.max_array_length / t.cap then invalid_arg "Entries: too many blocks";
   t.items <- keep t.items (n * t.cap) 0;
   t.cnt <- keep t.cnt n 0;
   t.vis <- keep t.vis n 0;
