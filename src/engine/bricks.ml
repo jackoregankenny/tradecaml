@@ -41,8 +41,13 @@ let create ?(box = nan) kind =
 let kind t = t.kind
 let bars t = t.out
 let box t = t.box
-let thick t i = Column.get t.k_thick i > 0.
-let switch t i = Column.get t.k_switch i
+(* kagi_segment reserves both fields for every emitted segment before
+   kagi_switch reads the last one. No other style has these columns. *)
+let check_segment t i =
+  if t.kind <> Kagi || i < 0 || i >= Bars.length t.out then invalid_arg "Bricks: invalid Kagi segment"
+
+let thick t i = check_segment t i; Column.get t.k_thick i > 0.
+let switch t i = check_segment t i; Column.get t.k_switch i
 
 (* ---- Output ---- *)
 

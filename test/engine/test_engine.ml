@@ -341,3 +341,16 @@ let () =
   assert (Candles.group_close o 0 = Bars.close one 0);
   Candles.warm (Bars.create ()) o;
   invalid (fun () -> Candles.group_close o 0)
+
+let () =
+  let t = Bricks.create ~box:1. Kagi and other = Bricks.create ~box:1. Renko in
+  let b = Bars.create () in
+  append b 0.;
+  append b 1.;
+  Bars.tick b ~price:12. ~volume:1.;
+  Bricks.sync t b;
+  Bricks.sync other b;
+  assert (Bricks.thick t 0);
+  List.iter (fun (t,i) ->
+    invalid (fun () -> Bricks.thick t i);
+    invalid (fun () -> Bricks.switch t i)) [t,-1; t,1; other,0]
