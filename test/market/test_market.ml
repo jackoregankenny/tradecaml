@@ -233,3 +233,15 @@ let () =
     invalid (fun () -> Book.trade_size t i m);
     invalid (fun () -> Book.trade_price t i m);
     invalid (fun () -> Book.trade_buy t i m)) [-1,0; 1,0; 0,-1; 0,Book.trades_per]
+
+let () =
+  List.iter (fun i ->
+    invalid (fun () -> Interval.seconds i);
+    invalid (fun () -> Interval.resample i (Bars.create ()))) Interval.[ Minutes 0; Hours min_int ];
+  List.iter (fun t -> invalid (fun () -> Interval.bar_start Day t)) [nan; infinity; neg_infinity];
+  assert (Interval.seconds (Hours max_int) = float_of_int max_int *. 3600.);
+  List.iter (fun time ->
+    let start = Interval.bar_start Week time in
+    assert (start <= time && time < start +. 604800.);
+    assert (Float.rem (start +. 259200.) 604800. = 0.))
+    [-604801.; -1.; 2_147_483_648.; 2_200_000_000_000.]
