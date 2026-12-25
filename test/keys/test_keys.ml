@@ -521,6 +521,46 @@ let () =
   check "reject empty action and empty sequence" (rejected "" [] && rejected "test" [ [] ]);
   check "rejections leave overrides untouched" (Keymap.save km = "")
 
+(* Every short query and candidate, including ties and bytes that cannot
+   be folded. Reuse the same scratch after matches and misses. *)
+let () =
+  let rec strings n =
+    if n = 0 then [ "" ]
+    else "" :: List.concat_map (fun s -> List.map (fun p -> p ^ s) [ "a"; "A"; "-"; "\255" ]) (strings (n - 1))
+  in
+  let f = Fuzzy.create () and candidates = strings 5 in
+  List.iter
+    (fun q ->
+      Fuzzy.set_query f q;
+      List.iter
+        (fun c ->
+          let score = Fuzzy.score f c in
+          check "exhaustive score" (score = reference q c);
+          if score > 0 then begin
+            let pos = Fuzzy.positions f in
+            check "exhaustive placement" (List.mem (Array.to_list pos) (placements q c 0 0));
+            check "exhaustive optimal" (q = "" || placement c pos + (if prefix q c then 32 else 0) = score)
+          end)
+        candidates)
+    (strings 3)
+
+let () =
+  let km = Keymap.create ~platform:Other ~timeout:1. () in
+  Keymap.bind km (k "Mod-k c") "chart";
+  Keymap.bind km ~scope:"watch" (k "Ctrl-k c") "close";
+  Keymap.bind km (k "g g") "top";
+  let feed scope now c = Keymap.feed km ~scope ~now c in
+  check "Mod on Other" (feed [] 0. (key ~ctrl:true "k") = Pending);
+  check "release Ctrl, change focus at timeout" (feed [ "watch" ] 1. (key "c") = Fired "close");
+  check "repeat counts twice" (feed [] 2. (key "g") = Pending && feed [] 2. (key "g") = Fired "top");
+  check "expired prefix" (feed [] 3. (key "g") = Pending && feed [] 4.1 (key "g") = Pending);
+  let r = Command.create () and last = ref [] in
+  let run vs = last := vs in
+  Command.register r (Command.make "note" ~args:[ arg "text" Text ] run);
+  Command.register r (Command.make "chart" ~args:[ arg "symbol" Symbol ] run);
+  check "first command wins" (Command.exec r "note chart" = Ok () && !last = [ Text "chart" ]);
+  check "literal quotes" (Command.exec r "note \"a  b\"" = Ok () && !last = [ Text "\"a  b\"" ])
+
 let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"
