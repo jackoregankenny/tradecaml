@@ -512,5 +512,15 @@ let () =
     (first = "1M" && Command.exec r ("chart " ^ first) = Ok () && !chosen = [ Choice "1M" ])
 
 let () =
+  let km = Keymap.create ~timeout:1. () in
+  let rejected ?scope name keys =
+    match Keymap.override km ?scope name keys with () -> false | exception Invalid_argument _ -> true
+  in
+  check "reject override lost as a comment" (rejected ~scope:"#desk" "test" [ k "a" ]);
+  check "reject carriage return in override" (rejected "a\rb" []);
+  check "reject empty action and empty sequence" (rejected "" [] && rejected "test" [ [] ]);
+  check "rejections leave overrides untouched" (Keymap.save km = "")
+
+let () =
   let props = QCheck_base_runner.run_tests [ round_trip; fz_subseq; fz_prefix; fz_top; fz_reference; feed_model ] in
   if !fails > 0 || props <> 0 then exit 1 else print_endline "keys: all checks passed"

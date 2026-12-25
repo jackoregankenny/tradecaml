@@ -173,7 +173,8 @@ let create ?(platform = Other) ~timeout () =
   { platform; timeout; defaults = []; overrides = []; all = None; typed = []; last = 0. }
 
 let check what s =
-  if String.exists (fun c -> c = ' ' || c = '\t' || c = '\n') s || String.equal s "*" then
+  let whitespace = function ' ' | '\t' | '\r' | '\n' | '\011' | '\012' -> true | _ -> false in
+  if String.exists whitespace s || String.equal s "*" then
     invalid_arg ("Keymap: bad " ^ what ^ ": " ^ s)
 
 let resolved t keys = List.map (resolve t.platform) keys
@@ -314,6 +315,8 @@ let upsert ov scope name f =
 let override t ?(scope = "") name seqs =
   check "scope" scope;
   check "name" name;
+  if String.equal name "" || String.starts_with ~prefix:"#" scope || List.exists List.is_empty seqs then
+    invalid_arg "Keymap.override: cannot serialize";
   t.overrides <- upsert t.overrides scope name (fun _ -> seqs);
   t.all <- None
 

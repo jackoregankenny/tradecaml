@@ -176,7 +176,9 @@ v}
     keys to an action that has no default ones. *)
 
 val override : t -> ?scope:string -> string -> seq list -> unit
-(** @raise Invalid_argument for a name or scope with whitespace. *)
+(** Pass an empty list to unbind.
+    @raise Invalid_argument for an empty name or sequence, whitespace
+    or [*] as a name or scope, or a scope beginning with [#] (a comment). *)
 
 val save : t -> string
 
