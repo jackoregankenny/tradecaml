@@ -46,7 +46,8 @@ val row0 : t -> int
 (** Grid row [r] holds prices in [\[(row0 + r) * tick, (row0 + r + 1) * tick)]. *)
 
 val prepare : t -> int -> unit
-(** Build level [k] up to the last bar. *)
+(** Build level [k] up to the last bar. Levels require [0 <= k < Sys.int_size - 1].
+    Invalid levels and group indices outside {!entries} raise [Invalid_argument]. *)
 
 val entries : t -> int -> int * int
 (** Valid groups [\[a, b)] of level [k], after {!prepare}. *)
@@ -62,4 +63,5 @@ val trades_per : int
 val trade_price : t -> int -> int -> float
 val trade_size : t -> int -> int -> float
 val trade_buy : t -> int -> int -> bool
-(** The [m]th large print of bar [i] ([m < trades_per]). *)
+(** The [m]th large print of bar [i] ([0 <= m < trades_per]).
+    @raise Invalid_argument for an invalid print or a bar outside [\[first,length)]. *)
