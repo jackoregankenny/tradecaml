@@ -35,3 +35,9 @@
  (modules stats_bench)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.stats tradecaml.colstore unix))
+
+(executable
+ (name flow_bench)
+ (modules flow_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries micro md colstore unix))

@@ -1,11 +1,5 @@
 ; One short program per library: what its README shows, compiled and run by
 ; `dune test` so it can't go stale.
 (tests
- (names lob_example)
- (modules lob_example)
- (libraries tradecaml))
-
-(test
- (name stats_example)
- (modules stats_example)
- (libraries tradecaml.stats tradecaml.colstore))
+ (names flow_example lob_example stats_example)
+ (libraries tradecaml tradecaml.colstore tradecaml.md tradecaml.micro tradecaml.stats))
