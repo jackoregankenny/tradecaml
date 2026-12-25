@@ -14,3 +14,32 @@ let () =
   assert (Text.fixed 2 1e30 = "1000000000000000019884624838656.00");
   assert (String.length (Text.fixed 9 Float.max_float) = 319);
   assert (Text.fixed 4 nan = "NaN" && Text.fixed 1 neg_infinity = "-inf")
+
+let () =
+  let check lo hi count =
+    let t = Ticks.numeric ~lo ~hi ~count in
+    let prev = ref neg_infinity in
+    Array.iter (fun v ->
+        if not (v >= lo && v <= hi && v > !prev && Float.is_finite v) then
+          failwith (Printf.sprintf "tick %.17g after %.17g in [%.17g,%.17g]" v !prev lo hi);
+        prev := v) t.values;
+    assert (Array.length t.values <= 1000)
+  in
+  check 1.7e9 (1.7e9 +. 0.000001) 50;
+  check (-.Float.max_float) Float.max_float 6;
+  check 0. (Float.next_after 0. 1. *. 12.) 4;
+  check nan 5. 10;
+  check 5. infinity 10;
+  check 1. 1. 5;
+  check 0. 1. max_int;
+  for i = 1 to 32 do
+    let tiny = Float.next_after 0. 1. *. float_of_int i in
+    assert (Ticks.nice_step tiny > 0.)
+  done;
+  assert (Array.length (Ticks.numeric ~lo:0. ~hi:1. ~count:max_int).values > 0);
+  assert (Array.length (Ticks.log ~lo:1. ~hi:10. ~count:max_int).values <= 1000);
+  for _ = 1 to 1000 do
+    let lo = Float.ldexp (Random.float 2. -. 1.) (Random.int 2000 - 1000) in
+    let hi = lo +. Float.ldexp (Float.abs lo) (Random.int 65 - 55) in
+    check lo hi (1 + Random.int 50)
+  done

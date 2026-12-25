@@ -2,17 +2,23 @@
     Times are seconds since the Unix epoch, in UTC. *)
 
 val nice_step : float -> float
+(** Round a positive step up, saturating at [Float.max_float]. Nonpositive
+    values and NaN give 1. *)
+
 val decimals_for : float -> int
+(** Decimal places for a positive step, zero for nonpositive or nonfinite inputs. *)
 
 type numeric = { step : float; decimals : int; values : float array }
 
 val numeric : lo:float -> hi:float -> count:int -> numeric
-(** Roughly [count] ticks on multiples of 1, 2 or 5 × 10^k inside [\[lo, hi\]]. *)
+(** Roughly [count] ticks on multiples of 1, 2 or 5 × 10^k inside [\[lo, hi\]].
+    Returns at most 1000 distinct ticks, none for reversed or nonfinite bounds. *)
 
 val log : lo:float -> hi:float -> count:int -> numeric
 (** Roughly [count] ticks for a log scale over prices [\[lo, hi\]] ([lo > 0]):
     evenly spaced in log space, each rounded to a nice value at its local
-    step. [step] is [nan]; [decimals] covers the finest tick. *)
+    step. [step] is [nan]; [decimals] covers the finest tick.
+    At most 1000 ticks, none for invalid or nonfinite bounds. *)
 
 val format_number : decimals:int -> float -> string
 (** Fixed decimals with thousands separators, e.g. ["12,345.68"]. *)
