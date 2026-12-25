@@ -4,7 +4,12 @@
     Ticks and lots are [int]s, 32 bits in the browser bundle, and are kept
     within [±(max_int lsr 2)], {!Depth}'s price limit: 2{^29} in the
     browser, 2{^60} natively. Choose the lot so sizes fit: 1e-8 BTC lots
-    overflow the browser's limit at 5 BTC. *)
+    exceed the browser's limit at 6 BTC. All operations are O(1).
+
+    {[
+      let es = Instrument.make ~symbol:"ES" ~tick:0.25 () in
+      Instrument.to_ticks es 5000.25 (* 20_001 *)
+    ]} *)
 
 type t = private {
   symbol : string;
