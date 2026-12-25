@@ -1,0 +1,5 @@
+(test
+ (name test_dates)
+ (modules test_dates)
+ (deps offsets.txt)
+ (libraries tradecaml.cal stdlib_upstream_compatible))
