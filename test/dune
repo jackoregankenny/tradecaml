@@ -1,3 +1,8 @@
 (tests
  (names test_core test_lob)
  (libraries tradecaml qcheck-core qcheck-core.runner))
+
+; Run the matching engine alone, without the chart and data tests.
+(rule
+ (alias lob)
+ (action (run %{exe:test_lob.exe})))
