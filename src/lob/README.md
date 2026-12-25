@@ -2,54 +2,94 @@
 
 # `lob` · `tradecaml.lob`
 
-A limit order book and matching engine with price-time priority. It
-handles limit (day, IOC, FOK), market, cancel and amend orders, and
-allocates nothing once warmed up.
+A limit order book with price-time priority. Incoming orders trade at the
+resting order's price, best price first and oldest order first at a price.
+Trades accumulate in a reusable buffer until `clear_trades`.
+
+From [the example](../../examples/lob_example.ml)
 
 ```ocaml
-let b = Lob.create () in
-ignore (Lob.limit b ~id:1 ~side:Sell ~price:10_050 ~qty:300 ~tif:Day);
-let filled = Lob.limit b ~id:2 ~side:Buy ~price:10_060 ~qty:100 ~tif:Ioc in
-(* filled = 100: one trade at 10_050, the resting order's price *)
-assert (Lob.trade_price b 0 = 10_050 && Lob.resting b 1 = 200)
+let book = Lob.create () in
+let _ : int = Lob.limit book ~id:1 ~side:Sell ~price:10_050 ~qty:300 ~tif:Day in
+let filled = Lob.limit book ~id:2 ~side:Buy ~price:10_060 ~qty:100 ~tif:Ioc in
+assert (filled = 100);
+assert (Lob.trades book = 1 && Lob.trade_price book 0 = 10_050);
+assert (Lob.resting book 1 = 200)
 ```
 
-| Piece | How it works |
-|---|---|
-| Orders | A pool of flat int arrays (id, qty, price, side, next, prev) with a free list. A slot is reused as soon as its order leaves the book. |
-| Price levels | A ladder per side indexed by `price - lo`. Each level is the head and tail of a FIFO doubly linked through the pool, plus its total quantity. The ladder widens at either end for new prices. |
-| Best prices | Kept on every change. When the best level empties, the next one is found by scanning the ladder, which is short in a busy book. |
-| Ids | Open addressing with linear probing. Deletion shifts back the rest of the run, so there are no tombstones and no rehash in steady state. |
-| Trades | Written into a reusable buffer (taker, maker, price, qty) rather than reported through a callback, because calling a closure could allocate. |
-| Amend | Reducing quantity at the same price keeps queue priority. A new price or more quantity re-queues at the back, and trades if it crosses. |
+## Orders and limits
 
-## OxCaml here
+- A `Day` order rests any unfilled lots. Its price in ticks must be
+  strictly between `min_int` and `max_int`, even if it would fill immediately.
+  The endpoints report empty bids and asks. `Ioc` drops any remainder and
+  `Fok` trades all or nothing. Both accept the full range, so a buy at
+  `max_int` or sell at `min_int` takes any price. A market order does the same.
+- Ids can be any `int` and must be unique among resting orders. New orders
+  take positive integer lots. Each price can hold up to `max_int` lots
+  (2,147,483,647 under js_of_ocaml). Fill-or-kill subtracts from lots
+  needed, so the sum across prices can be larger.
+- A reduction at the same price keeps priority. An increase or price
+  change requeues as a new day order. Amending to zero or less cancels.
+  A missing id does nothing. Invalid orders raise `Invalid_argument`
+  without changing the queues or trades.
+- The [interface](lob.mli) gives the array capacity limits. Clear trades
+  after consuming them to keep the buffer bounded.
 
-- Every operation (`limit`, `market`, `cancel`, `amend`, matching, the id table, level scans and queries) is `[@zero_alloc]`, checked in release builds. Injecting a single `ref` into `record` fails the build.
-- Growth (the pool, the ladder, the id table, the trade buffer) is in four `[@zero_alloc assume] [@inline never]` slow paths. They go through [`Grow`](../colstore/grow.mli), like the chart's storage.
-- `type t : mutable_data`, as elsewhere in the repo.
+## How it works
 
-## Tested and measured
+Each side stores its live prices in pages of 16 adjacent ticks. Each tick
+has a head, tail and total lots. Orders live in flat arrays with links to
+their FIFO neighbours and a stable level index. An empty page returns to
+the pool immediately. Capacity tracks the peak number of orders, occupied
+pages and buffered trades. Two orders a billion ticks apart need at most
+two live pages. No price is evicted.
 
-- **Property test** ([test/test_lob.ml](../../test/test_lob.ml)): 300 random streams of up to 400 orders each are run against a deliberately naive book, a list matched by sorting. After every operation the two must agree on the quantity filled, every trade (taker, maker, price and qty, in order), best bid and ask, depth at every price, the first levels, and every resting order's quantity. The streams include crossing limits, IOC, FOK, market orders, cancels of live and dead ids, amends, prices far off the ladder, and a 16-order starting capacity to force growth. Writing it caught two bugs: a market order spinning forever on an empty side, and the ladder's first widening.
-- **Benchmark** ([bench/lob_bench.ml](../../bench/lob_bench.ml)): 4M orders around a drifting mid (60% limits with a quarter crossing, 25% cancels, 10% amends, 5% market orders), on an M4 Pro.
+A sorted array holds the live page numbers, best last. Losing the best
+price means checking at most 16 slots in the last live page. Fill-or-kill
+and level queries walk that same index across gaps. A 64-entry cache per
+side handles nearby prices. On a miss, binary search costs O(log P) for
+P live pages. Inserting or removing an interior page shifts up to P
+integers. This is the trade-off for a compact index with constant-time
+removal at the best end.
 
-  | | Throughput | Mean | 1,000-order batches p50 / p99 / worst | Book allocation |
-  |---|---|---|---|---|
-  | Warm-up (first 2M, book growing) | 6 M ops/s | 165 ns | 48 / 220 / 115,000 ns | growth only |
-  | Steady state (next 2M, 169k resting) | 12–14 M ops/s | 72–84 ns | 66 / 240 / 430 ns | 0 words |
+The id table uses linear probing and backward-shift deletion. It stores
+order slots, with -1 for empty, leaving every id available. Growth goes
+through [Grow](../colstore/grow.mli). All operations except creation are
+checked `[@zero_alloc]` in release builds.
 
-  The 0.002 words/op the benchmark prints is its own clock: one boxed float per 1,000-order batch.
+## Tests and measurements
 
-## Interview topics it exercises
+[The native tests](../../test/test_lob.ml) compare 300 streams of up to
+400 operations against a list sorted for each match. They check fills,
+trades, every live level and resting order after each operation, including
+rejections. Separate cases exercise colliding ids, page reuse after sweeps
+and allocation bounds for far prices. Run them and the
+[32-bit Node checks](../../test/lob/js/lob_js.ml) together with
+`scripts/build.sh @test/lob @test/lob/js/js`.
 
-Price-time priority; order types and time in force; intrusive linked lists
-and object pools; open addressing with backward-shift deletion; keeping the
-best price under deletes; latency versus throughput, and why the worst case
-matters.
+[The benchmark](../../bench/lob_bench.ml) replays four million operations
+around a drifting mid, then repeats the same orders spaced 4,096 ticks
+apart. The mix is 60% limits, 25% cancels, 10% amends and 5% market orders.
+Each run starts with a fresh book. The second half starts with 169,253
+resting orders. Measured on an Apple M4 Pro with
+`scripts/bench.sh lob_bench 4000000`.
+
+| Stream | Ladder | First 2M ns/op | Next 2M ns/op | Next 2M M ops/s | Next 2M p50 / p99 / worst ns | Minor words/op, first / next |
+|---|---|---:|---:|---:|---:|---:|
+| Drifting mid | Dense | 145 | 51 | 19.5 | 49 / 75 / 80 | 0.0020 / 0.0020 |
+| Drifting mid | Paged | 49 | 43 | 23.3 | 42 / 58 / 71 | 0.0036 / 0.0021 |
+| Sparse | Dense | 1,780 | 236 | 4.2 | 179 / 1,494 / 4,432 | 0.0020 / 0.0020 |
+| Sparse | Paged | 64 | 58 | 17.2 | 57 / 76 / 161 | 0.0050 / 0.0020 |
+
+These are single runs of the same benchmark before and after the change.
+Percentiles are per-operation means in 1,000-operation batches. The
+clock contributes about 0.002 minor words/op. `Gc.minor_words` excludes
+large arrays allocated directly on the major heap. The separate allocation
+test uses `Gc.allocated_bytes` to cover both heaps. It allows under 64 KiB
+for four orders spanning the legal price range after creation and under
+4 KiB for 10,000 subsequent cancel-and-replace cycles on both sides.
 
 ## Not yet
 
-Self-trade prevention, iceberg/hidden quantity, stop orders, auctions, and
-an event stream for acknowledgements and cancels (only trades are
-reported).
+Self-trade prevention, iceberg or hidden quantity, stops, auctions and an
+event stream for acknowledgements and cancels.
