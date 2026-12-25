@@ -1,0 +1,90 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      TRADECAML_SWITCH: tradecaml
+      OPAMJOBS: 4
+      OPAMSOLVERTIMEOUT: 900
+      JOBS: 4
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install opam and system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf brotli libffi-dev libgmp-dev libssl-dev pkg-config zlib1g-dev
+          curl -fsSL --retry 3 https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux -o "$RUNNER_TEMP/opam"
+          echo "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d  $RUNNER_TEMP/opam" | sha256sum -c -
+          sudo install "$RUNNER_TEMP/opam" /usr/local/bin/opam
+          echo "OPAMROOT=$HOME/.opam" >> "$GITHUB_ENV"
+          echo "compiler=ubuntu24-x64-opam261-${{ hashFiles('scripts/ci-compiler.sh') }}" >> "$GITHUB_ENV"
+
+      - uses: actions/cache/restore@v5
+        id: switch
+        with:
+          path: ~/.opam
+          key: deps-${{ env.compiler }}-${{ hashFiles('*.opam', 'scripts/ci-deps.sh', '.oxcaml/vendor/ppx_css/**') }}
+          restore-keys: compiler-${{ env.compiler }}
+
+      # Checkpoint the slow compiler build before trying Bonsai. Caches are
+      # immutable, so the complete switch gets a separate key.
+      - name: Create OxCaml switch
+        if: steps.switch.outputs.cache-matched-key == ''
+        run: scripts/ci-compiler.sh
+      - uses: actions/cache/save@v5
+        if: steps.switch.outputs.cache-matched-key == ''
+        with:
+          path: ~/.opam
+          key: compiler-${{ env.compiler }}
+
+      # On a cold switch, check the native package before installing JS.
+      - name: Install headless dependencies
+        if: steps.switch.outputs.cache-hit != 'true'
+        run: |
+          opam install -y --switch="$TRADECAML_SWITCH" --deps-only ./tradecaml.opam
+          if opam list --switch="$TRADECAML_SWITCH" --installed --short | grep '^js_of_ocaml'; then
+            echo "Unexpected JavaScript dependency in tradecaml" >&2
+            exit 1
+          fi
+      - name: Build headless package
+        run: scripts/build.sh --only-packages tradecaml @install
+
+      - name: Install dependencies
+        if: steps.switch.outputs.cache-hit != 'true'
+        run: OPAMSWITCH="$TRADECAML_SWITCH" scripts/ci-deps.sh
+      - uses: actions/cache/save@v5
+        if: steps.switch.outputs.cache-hit != 'true'
+        with:
+          path: ~/.opam
+          key: ${{ steps.switch.outputs.cache-primary-key }}
+
+      - name: Release build (including zero-alloc checks and Bonsai example)
+        run: |
+          TRADECAML_BONSAI=1 scripts/build.sh @all @opam
+          git diff --exit-code -- '*.opam'
+
+      # @runtest includes examples and the native/Node table comparison.
+      # @js picks up the keys test and any future Node aliases.
+      - name: Test
+        run: scripts/build.sh @runtest @js
+
+      - name: Bundle guard and gzip budget
+        run: scripts/bundle.sh
