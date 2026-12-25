@@ -283,7 +283,12 @@ let[@zero_alloc] available t ~buy ~limit ~qty =
   let l = ladder_of t (not buy) in
   if (buy && t.best_ask = max_int) || ((not buy) && t.best_bid = min_int) then false
   else begin
-    let last = if buy then Int.min (limit - t.lo) (t.width - 1) else Int.max (limit - t.lo) 0 in
+    (* Clamp to the ladder before subtracting: [limit - t.lo] overflows for
+       limits near [max_int] or [min_int]. *)
+    let last =
+      if buy then Int.max (t.lo - 1) (Int.min limit (t.lo + t.width - 1)) - t.lo
+      else Int.min (t.lo + t.width) (Int.max limit t.lo) - t.lo
+    in
     while !need > 0 && (if buy then !i <= last else !i >= last) do
       need := !need - Array.unsafe_get l.qty !i;
       if buy then incr i else decr i
