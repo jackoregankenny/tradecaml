@@ -8,6 +8,11 @@ let ladder ~traded ~cumulative =
       (if traded then [| Sold |] else [||]);
       (if cumulative then [| Ask_cum |] else [||]) ]
 
+let side = function
+  | Own_bid | Bid | Bought | Bid_cum -> Some Md.Depth.Bid
+  | Own_ask | Ask | Sold | Ask_cum -> Some Md.Depth.Ask
+  | Price -> None
+
 let weight = function
   | Own_bid | Own_ask -> 6
   | Bid | Ask -> 11
@@ -26,7 +31,7 @@ let fit ~width cols =
 
 let edges ~scale ~width cols = boundaries scale (fun c -> Int.max 4 (width c)) cols
 
-let column edges x =
+let column (edges : float array) x =
   let rec search lo hi =
     if lo + 1 >= hi then lo
     else
@@ -35,6 +40,10 @@ let column edges x =
   in
   let n = Array.length edges - 1 in
   if n > 0 && x >= edges.(0) && x < edges.(n) then search 0 n else -1
+
+let rows ~height ~totals available =
+  let lines = int_of_float (available /. height) in
+  Int.max 0 (lines - 1 - Bool.to_int totals)
 
 let slot ~height ~rows y =
   if y >= height && y < height *. (1. +. float_of_int rows) then int_of_float ((y -. height) /. height)
@@ -51,7 +60,7 @@ let[@zero_alloc] update s ~entry ~version ~flags =
   s.flags <- flags;
   changed
 
-let shorten ~measure ~width s =
+let shorten ~measure ~(width : float) s =
   if measure s <= width then s
   else if measure "…" > width then ""
   else
