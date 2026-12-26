@@ -5,7 +5,7 @@
 
 (executable
  (name test_session)
- (modules test_session)
+ (modules test_session binance_spot okx_books)
  (modes exe byte js)
  (libraries md))
 

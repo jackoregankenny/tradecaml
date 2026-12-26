@@ -391,3 +391,63 @@ let () =
   schedules false;
   schedules true;
   print_endline "session: 4,000 schedules passed"
+
+let spot () =
+  let w = world () in
+  let s = make w in
+  start s;
+  (link w).opened ();
+  let module Spot = Binance_spot in
+  let instrument = Instrument.make ~symbol:"X" ~tick:0.5 ~lot:0.1 () in
+  let a = Spot.subscribe instrument (link w) in
+  let reply lastUpdateId =
+    (pending w).reply (Spot.snapshot a { lastUpdateId; bids = ["10", "0.5"]; asks = ["11", "1.2"] })
+  in
+  Spot.depth a { first = 10; u = 11; b = ["10", "0.2"]; a = [] };
+  reply 9;
+  check "S = U - 1" (status s == Syncing);
+  advance w 1.;
+  Spot.depth a { first = 12; u = 14; b = ["10", "0.7"]; a = ["11", "0"] };
+  reply 11;
+  check "first survivor must contain S" (status s == Syncing);
+  advance w 2.;
+  reply 13;
+  check "bridge" (status s == Live && Depth.size w.depth Bid 20 = 7 && Depth.count w.depth Ask = 0);
+  Spot.depth a { first = 15; u = 15; b = []; a = ["10.5", "1.1"] };
+  check "adjacent after bridge" (Depth.size w.depth Ask 21 = 11);
+  Spot.trade a { time_ms = 1500.; p = "10.5"; q = "1.1"; m = true };
+  Spot.trade a { time_ms = 1500.; p = "10"; q = "0.2"; m = false };
+  check "aggressor" (Trades.side w.tape 0 == Sell && Trades.side w.tape 1 == Buy
+                     && Trades.time w.tape 0 = 1.5 && Trades.price w.tape 0 = 10.5 && Trades.size w.tape 1 = 0.2);
+  Spot.depth a { first = 17; u = 18; b = []; a = [] };
+  waiting w s 1. "depth gap";
+  stop s
+
+let incremental () =
+  let w = world () in
+  let s = make ~stream:true w in
+  let instrument = Instrument.make ~symbol:"X" ~tick:1. () in
+  let subscribe () =
+    start s;
+    (link w).opened ();
+    let receive = Okx_books.receive instrument (link w) in
+    receive { action = "snapshot"; prevSeqId = -1; seqId = 10; bids = ["100", "3", "0", "2"]; asks = [] };
+    receive { action = "update"; prevSeqId = 10; seqId = 15;
+              bids = ["100", "0", "0", "0"]; asks = ["101", "5", "0", "1"] };
+    check "linked update" (status s == Live && Depth.count w.depth Bid = 0 && Depth.size w.depth Ask 101 = 5);
+    advance w 2.;
+    receive { action = "update"; prevSeqId = 15; seqId = 15; bids = []; asks = [] };
+    advance w 2.;
+    check "empty repeat" (status s == Live && w.requests = 0);
+    receive
+  in
+  let receive = subscribe () in
+  receive { action = "update"; prevSeqId = 14; seqId = 20; bids = []; asks = [] };
+  waiting w s 1. "missing predecessor";
+  stop s;
+  let receive = subscribe () in
+  receive { action = "update"; prevSeqId = 15; seqId = 3; bids = []; asks = [] };
+  waiting w s 1. "sequence reset";
+  stop s
+
+let () = spot (); incremental ()
