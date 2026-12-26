@@ -25,7 +25,8 @@ val update : t -> Md.Trades.t -> Md.Instrument.t -> unit [@@zero_alloc]
 (** One {!add} per new print, initially the whole tape. Use one append-only
     tape and instrument per [t]. Start a fresh [t] after prepending history.
     Rounds with [Instrument]. Raises [Invalid_argument] for a shorter tape,
-    negative sizes or failed conversions before applying any prints. *)
+    negative sizes, failed conversions or exhausted page capacity before
+    applying any prints. *)
 
 val buy : t -> int -> int [@@zero_alloc]
 val sell : t -> int -> int [@@zero_alloc]

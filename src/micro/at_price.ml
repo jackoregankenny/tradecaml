@@ -10,6 +10,7 @@ module Instrument = Md.Instrument
 let bits = 5
 let width = 1 lsl bits
 let stride = 3 * width
+let capacity = Sys.max_array_length / stride
 let history = 64
 
 type t = {
@@ -40,7 +41,7 @@ let[@zero_alloc] position t key =
 let[@zero_alloc] [@inline never] insert t key i =
   let n = t.pages in
   if n = Array.length t.keys then begin
-    let cap = Int.min (Sys.max_array_length / stride) (Grow.next ~have:n ~need:(n + 1)) in
+    let cap = Int.min capacity (Grow.next ~have:n ~need:(n + 1)) in
     if cap <= n then invalid_arg "At_price: too many pages";
     let keys = Grow.ints_keep t.keys cap ~fill:0 and slots = Grow.ints_keep t.slots cap ~fill:0
     and lots = Grow.ints_keep t.lots (cap * stride) ~fill:0 in
@@ -95,6 +96,32 @@ let[@zero_alloc] add t ~price ~size ~side =
     end
   end
 
+(* Only near the array limit can a valid batch exhaust the directory.
+   Reserve its pages first. On failure, stable offsets distinguish all
+   the old pages from the new (still empty) ones. *)
+let[@zero_alloc] reserve t tape instrument n =
+  let before = t.pages and key = t.key and offset = t.offset in
+  try
+    for i = t.seen to n - 1 do
+      if Instrument.to_lots instrument (Trades.size tape i) > 0 then begin
+        let price = Instrument.to_ticks instrument (Trades.price tape i) in
+        ignore (lookup t (price asr bits) ~write:true)
+      end
+    done
+  with Invalid_argument _ as exn ->
+    let keep = ref 0 in
+    for i = 0 to t.pages - 1 do
+      if t.slots.(i) < before * stride then begin
+        t.keys.(!keep) <- t.keys.(i);
+        t.slots.(!keep) <- t.slots.(i);
+        incr keep
+      end
+    done;
+    t.pages <- before;
+    t.key <- key;
+    t.offset <- offset;
+    raise exn
+
 (* Validate the whole suffix before counting any of it. A bad print must
    not leave a partially applied batch that would be counted twice. *)
 let[@zero_alloc] update t tape instrument =
@@ -106,6 +133,7 @@ let[@zero_alloc] update t tape instrument =
     if size < 0. then invalid_arg "At_price.update: negative size";
     ignore (Instrument.to_lots instrument size)
   done;
+  if n - t.seen > capacity - t.pages then reserve t tape instrument n;
   for i = t.seen to n - 1 do
     let price = Instrument.to_ticks instrument (Trades.price tape i) in
     let size = Instrument.to_lots instrument (Trades.size tape i) in
