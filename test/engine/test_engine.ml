@@ -418,3 +418,16 @@ let () =
     assert (Bars.length out = (if kind = Renko then 3 else 1));
     assert (Bars.open_ out 0 = 2_147_483_646. && Bars.last_close out = 2_147_483_649.))
     Bricks.[ Renko; Point_figure ]
+
+let () =
+  let r = Scale.View.{ left = 0.; top = 0.; width = 300.; height = 200. } in
+  let v = Scale.View.{ x0 = -0.5; x1 = 0.5; y0 = -1e101; y1 = 1e101 } in
+  let b = Bars.create () and out = Profile.out () in
+  Bars.append b ~time:0. ~open_:0. ~high:1e100 ~low:(-1e100) ~close:1. ~volume:100.;
+  let draw () = Profile.compute b v r ~log:false ~row_px:10. ~width:80. ~line:1. out in
+  draw ();
+  assert (Float.abs (Profile.total out -. 100.) < 1e-8);
+  v.y0 <- -1.;
+  v.y1 <- 1.;
+  invalid draw;
+  assert (Float.abs (Profile.total out -. 100.) < 1e-8)

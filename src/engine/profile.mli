@@ -18,7 +18,10 @@ val compute :
     from the right edge of the rect: rows about [row_px] device px tall, the
     busiest [width] px wide, and a POC line [line] px thick across the rect.
     [log]: the view's y is log price. With no visible bars or no usable
-    prices, the total is zero and the value area is empty. *)
+    prices, the total is zero and the value area is empty.
+    @raise Invalid_argument for a non-finite or zero step, absolute price
+    divided by step at least [max_int - 256], or a span of [max_int / 32]
+    steps or more. *)
 
 (** {2 Output}
 
