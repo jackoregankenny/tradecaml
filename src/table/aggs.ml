@@ -126,7 +126,7 @@ let[@zero_alloc] clear t g =
   Array.unsafe_set t.last g (-1);
   Array.unsafe_set t.churn g 0
 
-let[@inline always] read src f r = if f >= 0 then Source.num src f r else Float.nan
+let[@inline always] read src f r = if f >= 0 then Source.unsafe_num src f r else Float.nan
 
 let[@zero_alloc] [@inline] take t src r =
   for s = 0 to t.slots - 1 do

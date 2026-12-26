@@ -19,6 +19,8 @@
    are checked against the source once and the column array is private.
    Each leaf is root or an id from the current grouping. *)
 
+module Source = Source.Checked
+
 type order = Oldest_first | Newest_first
 
 type view = {
