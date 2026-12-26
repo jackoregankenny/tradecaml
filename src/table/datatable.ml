@@ -318,8 +318,18 @@ let create ?(order = Oldest_first) ?(block = 64) cols src =
       ver = [||]; clock = 0; num_used = Array.make (Source.nums src) false;
       str_used = Array.make (Source.texts src) false; top_ = 0; height = 0; follow_ = false; epoch = 0 }
   in
+  (* With no keys or predicates yet, placement is already known. Keep
+     row stamps and totals in source order even for newest-first display. *)
   reserve_groups t;
-  appended t;
+  let n = Source.length src in
+  reserve_rows t n;
+  t.known <- n;
+  for r = 0 to n - 1 do
+    t.pass.(r) <- 1;
+    count_in t r 0 false;
+    stamp t r
+  done;
+  Entries.init_rows t.entries ~newest n;
   t
 
 let set_filter t ~col p =
