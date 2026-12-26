@@ -2,7 +2,9 @@
     window follows the last 30 minutes, fitting the sampled touch with
     24 to 512 one-tick rows. Wheel or +/- zoom time down to one second,
     drag or arrows pan, double-click or Home restores follow. Hover to
-    trace a fill, click to pin or release, Escape clears.
+    trace a fill, click to pin or release, Escape clears. From the keyboard,
+    Enter pins the order under the pointer or in the middle, and arrows then
+    move it. A pinned order is also described in a [role="status"] element.
 
     {[
       let v = Hindsight_view.create ~parent map in
@@ -23,7 +25,8 @@ val create :
 val changed : t -> unit
 (** Queue after appends or a horizon edit. O(1). A map frame costs one
     raster and O(columns * (rows + log(events + 1))) for painting, with
-    one column per CSS pixel up to 2000. Pointer frames cost a probe plus
+    one column per CSS pixel up to 2000. The pixels are reused until the
+    size or number of rows changes. Pointer frames cost a probe plus
     the visible events between fill and horizon. *)
 
 val set_mode : t -> Ui.Fill_map.mode -> unit

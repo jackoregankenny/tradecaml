@@ -47,12 +47,13 @@ let encode ~maximal code =
       number 4 far_price; number 4 near_price; number 4 reference_price; alpha cross_type; alpha price_variation
   | 'S' -> alpha event
   | 'H' -> symbol (); alpha trading_state; alpha reserved; chars 4 reason
+  | 'h' -> symbol (); alpha halt_market; alpha halt_action
   | 'R' ->
       symbol (); alpha market_category; alpha financial_status; number 4 round_lot_size;
       alpha round_lots_only; alpha issue_classification; chars 2 issue_subtype; alpha authenticity;
       alpha short_sale_threshold; alpha ipo; alpha luld_tier; alpha etp; number 4 leverage_factor; alpha inverse
   | 'Y' | 'N' -> skip 9 | 'L' -> skip 15 | 'V' | 'J' -> skip 24 | 'W' -> skip 1
-  | 'K' -> skip 17 | 'h' -> skip 10 | 'O' -> skip 37
+  | 'K' -> skip 17 | 'O' -> skip 37
   | _ -> assert false);
   let frame = Buffer.create 64 in
   Buffer.add_uint16_be frame (Buffer.length body);
@@ -93,7 +94,8 @@ let round_trip code =
       invalid (fun () -> reason m 4);
       invalid (fun () -> attribution m 4);
       invalid (fun () -> issue_subtype m 2);
-      if code <> 'I' then invalid (fun () -> reference_price m)
+      if code <> 'I' then invalid (fun () -> reference_price m);
+      if code <> 'h' then invalid (fun () -> halt_action m)
     end
   done
 

@@ -26,7 +26,7 @@ val decode : t -> off:int -> result [@@zero_alloc]
 val kind : t -> char [@@zero_alloc]
 val next : t -> int [@@zero_alloc]
 (** Type byte and offset just past the last successful frame. Initially
-    NUL and zero. Y L V W K J h N O expose only the common header. *)
+    NUL and zero. Y L V W K J N O expose only the common header. *)
 
 (** Other accessors raise Invalid_argument before a successful decode,
     on the wrong type or for a bad zero-based character index. ASCII fields
@@ -41,7 +41,7 @@ val timestamp : t -> int [@@zero_alloc]
 (** Unsigned 48-bit nanoseconds since midnight Eastern. *)
 
 val stock : t -> int -> char [@@zero_alloc]
-(** R H A F P Q I, eight characters. *)
+(** R H h A F P Q I, eight characters. *)
 
 (** {2 Orders and trades} *)
 
@@ -80,6 +80,15 @@ val trading_state : t -> char [@@zero_alloc]
 val reserved : t -> char [@@zero_alloc]
 val reason : t -> int -> char [@@zero_alloc]
 (** Four characters. *)
+
+(** {2 Operational halt h}
+
+    One market's own stoppage, on top of the trading action. *)
+val halt_market : t -> char [@@zero_alloc]
+(** [Q] Nasdaq, [B] BX, [X] PSX. *)
+
+val halt_action : t -> char [@@zero_alloc]
+(** [H] halted, [T] resumed. *)
 
 (** {2 Stock directory R} *)
 val market_category : t -> char [@@zero_alloc]

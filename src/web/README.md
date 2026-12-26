@@ -83,8 +83,9 @@ horizon. The sample follows the simulation clock independently of zoom.
 Mount `Hindsight_view.create ~parent map` and call `Hindsight_view.changed`
 after appending events or changing the horizon. Each column samples one
 placement time, each row a price tick. Favourable moves tint the background
-green, adverse moves red. Blue means filled with no horizon mid, blank
-means no observed fill or missing placement mid. Wait mode shades longer
+green, adverse moves red. Blue means filled with no mid at the horizon, as
+yet or because a side was missing, and blank means no observed fill or no mid
+at placement. Wait mode shades longer
 waits more strongly on a log scale. These moves ignore fees, size and
 market impact.
 
@@ -94,7 +95,8 @@ fall between columns. Hover to trace an order to its fill and the mid
 thereafter. Click to pin, click again or Escape to release. This uses a
 separate canvas, so moving the pointer costs no new raster. Wheel or
 +/− zooms time, dragging or arrows pan, double-click or Home restores
-the latest 30 minutes. Vertical panning disables automatic price fitting
+the latest 30 minutes. Enter pins an order without a pointer, arrows then
+move it, and a status element describes it for screen readers. Vertical panning disables automatic price fitting
 until reset. The display caps the price window at 512 ticks.
 
 ## A widget's lifecycle

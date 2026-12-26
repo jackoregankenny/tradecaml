@@ -2,8 +2,10 @@
     Times are finite nondecreasing seconds, prices integer ticks strictly
     between [min_int] and [max_int] (32-bit ints in JS). Use scales where
     time differences, targets and weighted sums fit floats and half ticks
-    fit exactly. Invalid inputs and out-of-sync queries raise
-    [Invalid_argument]. Costs are O(1) unless noted. N is the number of
+    fit exactly. Invalid inputs raise [Invalid_argument], and so do
+    {!set_horizon}, {!probe}, {!raster} and {!by_distance} while the history
+    has a closed event not yet appended. The other readers answer from what
+    has been appended. Costs are O(1) unless noted. N is the number of
     closed events, limited as in {!Hindsight}. Only buffer growth allocates
     on checked paths.
 

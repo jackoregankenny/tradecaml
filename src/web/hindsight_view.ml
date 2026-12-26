@@ -4,7 +4,8 @@ module C = Canvas
 
 (* The plot spans whole ticks, from low - 0.5 to low + rows - 0.5.
    The image, touch samples and pointer all use the same column centres.
-   Only the overlay changes on pointer motion. A pin keeps data coordinates. *)
+   Only the overlay changes on pointer motion. A pin keeps data coordinates,
+   and is also written out in [status] for screen readers. *)
 type t = {
   map : M.t;
   surface : Surface.t;
@@ -12,6 +13,7 @@ type t = {
   overlay : C.t;
   frame : Frame.t;
   image : Jsx.t;
+  status : Jsx.t;
   view : View.t;
   plot : View.rect;
   cache : C.measure;
@@ -21,6 +23,8 @@ type t = {
   mutable mode : M.mode;
   mutable colours : float array;
   mutable codes : int array;
+  mutable data : Jsx.t;  (* the image's ImageData, and its pixels as words *)
+  mutable pixels : Jsx.t;
   mutable events : int array;
   mutable low : int;
   mutable rows : int;
@@ -30,6 +34,7 @@ type t = {
   mutable horizon : float;
   mutable pointer : (float * float) option;
   mutable pin : (float * int) option;
+  mutable said : string;
   mutable detach : (unit -> unit) list;
 }
 
@@ -88,7 +93,8 @@ let layout t =
   t.plot.width <- Float.max 1. (width t -. Float.round (65. *. d));
   t.plot.height <- Float.max 1. (height t -. Float.round (26. *. d));
   t.events <- Array.make (Int.max 1 (Int.min 2000 (int_of_float (t.plot.width /. d)))) 0;
-  Jsx.set t.image "width" (Jsx.int (columns t))
+  Jsx.set t.image "width" (Jsx.int (columns t));
+  t.data <- Jsx.null
 
 let bounds t =
   let v = t.view in
@@ -101,9 +107,13 @@ let bounds t =
     let i = M.at t.map (centre t x) in
     t.events.(x) <- i;
     if i >= 0 then begin
+      let fit p =
+        lo := Int.min !lo p;
+        hi := Int.max !hi p
+      in
       let b = M.bid t.map i and a = M.ask t.map i in
-      if b <> min_int then lo := Int.min !lo b;
-      if a <> max_int then hi := Int.max !hi a
+      if b <> min_int then fit b;
+      if a <> max_int then fit a
     end
   done;
   (* A different sample of a short-lived high must not bounce the
@@ -123,17 +133,19 @@ let image t =
   let w = columns t and h = t.rows in
   if Array.length t.codes < w * h then t.codes <- Array.make (w * h) 0;
   M.raster t.map ~mode:t.mode ~start:t.view.x0 ~stop:t.view.x1 ~low:t.low ~columns:w ~rows:h ~dst:t.codes;
-  if Jsx.to_int (Jsx.get t.image "height") <> h then Jsx.set t.image "height" (Jsx.int h);
   let ctx = Jsx.meth t.image "getContext" [| Jsx.str "2d" |] in
-  let img = Jsx.meth ctx "createImageData" [| Jsx.int w; Jsx.int h |] in
-  let pixels = Jsx.new_ (Jsx.get Jsx.global "Uint32Array") [| Jsx.get (Jsx.get img "data") "buffer" |] in
+  if Jsx.is_nullish t.data || Jsx.to_int (Jsx.get t.image "height") <> h then begin
+    Jsx.set t.image "height" (Jsx.int h);
+    t.data <- Jsx.meth ctx "createImageData" [| Jsx.int w; Jsx.int h |];
+    t.pixels <- Jsx.new_ (Jsx.get Jsx.global "Uint32Array") [| Jsx.get (Jsx.get t.data "data") "buffer" |]
+  end;
   for y = 0 to h - 1 do
     let offset = (h - 1 - y) * w in
     for x = 0 to w - 1 do
-      set_pixel pixels (offset + x) t.colours.(128 + t.codes.(y * w + x))
+      set_pixel t.pixels (offset + x) t.colours.(128 + t.codes.(y * w + x))
     done
   done;
-  ignore (Jsx.meth ctx "putImageData" [| img; Jsx.int 0; Jsx.int 0 |]);
+  ignore (Jsx.meth ctx "putImageData" [| t.data; Jsx.int 0; Jsx.int 0 |]);
   C.smoothing t.base false;
   C.draw_image t.base t.image 0. 0. t.plot.width t.plot.height
 
@@ -249,46 +261,63 @@ let trace t fill =
     end
   end
 
-let ghost t time price =
+let order_at t time price =
   let i = M.at t.map time in
-  if i >= 0 && time <= latest t && Float.is_finite (M.mid t.map i) then begin
-    let order = M.probe t.map ~time ~price () and c = t.overlay in
-    let x = px t time and y = py t (float price) and d = dpr t in
-    let label = (match order.side with Buy -> "Buy " | Sell -> "Sell ") ^ t.format price in
-    let end_time, line1, line2 = match order.result with
-      | Never -> latest t, label, "No fill yet"
-      | Marketable -> time, label, "Marketable"
-      | Filled f ->
-          let h = M.horizon t.map in
-          let horizon = Text.fixed (if h = Float.floor h then 0 else 1) h ^ " s" in
-          let move =
-            if f.time +. h > latest t then "Waiting for " ^ horizon ^ " mid"
-            else if Float.is_nan f.markout then "No mid at " ^ horizon
-            else
-              (if f.markout > 0. then "+" else if f.markout < 0. then "\u{2212}" else "")
-              ^ Text.fixed 1 (Float.abs f.markout) ^ " ticks after " ^ horizon
-          in
-          f.time, label ^ "  ·  waited " ^ Text.fixed 1 f.wait ^ " s", move
-    in
-    C.clipped c t.plot (fun () ->
-        let xe = px t end_time in
-        C.stroke_style c t.paint.crosshair;
-        C.line_width c 1.;
-        C.begin_path c; C.vline c x 0. t.plot.height; C.stroke c;
-        C.begin_path c; C.hline c x xe y;
-        C.stroke_style c t.paint.label_bg;
-        C.line_width c (3. *. d); C.stroke c;
-        C.stroke_style c t.paint.label_text;
-        C.line_width c (1.5 *. d); C.stroke c;
-        C.fill_style c t.paint.label_text;
-        C.fill_rect c (x -. 2. *. d) (y -. 3. *. d) (4. *. d) (6. *. d);
-        match order.result with
-        | Filled _ ->
-            C.circle c xe y (4. *. d); C.fill c;
-            C.stroke_style c t.paint.label_bg; C.stroke c;
-            trace t end_time
-        | _ -> ());
-    readout t y line1 line2
+  if i >= 0 && time <= latest t && Float.is_finite (M.mid t.map i) then Some (M.probe t.map ~time ~price ()) else None
+
+(* When it ended, or the latest time if it has not, and two lines about it. *)
+let describe t (order : M.order) =
+  let label = (match order.side with Buy -> "Buy " | Sell -> "Sell ") ^ t.format order.price in
+  match order.result with
+  | Never -> latest t, label, "No fill yet"
+  | Marketable -> order.placed, label, "Marketable"
+  | Filled f ->
+      let h = M.horizon t.map in
+      let horizon = Text.fixed (if h = Float.floor h then 0 else 1) h ^ " s" in
+      let move =
+        if f.time +. h > latest t then "Waiting for " ^ horizon ^ " mid"
+        else if Float.is_nan f.markout then "No mid at " ^ horizon
+        else
+          (if f.markout > 0. then "+" else if f.markout < 0. then "\u{2212}" else "")
+          ^ Text.fixed 1 (Float.abs f.markout) ^ " ticks after " ^ horizon
+      in
+      f.time, label ^ "  ·  waited " ^ Text.fixed 1 f.wait ^ " s", move
+
+let ghost t (order : M.order) =
+  let c = t.overlay and end_time, line1, line2 = describe t order in
+  let x = px t order.placed and y = py t (float order.price) and d = dpr t in
+  C.clipped c t.plot (fun () ->
+      let xe = px t end_time in
+      C.stroke_style c t.paint.crosshair;
+      C.line_width c 1.;
+      C.begin_path c; C.vline c x 0. t.plot.height; C.stroke c;
+      C.begin_path c; C.hline c x xe y;
+      C.stroke_style c t.paint.label_bg;
+      C.line_width c (3. *. d); C.stroke c;
+      C.stroke_style c t.paint.label_text;
+      C.line_width c (1.5 *. d); C.stroke c;
+      C.fill_style c t.paint.label_text;
+      C.fill_rect c (x -. 2. *. d) (y -. 3. *. d) (4. *. d) (6. *. d);
+      match order.result with
+      | Filled _ ->
+          C.circle c xe y (4. *. d); C.fill c;
+          C.stroke_style c t.paint.label_bg; C.stroke c;
+          trace t end_time
+      | _ -> ());
+  readout t y line1 line2
+
+(* Only a pinned order: announcing every one under the pointer is noise. *)
+let announce t order =
+  let words = match t.pin, order with
+    | None, _ -> ""
+    | Some _, None -> "No market there"
+    | Some _, Some (o : M.order) ->
+        let _, line1, line2 = describe t o in
+        (Ticks.label_for ~unit_:(Seconds 1.) o.placed).label ^ ", " ^ line1 ^ ", " ^ line2
+  in
+  if words <> t.said then begin
+    t.said <- words;
+    Jsx.set t.status "textContent" (Jsx.str words)
   end
 
 let draw t _ dirty =
@@ -300,7 +329,9 @@ let draw t _ dirty =
   end;
   C.clear t.overlay (width t) (height t);
   let selected = match t.pin with Some _ -> t.pin | None -> Option.bind t.pointer (pick t) in
-  Option.iter (fun (time, price) -> ghost t time price) selected;
+  let order = Option.bind selected (fun (time, price) -> order_at t time price) in
+  Option.iter (ghost t) order;
+  announce t order;
   false
 
 let listen t =
@@ -340,39 +371,75 @@ let listen t =
     end;
     repaint t
   in
+  (* Arrows move the pinned order a tick, or a hundredth of the window. *)
+  let nudge seconds ticks =
+    Option.iter (fun (time, price) ->
+        let time = Float.max v.x0 (Float.min (Float.min v.x1 (latest t)) (time +. seconds)) in
+        t.pin <- Some (time, Int.max t.low (Int.min (t.low + t.rows - 1) (price + ticks))))
+      t.pin;
+    changed t
+  in
+  let choose () =
+    if M.length t.map > 0 then begin
+      t.pin <-
+        (match t.pin with
+         | Some _ -> None
+         | None ->
+             match Option.bind t.pointer (pick t) with
+             | Some _ as under_pointer -> under_pointer
+             | None ->
+                 let time = centre t (columns t / 2) in
+                 let i = M.at t.map time in
+                 let bid = if i < 0 then min_int else M.bid t.map i in
+                 Some (time, if bid = min_int then t.low + t.rows / 2 else bid));
+      changed t
+    end
+  in
+  let arrow e x y =
+    prevent e;
+    if Option.is_some t.pin then nudge (float x *. View.span_x v *. 0.01) y
+    else pan (float x *. View.span_x v *. 0.1) (2 * y)
+  in
   let key e =
-    let shift = View.span_x v *. 0.1 and middle = t.plot.width *. 0.5 in
+    let middle = t.plot.width *. 0.5 in
     match Jsx.to_string (Jsx.get e "key") with
+    | "Enter" -> prevent e; choose ()
     | "Home" -> prevent e; reset ()
     | "Escape" -> t.pin <- None; t.pointer <- None; changed t
-    | "ArrowLeft" -> prevent e; pan (-.shift) 0
-    | "ArrowRight" -> prevent e; pan shift 0
-    | "ArrowDown" -> prevent e; pan 0. (-2)
-    | "ArrowUp" -> prevent e; pan 0. 2
+    | "ArrowLeft" -> arrow e (-1) 0
+    | "ArrowRight" -> arrow e 1 0
+    | "ArrowDown" -> arrow e 0 (-1)
+    | "ArrowUp" -> arrow e 0 1
     | "+" | "=" -> prevent e; zoom middle 0.7
     | "-" -> prevent e; zoom middle (1. /. 0.7)
     | _ -> ()
   in
+  (* One pointer drags at a time: its id and where it was. *)
   let drag = ref None and moved = ref false in
+  let id e = Jsx.to_int (Jsx.get e "pointerId") in
   let down e =
-    if Jsx.to_int (Jsx.get e "button") = 0 then begin
+    if Option.is_none !drag && Jsx.to_int (Jsx.get e "button") = 0 then begin
+      let x, y = pos e in
       moved := false;
-      drag := Some (pos e);
+      drag := Some (id e, x, y);
       ignore (Jsx.meth root "setPointerCapture" [| Jsx.get e "pointerId" |])
     end
   in
+  let release e = match !drag with Some (held, _, _) when held = id e -> drag := None | _ -> () in
+  let leave e = release e; t.pointer <- None; changed t in
   let move e =
     let x, y = pos e in
-    t.pointer <- Some (x, y);
     match !drag with
-    | None -> changed t
-    | Some (a, b) ->
+    | None -> t.pointer <- Some (x, y); changed t
+    | Some (held, _, _) when held <> id e -> ()
+    | Some (held, a, b) ->
+        t.pointer <- Some (x, y);
         if !moved || Float.abs (x -. a) +. Float.abs (y -. b) > 4. *. dpr t then begin
           moved := true;
           let row = t.plot.height /. float t.rows in
           let ticks = int_of_float ((y -. b) /. row) in
           pan ((a -. x) *. View.span_x v /. t.plot.width) ticks;
-          drag := Some (x, b +. float ticks *. row)
+          drag := Some (held, x, b +. float ticks *. row)
         end
   in
   let click e =
@@ -390,26 +457,36 @@ let listen t =
   in
   Jsx.style root "cursor" "crosshair";
   Jsx.style root "outlineOffset" "-2px";
-  let label = "Hypothetical fills by time and price. Arrows pan, plus and minus zoom, Home follows live. Click to pin." in
+  let label = "Hypothetical fills by time and price. Arrows pan, plus and minus zoom, Home follows live. Enter or a click picks an order, then arrows move it and Escape lets go." in
+  ignore (Jsx.meth root "setAttribute" [| Jsx.str "role"; Jsx.str "application" |]);
   ignore (Jsx.meth root "setAttribute" [| Jsx.str "aria-label"; Jsx.str label |]);
   [ on "focus" (fun _ -> Jsx.style root "outline" ("2px solid " ^ Theme.css t.theme.line));
     on "blur" (fun _ -> Jsx.style root "outline" "none");
     on "pointerdown" down; on "pointermove" move;
-    on "pointerup" (fun _ -> drag := None);
-    on "pointercancel" (fun _ -> drag := None; t.pointer <- None; changed t);
-    on "pointerleave" (fun _ -> t.pointer <- None; changed t);
+    on "pointerup" release; on "lostpointercapture" release;
+    on "pointercancel" leave; on "pointerleave" (fun _ -> t.pointer <- None; changed t);
     on "click" click; on "dblclick" (fun _ -> reset ());
     on "wheel" wheel; on "keydown" key ]
+
+(* On the page for screen readers, but not on the screen. *)
+let live_region root =
+  let el = Jsx.el "div" in
+  List.iter (fun (k, v) -> Jsx.style el k v)
+    [ "position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)" ];
+  ignore (Jsx.meth el "setAttribute" [| Jsx.str "role"; Jsx.str "status" |]);
+  Jsx.append_child root el;
+  el
 
 let create ?(theme = Theme.dark) ?(mode = M.Outcome) ?(format = string_of_int) ~parent map =
   let surface = Surface.create ~parent 2 in
   let layer i = C.get (Surface.layer surface i) in
   let t = {
     map; surface; base = layer 0; overlay = layer 1; frame = Frame.create (); image = Jsx.el "canvas";
+    status = live_region (Surface.root surface);
     view = View.create (); plot = View.rect (); cache = C.measure_cache (); format;
-    theme; paint = Paint.make theme 1.; mode; colours = colours theme mode; codes = [||]; events = [||];
+    theme; paint = Paint.make theme 1.; mode; colours = colours theme mode; codes = [||]; data = Jsx.null; pixels = Jsx.null; events = [||];
     low = -12; rows = 24; following = true; auto_price = true; drawn = -1; horizon = nan;
-    pointer = None; pin = None; detach = []
+    pointer = None; pin = None; said = ""; detach = []
   } in
   let layout () = Frame.invalidate t.frame resize in
   Frame.set_draw t.frame (draw t);

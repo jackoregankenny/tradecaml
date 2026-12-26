@@ -4,9 +4,8 @@
 
     Prices are integer ticks strictly between [min_int] and [max_int].
     Event numbers start at zero. Keep the corresponding times separately.
-    Ints are 32 bits under js_of_ocaml. Let [C] be the largest power of
-    two at most [Sys.max_array_length / 2]. The limits are [C] events
-    and [C] distinct executed prices per side, subject to memory.
+    Ints are 32 bits under js_of_ocaml. The limits are {!capacity} events
+    and as many distinct executed prices per side, subject to memory.
 
     Except for {!create}, operations are checked [[@zero_alloc]] in
     release builds, excluding geometric buffer and directory growth.
@@ -27,6 +26,9 @@
 type side = Buy | Sell
 type t : mutable_data
 
+val capacity : int
+(** The largest power of two at most [Sys.max_array_length / 2]. *)
+
 val create : unit -> t
 (** An empty day. O(1). *)
 
@@ -39,7 +41,7 @@ val create : unit -> t
     call. *)
 
 val begin_event : t -> int [@@zero_alloc]
-(** Open the next event and return its number in [0 .. C - 1]. *)
+(** Open the next event and return its number in [0 .. capacity - 1]. *)
 
 val executed : t -> side:side -> price:int -> born:int -> unit [@@zero_alloc]
 (** A resting maker traded, even partially. Give its side, limit and
@@ -62,7 +64,7 @@ val touch : t -> bid:int -> ask:int -> unit [@@zero_alloc]
     Query between events. All placement events must be closed. *)
 
 val length : t -> int [@@zero_alloc]
-(** Number of closed events, in [0 .. C]. O(1). Like {!fill}, raises
+(** Number of closed events, in [0 .. capacity]. O(1). Like {!fill}, raises
     [Invalid_argument] during an unfinished event. *)
 
 val marketable : int

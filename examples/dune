@@ -11,4 +11,4 @@
  (name itch_example)
  (modules itch_example)
  (modes native)
- (libraries itch md))
+ (libraries hindsight itch md))

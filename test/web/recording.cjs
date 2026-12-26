@@ -58,7 +58,7 @@ class Element {
   scrollIntoView() {}
   focus() { document.activeElement = this; this.fire("focus") }
   fire(k, props) {
-    const e = {button:0, clientX:0, clientY:0, deltaX:0, deltaY:0, preventDefault(){}, ...props};
+    const e = {button:0, pointerId:1, clientX:0, clientY:0, deltaX:0, deltaY:0, preventDefault(){}, ...props};
     e.offsetX = e.clientX; e.offsetY = e.clientY;
     (this.listeners[k] || this["on" + k])?.(e)
   }
@@ -85,9 +85,18 @@ if (process.argv[2]) {
   Element.prototype.getContext = function () {
     return this.ctx ??= new Proxy(new Recording(), {get: (o, k) => k in o ? o[k] : () => ({addColorStop() {}})})
   };
-  if (process.argv[3] === "hindsight") {
-    let images = 0;
+  if (process.argv[3] === "bids") {
     Recording.prototype.createImageData = (w, h) => ({data:new Uint8ClampedArray(4 * w * h)});
+    require("./bids_js.bc.js");
+    frame(0);
+    const prices = nodes.map.children[0].children[0].ctx.texts().filter(s => !s.includes(":")).map(Number);
+    assert(prices.length > 0 && prices.every(p => p > 9950 && p < 10050), "axis is not around the bids: " + prices);
+    console.log("hindsight: a map with no offers shows its bids");
+    return;
+  }
+  if (process.argv[3] === "hindsight") {
+    let images = 0, buffers = 0;
+    Recording.prototype.createImageData = (w, h) => (buffers++, {data:new Uint8ClampedArray(4 * w * h)});
     Recording.prototype.putImageData = function (image) {
       images++;
       const colours = new Set(new Uint32Array(image.data.buffer));
@@ -102,7 +111,7 @@ if (process.argv[2]) {
     console.log("hindsight: preload and first frame", Math.round(performance.now() - start), "ms in Node");
     assert.equal(document.documentElement.dataset.theme, theme);
     assert.equal(images, 1);
-    const map = nodes.map.children[0], [base, overlay] = map.children.map(c => c.ctx);
+    const map = nodes.map.children[0], [base, overlay] = map.children.map(c => c.ctx), status = map.children[2];
     assert.match(map.attrs["aria-label"], /price/);
     assert(base.texts().some(s => s.includes(":")));
     assert(base.texts().some(s => s.includes(".")));
@@ -118,7 +127,33 @@ if (process.argv[2]) {
     map.fire("click", point); map.fire("pointerleave"); frame(32);
     assert(overlay.texts().length > 0);
     assert.equal(images, 1);
+    assert.equal(status.attrs.role, "status");
+    assert.match(status.textContent, /^\d\d:\d\d:\d\d, (Buy|Sell) [\d.]+  ·  waited [\d.]+ s, .*ticks after 10 s$/);
     map.key("Escape"); frame(48);
+    assert.equal(status.textContent, "");
+    // The same without a pointer: pick, move, let go.
+    const order = () => status.textContent.match(/^([\d:]+), (Buy|Sell) ([\d.]+)/).slice(1);
+    map.key("Enter"); frame(49);
+    const [, , price] = order();
+    map.key("ArrowDown"); frame(50);
+    assert.equal(Math.round(100 * (price - order()[2])), 1);
+    const [placed] = order();
+    map.key("ArrowLeft"); frame(51);
+    assert(order()[0] < placed);
+    map.key("Enter"); frame(52);
+    assert.equal(status.textContent, "");
+    assert.equal(images, 1);
+    // A second finger neither takes over the drag nor ends it.
+    map.fire("pointerdown", point);
+    map.fire("pointerdown", {clientX:200, clientY:40, pointerId:2});
+    map.fire("pointermove", {clientX:300, clientY:40, pointerId:2});
+    map.fire("pointerup", {clientX:300, clientY:40, pointerId:2});
+    frame(53);
+    assert.equal(images, 1);
+    map.fire("lostpointercapture", point);
+    map.fire("pointermove", {clientX:200, clientY:40}); frame(53);
+    assert.equal(images, 1);
+    map.fire("pointerleave"); frame(54);
     nodes.wait.fire("click"); frame(64);
     assert.equal(nodes.moves.hidden, true);
     assert.equal(images, 2);
@@ -127,6 +162,7 @@ if (process.argv[2]) {
     assert.equal(images, 3);
     map.fire("wheel", {...point, deltaY:-300}); frame(96);
     map.fire("pointerdown", point);
+    map.fire("pointerup", {...point, pointerId:2});
     map.fire("pointermove", {clientX:80, clientY:44});
     map.fire("pointerup", point); frame(112);
     map.key("ArrowRight"); map.key("+"); frame(128);
@@ -139,6 +175,7 @@ if (process.argv[2]) {
     assert(!next);
     nodes.pause.fire("click"); frame(548); frame(1050); frame(1066);
     assert.equal(images, 9);
+    assert(buffers < images, "pixels are not reused");
     console.log("hindsight: demo frames passed in", theme);
     return;
   }

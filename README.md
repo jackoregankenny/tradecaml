@@ -47,7 +47,7 @@ knows nothing about where your data comes from.
   <a href="https://jackoregankenny.github.io/tradecaml/hindsight.html">
     <picture>
       <source media="(prefers-color-scheme: light)" srcset="docs/img/hindsight-light.png">
-      <img src="docs/img/hindsight-dark.png" alt="A map of time against price. Each point is an order that could have been placed there, green if it made money after filling and red if it lost" width="100%">
+      <img src="docs/img/hindsight-dark.png" alt="A map of time against price. Each point is an order that could have been placed there, green if the price moved its way after it filled and red if it moved against it" width="100%">
     </picture>
   </a>
 </p>
@@ -57,8 +57,8 @@ You can replay a trading day and ask what would have happened to one order.
 point in the picture is an order: a buy below the market, a sell above it. The
 colour says whether the price then moved its way or ran it over.
 
-It keeps up with the market as the day happens, at 87 ns an event, and draws a
-million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
+It keeps up with the market as the day happens, at 87 ns an event, and works
+out the colours for a million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
 to. On a real Nasdaq day, 120,000 random orders in six busy stocks, each followed
 message by message, [all filled exactly when it said](src/hindsight/README.md#on-real-orders).
 
@@ -114,7 +114,7 @@ That is a [real program](examples/lob_example.ml). So is every file in
 [OxCaml](https://oxcaml.org) is Jane Street's branch of OCaml. It keeps the
 language and adds control over memory, checked by the compiler.
 
-- **The build fails if a hot path could allocate.** 208 public functions are
+- **The build fails if a hot path could allocate.** 210 public functions are
   marked `[@@zero_alloc]`, from matching an order to updating the ladder.
   Growth happens in a few slow paths, each marked `[@zero_alloc assume]` so you can find them.
 - **Numbers stay out of the heap.** Unboxed floats and tuples cross function
@@ -129,7 +129,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | | Time | Benchmark |
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
-| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 96 ns | `itch_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 97 ns | `itch_bench` |
 | Recording a market event for Hindsight | 87 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |

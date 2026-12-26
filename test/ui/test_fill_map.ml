@@ -152,6 +152,27 @@ let edges () =
   M.by_distance t ~start:0. ~stop:10. ~side:Buy ~patience:5. ~dst:stats;
   assert (M.share stats.(0) = 0. && Float.is_nan (M.share stats.(1)))
 
+(* A bid held for a second and hit at its end, by the Unix clock: 100 ns of
+   patience is far below the spacing of floats up there. *)
+let epoch () =
+  let h = H.create () in
+  let t = M.create ~horizon:0. h and start = 1.7e9 in
+  ignore (H.begin_event h : int);
+  H.rested h ~side:Buy ~price:100;
+  H.touch h ~bid:100 ~ask:102;
+  M.append t ~time:start ~bid:100 ~ask:102;
+  ignore (H.begin_event h : int);
+  invalid (fun () -> M.probe t ~time:start ~price:100 ());
+  H.crossed h ~price:99;
+  H.touch h ~bid:98 ~ask:102;
+  assert (M.length t = 1 && M.at t start = 0 && M.mid t 0 = 101.);
+  invalid (fun () -> M.probe t ~time:start ~price:100 ());
+  M.append t ~time:(start +. 1.) ~bid:98 ~ask:102;
+  let s = [| M.stats () |] in
+  M.by_distance t ~start ~stop:(start +. 1.) ~side:Buy ~patience:1e-7 ~dst:s;
+  assert (Float.abs (M.share s.(0) -. 1e-7) < 1e-15 && Float.abs (M.mean_wait s.(0) -. 5e-8) < 1e-15)
+
 let () =
   edges ();
+  epoch ();
   for seed = 0 to 59 do day seed done
