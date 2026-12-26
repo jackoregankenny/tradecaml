@@ -5,7 +5,8 @@
 type field = Own_bid | Bid | Price | Ask | Own_ask | Bought | Sold | Bid_cum | Ask_cum
 
 val ladder : traded:bool -> cumulative:bool -> field array
-(** Symmetric around [Price]. O(1). *)
+(** Symmetric around [Price]. Traded lots sit beside the resting side they
+    hit: [Sold] left with the bids, [Bought] right with the asks. O(1). *)
 
 val side : field -> Md.Depth.side option
 (** The wing containing this column, [None] for price. O(1). *)
