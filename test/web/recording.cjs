@@ -12,6 +12,8 @@ function frame(ms) {
 class Recording {
   calls = [];
   stack = [];
+  bounds = undefined;
+  path = undefined;
   fillRect(...args) { assert(drawing); this.calls.push(["rect", ...args, this.fillStyle]) }
   save() { this.stack.push(this.bounds) }
   restore() { this.bounds = this.stack.pop() }
@@ -42,13 +44,14 @@ class Element {
   value = "";
   constructor(tag) { this.tag = tag }
   appendChild(node) { node.parent = this; this.children.push(node) }
+  insertBefore(node, next) { node.parent = this; const i = this.children.indexOf(next); this.children.splice(i < 0 ? this.children.length : i, 0, node) }
   remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1) }
   set textContent(s) { this.content = s; this.children.length = 0 }
   get textContent() { return (this.content || "") + this.children.map(c => c.textContent).join("") }
   setAttribute(k,v) { this.attrs[k] = v }
   removeAttribute(k) { delete this.attrs[k] }
   getContext() { return this.ctx = new Recording() }
-  getBoundingClientRect() { return {left:0, top:0} }
+  getBoundingClientRect() { return {left:0, top:0, width:this.clientWidth, height:this.clientHeight} }
   addEventListener(k,f) { this.listeners[k] = f }
   removeEventListener(k,f) { assert.equal(f, this.listeners[k]); delete this.listeners[k] }
   setPointerCapture() {}
@@ -73,16 +76,26 @@ if (process.argv[2]) {
   globalThis.location = {search: "?theme=" + theme};
   document.documentElement = {dataset:{}};
   document.getElementById = id => nodes[id] ??= new Element("div");
-  require("../../demo/widgets.bc.js");
+  // Charts draw with much more of the canvas API than the widgets, so any
+  // method the recorder lacks does nothing, and only clipped text is checked.
+  const {fillText} = Recording.prototype;
+  Recording.prototype.fillText = function (s, ...at) {
+    if (this.bounds) fillText.call(this, s, ...at); else this.calls.push(["text", s, ...at])
+  };
+  Element.prototype.getContext = function () {
+    return this.ctx ??= new Proxy(new Recording(), {get: (o, k) => k in o ? o[k] : () => ({addColorStop() {}})})
+  };
+  require("../../demo/terminal.bc.js");
   for (const ms of [0,250,266,500,516]) frame(ms);
   assert.equal(document.documentElement.dataset.theme, theme);
-  for (const id of ["depth","watch","tape"]) {
-    assert(nodes[id].children[0].children[0].ctx.texts().length > 0);
+  for (const id of ["depth","watch","tape","price","footprint"]) {
+    const drawn = nodes[id].children[0].children.flatMap(c => c.ctx?.texts() ?? []);
+    assert(drawn.length > 0, id + " drew no text");
   }
   assert.match(nodes.time.textContent, /ms \/ frame/);
   nodes.commands.fire("click"); frame(532);
   assert.equal(document.activeElement.attrs.role, "combobox");
-  console.log("widgets: demo frames passed in", theme);
+  console.log("terminal: demo frames passed in", theme);
   return;
 }
 require("./widgets_js.bc.js");

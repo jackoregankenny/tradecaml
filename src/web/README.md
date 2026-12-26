@@ -27,7 +27,7 @@ The browser layer: canvases, WebGPU and input. js_of_ocaml only.
 
 Link `tradecaml-web` and open `Tradecaml_web`. Give each canvas a sized
 parent. Mount a single palette, typically under the document body. See
-[widgets.ml](../../demo/widgets.ml) and [widgets.html](../../demo/widgets.html)
+[terminal.ml](../../demo/terminal.ml) and [terminal.html](../../demo/terminal.html)
 in the `@demo` build. Use `?theme=light` or `?theme=dark`. The time readout
 is the mean interval between animation frames, including missed frames.
 
