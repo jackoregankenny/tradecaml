@@ -6,6 +6,10 @@
    in Series, every mutation is recorded in a small ring so caches (the
    candle LOD levels) can recompute only what changed. *)
 
+(* All six columns cover [0,len). Append reserves len before writing,
+   prepend copies exactly the older length, and of_arrays checks every
+   length before its loop. Lower-bound probes are in [lo,hi) within len.
+   Masking by edit_ring-1 indexes the power-of-two ring even after wrap. *)
 let edit_ring = 64
 
 type t = {
@@ -51,7 +55,7 @@ let bump t p =
 
 let min_edit_since t v =
   if v = t.version then max_int
-  else if v > t.version || t.version - v > edit_ring then 0
+  else if v > t.version || t.version - v < 0 || t.version - v > edit_ring then 0
   else begin
     let m = ref max_int in
     for u = v + 1 to t.version do
@@ -71,7 +75,7 @@ let touch t a b =
 
 let[@zero_alloc] [@inline] append t ~time ~open_ ~high ~low ~close ~volume =
   let n = t.len in
-  if n > 0 && time <= Column.get t.time (n - 1) then
+  if not (Float.is_finite time) || (n > 0 && time <= Column.get t.time (n - 1)) then
     invalid_arg "Bars.append: time must be increasing";
   let reserve c = Column.reserve c (n + 1) in
   reserve t.time; reserve t.o; reserve t.h; reserve t.l; reserve t.c; reserve t.v;
@@ -145,7 +149,7 @@ let scratch = Pyramid.range ()
 
 let[@zero_alloc] price_range t i j (r : Pyramid.range) =
   let org = origin t in
-  let a = org + Int.max 0 i and b = org + Int.min t.len j in
+  let a = org + Int.min t.len (Int.max 0 i) and b = org + Int.max 0 (Int.min t.len j) in
   Pyramid.minmax t.lp t.l a b scratch;
   let lo = scratch.lo in
   Pyramid.minmax t.hp t.h a b scratch;
@@ -154,7 +158,7 @@ let[@zero_alloc] price_range t i j (r : Pyramid.range) =
 
 let[@zero_alloc] volume_range t i j r =
   let org = origin t in
-  Pyramid.minmax t.vp t.v (org + Int.max 0 i) (org + Int.min t.len j) r
+  Pyramid.minmax t.vp t.v (org + Int.min t.len (Int.max 0 i)) (org + Int.max 0 (Int.min t.len j)) r
 
 (* First index whose time is >= [v] (a float record, so the key isn't boxed). *)
 let lower_bound t (r : Pyramid.range) =

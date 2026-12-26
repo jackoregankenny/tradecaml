@@ -30,7 +30,7 @@ val style : t -> style
 val overlay : t -> bool
 
 val add : t -> time:float -> float -> unit
-(** @raise Invalid_argument if [time] is before the last point's. *)
+(** @raise Invalid_argument if [time] isn't finite or is before the last point's. *)
 
 val length : t -> int
 (** Points added. *)
@@ -38,7 +38,9 @@ val length : t -> int
 val sync : t -> Bars.t -> interval:float -> unit
 (** Place new points on the bars ([interval]: seconds per bar). Cheap when
     nothing changed; places everything again when the bars are different
-    ones or history arrived in front. *)
+    ones, the interval changes, a new bar overlaps a placed point or
+    history arrived in front. Non-positive
+    intervals and NaN use one second. *)
 
 val placed : t -> Series.t
 (** Placed points: x is the position on the bar axis (bar [i] spans

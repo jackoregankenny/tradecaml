@@ -4,6 +4,8 @@
 type t : mutable_data
 
 val create : int -> t
+(** @raise Invalid_argument unless the sample capacity is positive. *)
+
 val add : t -> float -> unit
 val clear : t -> unit
 val count : t -> int
