@@ -36,7 +36,7 @@ let span dt l r =
   else Some (Int.min pa pb, Int.max pa pb, Int.min qa qb, Int.max qa qb)
 
 let spans t dt l = List.filter_map (span dt l) t.ranges
-let mem spans ~row ~col = List.exists (fun (a, b, c0, c1) -> row >= a && row <= b && col >= c0 && col <= c1) spans
+let mem spans ~(row : int) ~(col : int) = List.exists (fun (a, b, c0, c1) -> row >= a && row <= b && col >= c0 && col <= c1) spans
 
 let chosen t dt l =
   let sp = spans t dt l in

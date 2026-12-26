@@ -1,16 +1,18 @@
 type field = Own_bid | Bid | Price | Ask | Own_ask | Bought | Sold | Bid_cum | Ask_cum
 
+(* Sellers trade against bids, buyers against asks, so traded lots sit
+   beside the resting side they hit, as in a footprint. *)
 let ladder ~traded ~cumulative =
   Array.concat
     [ (if cumulative then [| Bid_cum |] else [||]);
-      (if traded then [| Bought |] else [||]);
-      [| Own_bid; Bid; Price; Ask; Own_ask |];
       (if traded then [| Sold |] else [||]);
+      [| Own_bid; Bid; Price; Ask; Own_ask |];
+      (if traded then [| Bought |] else [||]);
       (if cumulative then [| Ask_cum |] else [||]) ]
 
 let side = function
-  | Own_bid | Bid | Bought | Bid_cum -> Some Md.Depth.Bid
-  | Own_ask | Ask | Sold | Ask_cum -> Some Md.Depth.Ask
+  | Own_bid | Bid | Sold | Bid_cum -> Some Md.Depth.Bid
+  | Own_ask | Ask | Bought | Ask_cum -> Some Md.Depth.Ask
   | Price -> None
 
 let weight = function

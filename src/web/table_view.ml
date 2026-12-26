@@ -215,12 +215,6 @@ let body t r ts i selected =
   done;
   fill t p.grid 0. (y +. h -. 1.) (width t) 1.
 
-(* Selection.mem is polymorphic internally. These spans are whole rows,
-   so we only have to test the vertical bounds. *)
-let rec selected_row (i : int) = function
-  | [] -> false
-  | (a, b, _, _) :: rest -> (i >= a && i <= b) || selected_row i rest
-
 let repaint t ts all regroup =
   let top = D.top t.data in
   let count = D.window t.data ~top t.entries in
@@ -230,7 +224,7 @@ let repaint t ts all regroup =
     let r = t.slots.(i) in
     let entry = if i < count then t.entries.(i) else if i = Array.length t.entries then -1 else blank in
     let version = if entry = blank then 0 else D.version_of t.data entry in
-    let selected = i < count && selected_row (top + i) spans in
+    let selected = i < count && Selection.mem spans ~row:(top + i) ~col:0 in
     let changed = Grid.update r.stamp ~entry ~version ~flags:(Bool.to_int selected) in
     if changed || all || ts >= r.expires || (regroup && entry < 0) then begin
       fill t t.paint.bg 0. (float_of_int (i + 1) *. t.height) (width t) t.height;
