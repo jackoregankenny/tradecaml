@@ -22,6 +22,7 @@
     the requested range with [nan], even if the seed would exceed [max_int].
     For SMA, WMA, standard deviation and extrema, a window containing
     a NaN gives NaN. Output resumes at the next complete window.
+    Period-one averages copy each input, including after a NaN.
     @raise Invalid_argument unless [0 <= from <= n], [first >= 0],
     [lag >= 0] and [p >= 1] where applicable. *)
 

@@ -183,3 +183,14 @@ let () =
   Kernel.ema ~src ~dst ~first:0 ~p:3 ~from:0 ~n:4;
   assert (Float.is_nan (Column.get dst 1));
   assert (Column.get dst 2 = 2. && Column.get dst 3 = 4.)
+
+let () =
+  let src = Column.create () and dst = Column.create () in
+  List.iter (fun c -> Column.reserve c 5) [src; dst];
+  List.iteri (Column.set src) [1e30; 1.; nan; 3.; -1e30];
+  List.iter (fun f ->
+    f ~src ~dst ~first:0 ~p:1 ~from:0 ~n:5;
+    for i = 0 to 4 do assert (Float.equal (Column.get src i) (Column.get dst i)) done)
+    Kernel.[ sma; wma; ema; rma ];
+  Kernel.stdev ~src ~dst ~first:0 ~p:1 ~from:0 ~n:5;
+  assert (Column.get dst 1 = 0. && Float.is_nan (Column.get dst 2) && Column.get dst 3 = 0.)
