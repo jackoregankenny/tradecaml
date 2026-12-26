@@ -1,0 +1,14 @@
+(executable
+ (name micro_js)
+ (modes js byte)
+ (libraries tradecaml.micro tradecaml.md tradecaml.colstore))
+
+(rule
+ (alias js)
+ (deps micro_js.bc-for-jsoo micro_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o micro_js.pretty.js micro_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' micro_js.pretty.js")
+   (run node micro_js.bc.js))))

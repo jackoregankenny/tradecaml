@@ -1,5 +1,5 @@
 ; One short program per library: what its README shows, compiled and run by
 ; `dune test` so it can't go stale.
 (tests
- (names cal_example flow_example keys_example lob_example md_example micro_example stats_example table_example)
+ (names cal_example flow_example keys_example lob_example md_example micro_example stats_example table_example tape_example)
  (libraries tradecaml stdlib_upstream_compatible))

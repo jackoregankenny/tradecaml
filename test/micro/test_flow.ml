@@ -123,19 +123,18 @@ let random_tape seed =
       done;
       length := if rand 12 = 0 then rand 70 else Int.min 100 (!length + rand 5)
     end;
-    let sync = if prepend then Flow.rebuild else Flow.update in
-    sync fixed tape ~length:!length;
-    sync irregular tape ~length:!length;
+    Flow.update fixed tape ~length:!length;
+    Flow.update irregular tape ~length:!length;
     check_flow fixed !prints ~start:fixed_start ~stop:(fun i -> fixed_start (i + 1)) ~length:!length ~anchor;
     let stop i = if i + 1 = !length then infinity else start (i + 1) in
     check_flow irregular !prints ~start ~stop ~length:!length ~anchor;
     if rand 5 = 0 then begin
       since := float_of_int (rand 300 - 50);
       Vwap.rebuild vwap tape ~anchor:!since
-    end else if prepend then Vwap.rebuild vwap tape else Vwap.update vwap tape;
+    end else Vwap.update vwap tape;
     check_vwap vwap !prints !since;
     List.iter (fun (kind, b) ->
-      (if prepend then Trade_bars.rebuild else Trade_bars.update) b tape;
+      Trade_bars.update b tape;
       check_bars b kind !prints) bars
   done
 
@@ -175,7 +174,7 @@ let edges () =
   let older = Trades.create () in
   Trades.append older ~time:0. ~price:3. ~size:0. ~side:Buy;
   Trades.prepend tape older;
-  Flow.rebuild f tape ~length:3; Vwap.rebuild v tape; Trade_bars.rebuild b tape;
+  sync ();
   assert (Flow.sell f 0 = 1. && Flow.cvd f 2 = -1. && Vwap.price v = 2.);
   assert (Trade_bars.count b 0 = 2 && Trade_bars.open_ b 0 = 3.);
   Trades.append tape ~time:0. ~price:2. ~size:1e30 ~side:Buy;
@@ -206,10 +205,11 @@ let edges () =
     invalid (fun () -> Flow.create ~anchor:x (Starts starts))) [nan; infinity; neg_infinity];
   let bad = Trades.create () in
   Trades.append bad ~time:0. ~price:7. ~size:1. ~side:Sell;
-  Trades.append bad ~time:1. ~price:7. ~size:nan ~side:Sell;
-  invalid (fun () -> Flow.rebuild f bad ~length:2);
-  invalid (fun () -> Trade_bars.rebuild b bad);
-  invalid (fun () -> Vwap.rebuild v bad);
+  Trades.append bad ~time:0. ~price:7. ~size:nan ~side:Sell;
+  Trades.prepend tape bad;
+  invalid (fun () -> Flow.update f tape ~length:3);
+  invalid (fun () -> Trade_bars.update b tape);
+  invalid (fun () -> Vwap.update v tape);
   assert (Flow.length f = 3 && Flow.cvd f 2 = 1e30);
   assert (Trade_bars.length b = 2 && Trade_bars.volume b 1 = 1e30);
   assert (Vwap.price v = 2. && Vwap.volume v = 1e30);

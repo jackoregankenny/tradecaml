@@ -16,6 +16,7 @@ type t = {
   mutable counts : int array;
   mutable len : int;
   mutable seen : int;
+  mutable origin : int;
   mutable forming : bool;
 }
 
@@ -26,7 +27,7 @@ let create threshold =
      if not (v > 0. && Float.is_finite v) then invalid_arg "Trade_bars: invalid threshold");
   { threshold; time = Column.create (); open_ = Column.create (); high = Column.create (); low = Column.create ();
     close = Column.create (); volume = Column.create (); notional = Column.create (); counts = [||];
-    len = 0; seen = 0; forming = false }
+    len = 0; seen = 0; origin = 0; forming = false }
 
 let[@zero_alloc] length t = t.len
 let[@inline] check t i = if i < 0 || i >= t.len then invalid_arg "Trade_bars: index out of bounds"
@@ -71,7 +72,8 @@ let[@zero_alloc] add t tape j =
     | Volume target -> v < target
     | Notional target -> value < target
 
-let[@zero_alloc] compute t tape ~from =
+let[@zero_alloc] update t tape =
+  let from = if Trades.origin tape = t.origin then t.seen else 0 in
   let n = Trades.length tape in
   (* Spreads trade below zero, but negative notional would never close a bar. *)
   let least = match t.threshold with Notional _ -> 0. | Trades _ | Volume _ -> Float.neg_infinity in
@@ -82,7 +84,5 @@ let[@zero_alloc] compute t tape ~from =
   done;
   if from = 0 then begin t.len <- 0; t.forming <- false end;
   for i = from to n - 1 do add t tape i done;
+  t.origin <- Trades.origin tape;
   t.seen <- n
-
-let[@zero_alloc] update t tape = compute t tape ~from:t.seen
-let[@zero_alloc] rebuild t tape = compute t tape ~from:0
