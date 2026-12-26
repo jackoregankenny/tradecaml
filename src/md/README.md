@@ -3,7 +3,7 @@
 # `md` · `tradecaml.md`
 
 The market data model: what an instrument's prices mean, a tape of trades
-with their aggressor side, and a level-2 book. These are the shapes the
+with their aggressor side, level-2 depth and individual orders. These are the shapes the
 ladder, tape, heatmap and footprint read. The library takes data from any
 source: nothing here knows about a venue or a wire format.
 
@@ -48,16 +48,55 @@ let () =
 | `Instrument` | Symbol, tick, lot, decimals; float ↔ ticks and lots | Round to nearest; NaN, infinite and out-of-range results raise, so every converted price is a valid `Depth` price. Decimals come from the tick when not given (0.25 → 2, 1/32 → 5). The record is `private`: only `make` builds one. |
 | `Trades` | Time, price, size and side (`Buy`, `Sell`, `Unknown`) per trade | Four chunked [`Column`](../colstore/column.mli)s, like `Bars`: appending never copies, `prepend` puts history in front at the cost of the new trades only. `origin` falls by the number prepended. Times never decrease, but may repeat; a NaN time is rejected. `lower_bound` is a binary search taking a `float#`. |
 | `Depth` | Size at each price, both sides, in ticks and lots | One power-of-two ring of ints per side, indexed by `price land mask`, written once for both sides with a direction (-1 for bids, +1 for asks). An update is one store; a price drifting within the ring allocates nothing. The best is kept on every change and found by scanning outwards when it empties. `next` walks levels in order. `changed_lo`/`changed_hi ~since:v` give the prices changed after version `v`, from a 64-entry log, so any number of readers each repaint only their own changes. |
+| [`Orders`](orders.mli) | Live orders by id | A probing table of orders updates sparse `Depth` on each event. |
 | [`Resync`](resync.mli) | Snapshot and diff sequencing | Apply absolute sizes in place. Buffer a contiguous chain in fixed arrays while waiting for a snapshot. |
 | [`Session`](session.mli) | One instrument over a fallible connection | Own a `Resync`, watch stream activity and supervise snapshot requests and retries. |
 | [`Retry`](retry.mli) | Reconnect policy in seconds | Multiply the base delay by the growth factor for each attempt, cap it, then subtract a random fraction. |
 
-`Depth` bounds its memory with `max_span` (default 65,536 ticks): a side
+`Depth.create ()` bounds its memory with `max_span` (default 65,536 ticks): a side
 holds the levels within that many ticks of its best. A stub bid at one
 tick on a 0.01-tick market is dropped and counted by `dropped`, instead of
 widening the ring to 20 million slots; an insert that improves the best by
 that much evicts the levels it leaves behind. A side never exceeds
 `8 * max_span` bytes.
+
+## Following individual orders
+
+[`Orders`](orders.mli) keeps one instrument's displayed orders. Look up
+`side`, `price`, `qty` and `born` before applying a fill or a cancel by id.
+The caller chooses `born`, for example the sequence number at entry.
+A reduction preserves it. A replacement keeps the side and takes a fresh
+tag, even when reusing the old id. From the [example](../../examples/itch_example.ml),
+after adding 100 lots on bid 9 to an empty book:
+
+```ocaml
+  Orders.reduce b ~id:9 ~qty:25;
+  assert (Orders.born b 9 = 1 && Orders.qty b 9 = 75);
+  Orders.replace b ~id:9 ~new_id:10 ~price:123_500 ~qty:50 ~born:2;
+  assert (Orders.born b 10 = 2 && not (Orders.mem b 9));
+  assert (Depth.best_bid (Orders.depth b) = 123_500);
+  Orders.execute b ~id:10 ~qty:50;
+  assert (Depth.count (Orders.depth b) Bid = 0)
+```
+
+All ids and birth tags fit in an `int` (32 bits in the browser). Use
+`mem` to test presence. Unknown ids, duplicate live ids, nonpositive
+lots, reductions past zero, level totals above `max_int` and prices
+outside ±(`max_int lsr 2`) raise `Invalid_argument` before mutation.
+Execution and cancellation remove the order on exact depletion. There
+is no matching, queue simulation or recovery from a missing event.
+
+A linear-probing table stores four ints per bucket. The sign of quantity
+records the side and zero marks a free bucket, leaving every id usable.
+Deletion shifts entries back across the hole. Capacity follows the peak
+live count, independent of the largest id or how long the stream runs.
+Id lookup costs expected O(1).
+
+Treat `Orders.depth` as read-only. It uses `Depth.create_sparse ()` so
+even a distant price stays in the book until its orders leave. Each side
+keeps sorted arrays of prices and sizes, best last. Search costs O(log n)
+for n levels, adding or deleting a level can shift O(n) entries, and
+reading a level by rank costs O(1). The ordinary change log still works.
 
 ## Keeping a book in sync
 
@@ -154,19 +193,20 @@ The allocation guarantees below apply to the underlying data operations.
 ## OxCaml here
 
 - Release builds check `Retry.give_up` and every `Resync` operation except `create` for zero allocation.
-- Every `Depth` operation except `create` and `footprint`, `Trades.append`, `side` and `lower_bound`, and `Instrument.to_ticks` and `to_lots` are `[@zero_alloc]`, stated with `[@@zero_alloc]` in the interfaces and checked in release builds. `Trades.time`, `price` and `size` return a boxed float out of line, so they promise nothing; inlined, the box goes away.
-- `md` has no `[@zero_alloc assume]` of its own. The ring's growth goes through [`Grow`](../colstore/grow.mli), whose two calls are the assumed ones.
+- Every `Orders` operation except `create`, every `Depth` operation except `create`, `create_sparse` and `footprint`, `Trades.append`, `side` and `lower_bound`, and `Instrument.to_ticks` and `to_lots` are `[@zero_alloc]`, stated with `[@@zero_alloc]` in the interfaces and checked in release builds. `Trades.time`, `price` and `size` return a boxed float out of line, so they promise nothing; inlined, the box goes away.
+- `md` has no `[@zero_alloc assume]` of its own. Buffer growth goes through [`Grow`](../colstore/grow.mli).
 - `imbalance`, `microprice` and `lower_bound` take or return `float#`, so a call that isn't inlined boxes nothing. `imbalance` sums in floats. `cum` uses exact integer addition and raises on overflow.
 - `type t : mutable_data`, as elsewhere in the repo.
 
 ## Tested and measured
 
 - Run `scripts/build.sh @test/md/runtest @test/md/js/js` for native checks and the 32-bit Node run with a bundle guard.
+- [Orders tests](../../test/md/test_orders.ml) compare each update with a map of orders and rebuild both sides from scratch. [The replay benchmark](../../bench/itch_bench.ml) measures decoding and applying events to one book per instrument with `scripts/bench.sh itch_bench`.
 - [Session tests](../../test/md/test_session.ml) drive 4,000 deterministic schedules in both native code and Node. They compare live books with full venue history, deliver cancelled callbacks, check resource ownership and bound recovery after delivery resumes.
 - [Resync tests](../../test/md/test_resync.ml) compare each published book with persistent venue maps over 500 streams. The channel drops, duplicates, reorders and truncates messages and disconnects. One clean diff followed by a requested current snapshot must recover the latest book.
 - [Retry tests](../../test/md/test_retry.ml) compare random policies with repeated multiplication and probe non-finite inputs, tiny bases and extreme attempts.
 - [Depth, Trades and Instrument tests](../../test/md/test_md.ml)
-  - `Depth` against a naive book of two int maps that applies the span rule directly: 300 random streams of up to 400 sets, removals, clears and reader checkpoints, at spans of 4,096 and 65,536. The prices random-walk, sometimes jump 20,000 ticks and sometimes land 6,000 ticks out, so levels are dropped and evicted. After every step the two must agree on best bid and ask, the size at every price ever touched, `count`, `next` from every level, `level` k, `cum`, `imbalance`, `microprice`, `version`, `dropped`, and the exact changed range for readers at seven versions, including past the 64-entry log.
+  - `Depth` against a naive book of two int maps that applies the span rule directly: 450 random streams of up to 400 sets, removals, clears and reader checkpoints, at spans of 4,096 and 65,536 and in sparse mode. The prices random-walk, sometimes jump 20,000 ticks and sometimes land 6,000 ticks out, so levels are dropped and evicted. After every step the two must agree on best bid and ask, the size at every price ever touched, `count`, `next` from every level, `level` k, `cum`, `imbalance`, `microprice`, `version`, `dropped`, and the exact changed range for readers at seven versions, including past the 64-entry log.
   - The span limit at its exact edge, a 20,000-tick drift on a side that never empties (the ring stays at 1,024 slots), a crypto-style stub at one tick, and the rejection of negative sizes, out-of-range prices and spans.
   - `Trades.lower_bound` against a linear scan, including repeated times; `prepend` against list concatenation, with `version` and `origin`; rejection of backwards and NaN times and of a tape prepended to itself.
   - `Instrument`: ticks and lots round-trip for nine ticks and five lots up to 2^40, off-grid prices round to the nearest tick, decimals come from the tick, and NaN, infinite and huge inputs raise.
