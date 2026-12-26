@@ -39,6 +39,7 @@ module Trades = Md.Trades
 module Depth = Md.Depth
 module Resync = Md.Resync
 module Retry = Md.Retry
+module Session = Md.Session
 module Asof = Micro.Asof
 module Sampler = Micro.Sampler
 module Markout = Micro.Markout
