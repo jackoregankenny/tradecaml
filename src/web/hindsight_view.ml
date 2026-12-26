@@ -214,7 +214,7 @@ let background t =
   end
 
 let pick t (x, y) =
-  if x < 0. || y < 0. || x >= t.plot.width || y >= t.plot.height || columns t = 0 then None
+  if x < 0. || y < 0. || x >= t.plot.width || y >= t.plot.height || M.length t.map = 0 then None
   else
     let col = int_of_float (x *. float (columns t) /. t.plot.width) in
     let row = int_of_float (y *. float t.rows /. t.plot.height) in
@@ -374,8 +374,10 @@ let listen t =
   (* Arrows move the pinned order a tick, or a hundredth of the window. *)
   let nudge seconds ticks =
     Option.iter (fun (time, price) ->
-        let time = Float.max v.x0 (Float.min (Float.min v.x1 (latest t)) (time +. seconds)) in
-        t.pin <- Some (time, Int.max t.low (Int.min (t.low + t.rows - 1) (price + ticks))))
+        let into lo hi x = Float.max lo (Float.min hi x) in
+        let time = if seconds = 0. then time else into v.x0 (Float.min v.x1 (latest t)) (time +. seconds) in
+        let price = if ticks = 0 then price else Int.max t.low (Int.min (t.low + t.rows - 1) (price + ticks)) in
+        t.pin <- Some (time, price))
       t.pin;
     changed t
   in
@@ -391,7 +393,7 @@ let listen t =
                  let time = centre t (columns t / 2) in
                  let i = M.at t.map time in
                  let bid = if i < 0 then min_int else M.bid t.map i in
-                 Some (time, if bid = min_int then t.low + t.rows / 2 else bid));
+                 Some (time, if bid < t.low || bid >= t.low + t.rows then t.low + (t.rows / 2) else bid));
       changed t
     end
   in

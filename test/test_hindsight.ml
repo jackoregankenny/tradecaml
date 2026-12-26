@@ -176,6 +176,7 @@ let boundaries () =
   invalid (fun () -> rested h ~side:Buy ~price:3);
   invalid (fun () -> executed h ~side:Sell ~price:3 ~born:0);
   invalid (fun () -> crossed h ~price:0);
+  invalid (fun () -> allotted h ~side:Sell ~price:3 ~born:0);
   invalid finish;
   grid [||] 4 0 [||];
   let at = begin_event h in

@@ -55,6 +55,11 @@ val crossed : t -> price:int -> unit [@@zero_alloc]
 (** Auction at this clearing price. Report maker executions separately
     for queue priority at the clearing tick. *)
 
+val allotted : t -> side:side -> price:int -> born:int -> unit [@@zero_alloc]
+(** Like {!executed}, for a maker's part in an auction already reported by
+    {!crossed} in an earlier event. Fills the ghosts that were ahead of it
+    in its own queue and reaches no other price, as the auction is over. *)
+
 val touch : t -> bid:int -> ask:int -> unit [@@zero_alloc]
 (** Close with the best prices after the event, [bid < ask]. Use
     [min_int] for no bid, [max_int] for no ask. *)

@@ -80,12 +80,12 @@ footer { margin-top:10px; justify-content:space-between }
         <button id="h1" aria-pressed="false">1 s</button><button id="h10" aria-pressed="true">10 s</button><button id="h60" aria-pressed="false">60 s</button>
       </div>
     </fieldset>
-    <p class="how">Every point is an order you could have placed: a buy below the market, a sell above it. Its colour says which way the price went once it filled.</p>
+    <p class="how">Every point is an order you could have placed: a buy below the market, a sell above it. Its colour compares the price it got with the market a little later.</p>
     <div id="map"></div>
     <div class="key">
       <div id="moves">
-        <span><i style="--swatch:var(--up)"></i>Price moved its way</span>
-        <span><i style="--swatch:var(--down)"></i>Price moved against it</span>
+        <span><i style="--swatch:var(--up)"></i>Ahead after the fill</span>
+        <span><i style="--swatch:var(--down)"></i>Behind after the fill</span>
         <span><i style="--swatch:var(--blue);opacity:.4"></i>Filled, no later price yet</span>
       </div>
       <div id="waits" hidden><span>Short wait <i class="scale"></i> Long wait</span></div>

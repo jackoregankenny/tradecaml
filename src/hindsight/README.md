@@ -80,9 +80,9 @@ touch complete the grid. The caller's buffer holds the running answers.
 The rules above rest on price-time priority. On Nasdaq's own record of
 30 December 2019, AAPL, AMD, INTC, MSFT, SPY and TSLA had 229,461 trades at the
 price their order showed. None passed an order at that price that was entered
-earlier, going by order number. 120,000 ghosts placed at random through the
-day and followed message by message, by the same rules but with no index, all
-filled exactly when `fill` says. [`Itch.Stock`](../itch/README.md#following-a-stock)
+earlier, going by order number. For 120,000 ghosts placed at random through the
+day, `fill` gave the same answer as following each one message by message, by
+the same rules but with no index. [`Itch.Stock`](../itch/README.md#following-a-stock)
 does the ranking, says what the feed leaves unknown and has the commands to
 repeat this.
 
@@ -97,7 +97,8 @@ estimate how much would fill, recover hidden liquidity or infer priority
 from aggregate depth. A discarded aggressive remainder that neither
 prints nor rests leaves no evidence of how far it could have traded.
 Auction prints give strict trade-through only. Supply maker executions
-for queue priority at the clearing tick. No pro-rata allocation or
+for queue priority at the clearing tick, with `allotted` if they arrive
+after the print. No pro-rata allocation or
 change in the clearing price is modelled.
 
 [Tests](../../test/test_hindsight.ml) replay a real one-unit ghost against

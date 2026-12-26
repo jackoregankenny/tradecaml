@@ -8,7 +8,8 @@
 
 (library
  (name ghost)
- (modules ghost)
+ (wrapped false)
+ (modules ghost auction)
  (modes native)
  (libraries hindsight itch))
 

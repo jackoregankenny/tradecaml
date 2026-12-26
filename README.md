@@ -47,7 +47,7 @@ knows nothing about where your data comes from.
   <a href="https://jackoregankenny.github.io/tradecaml/hindsight.html">
     <picture>
       <source media="(prefers-color-scheme: light)" srcset="docs/img/hindsight-light.png">
-      <img src="docs/img/hindsight-dark.png" alt="A map of time against price. Each point is an order that could have been placed there, green if the price moved its way after it filled and red if it moved against it" width="100%">
+      <img src="docs/img/hindsight-dark.png" alt="A map of time against price. Each point is an order that could have been placed there, green if the market ten seconds after it filled had it ahead and red if behind" width="100%">
     </picture>
   </a>
 </p>
@@ -55,12 +55,14 @@ knows nothing about where your data comes from.
 You can replay a trading day and ask what would have happened to one order.
 [`hindsight`](src/hindsight/README.md) answers for all of them at once. Every
 point in the picture is an order: a buy below the market, a sell above it. The
-colour says whether the price then moved its way or ran it over.
+colour compares the price it got with the market ten seconds later: green is
+ahead, red is behind.
 
 It keeps up with the market as the day happens, at 87 ns an event, and works
 out the colours for a million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
-to. On a real Nasdaq day, 120,000 random orders in six busy stocks, each followed
-message by message, [all filled exactly when it said](src/hindsight/README.md#on-real-orders).
+to. On a real Nasdaq day, its answers for 120,000 random orders in six busy stocks
+[all matched](src/hindsight/README.md#on-real-orders) following each one message
+by message.
 
 [Try it live](https://jackoregankenny.github.io/tradecaml/hindsight.html) with a
 simulated market, and point at any order to see its life.

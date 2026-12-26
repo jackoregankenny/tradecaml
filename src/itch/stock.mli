@@ -13,14 +13,18 @@
       nothing about the queue where the order was shown.
     - While a stock is halted (messages H and h) orders rest without trading,
       even with bids above asks, and nothing placed then is marketable. A
-      stock starts halted. The auction that reopens it arrives in pieces, so
-      trading resumes with the first ordinary order message after them.
+      stock starts halted. When an auction reopens it, some of the executions
+      are reported after the print and the trading action, with other messages
+      among them. Trading resumes with the first ordinary order message once
+      every order priced through the print is known to have gone.
 
-    {b What the feed cannot say.} An order entered but not yet shown when a
+    {b What the feed cannot say.} Whether an order at exactly the auction's
+    price was taken, until that is reported. None of 24 reopenings on
+    30 December 2019 turned on it. And an order entered but not yet shown when a
     hypothetical one is placed is really ahead of it. If its number is above
     every one shown for the stock so far, nothing gives it away, and it is
-    taken to be behind. Such orders were 0.15% of SPY's and 0.26% of TSLA's on
-    30 December 2019 (the README has the command).
+    taken to be behind. By other stocks' numbers, such orders were about 0.15%
+    of SPY's and 0.26% of TSLA's that day (the README has the commands).
 
     {[
       let h = Hindsight.create () in

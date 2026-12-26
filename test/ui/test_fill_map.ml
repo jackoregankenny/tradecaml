@@ -170,7 +170,17 @@ let epoch () =
   M.append t ~time:(start +. 1.) ~bid:98 ~ask:102;
   let s = [| M.stats () |] in
   M.by_distance t ~start ~stop:(start +. 1.) ~side:Buy ~patience:1e-7 ~dst:s;
-  assert (Float.abs (M.share s.(0) -. 1e-7) < 1e-15 && Float.abs (M.mean_wait s.(0) -. 5e-8) < 1e-15)
+  assert (Float.abs (M.share s.(0) -. 1e-7) < 1e-15 && Float.abs (M.mean_wait s.(0) -. 5e-8) < 1e-15);
+  (* A window far shorter than the wait, all of it just patient enough. *)
+  let h = H.create () in
+  let t = M.create ~horizon:0. h in
+  List.iter (fun (time, bid) ->
+      ignore (H.begin_event h : int);
+      if time > 0. then H.crossed h ~price:99;
+      H.touch h ~bid ~ask:102;
+      M.append t ~time ~bid ~ask:102) [ 0., 100; 32768., 98 ];
+  M.by_distance t ~start:0. ~stop:1e-12 ~side:Buy ~patience:32768. ~dst:s;
+  assert (M.share s.(0) = 1. && M.mean_wait s.(0) = 32768.)
 
 let () =
   edges ();
