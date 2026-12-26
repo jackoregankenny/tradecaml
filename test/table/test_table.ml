@@ -657,6 +657,26 @@ let owned_growth () =
   D.appended t;
   check "owned growth" (List.init (D.rows t) (D.row t) = [ 2; 1; 0 ] && String.equal (D.cell_text t 2 0) "c")
 
+(* Same rows as a table told about each edit by hand, wherever it is. *)
+let sync () =
+  let px = Column.create () in
+  Column.reserve px 6;
+  List.iteri (fun i x -> Column.set px i x) [ 3.; 1.; 2.; 9.; 0.; 5. ];
+  let src = Source.of_columns ~nums:[| px |] ~texts:[||] ~length:3 in
+  let t = D.create Schema.[| column "px" (Number { decimals = 0 }) (Num 0) |] src in
+  D.set_sort t [ (0, Schema.Asc) ];
+  let shows rows = List.init (D.rows t) (D.row t) = rows in
+  D.sync t ~first_edit:max_int;
+  check "sync: nothing" (shows [ 1; 2; 0 ]);
+  Column.set px 2 7.;
+  Source.set_length src 4;
+  D.sync t ~first_edit:2;
+  check "sync: last row and one more" (shows [ 1; 0; 2; 3 ]);
+  Column.set px 0 8.;
+  Source.set_length src 6;
+  D.sync t ~first_edit:0;
+  check "sync: an old row" (shows [ 4; 1; 5; 2; 0; 3 ])
+
 (* The review's findings, each failing before its fix. *)
 let regressions () =
   let mk vals =
@@ -823,5 +843,5 @@ let () =
       ("overflow_sum", overflow_sum);
       ("plain_group", plain_group);
       ("saved view", saved_view); ("export", export); ("selection", selection); ("follow tail", follow_tail);
-      ("owned growth", owned_growth); ("regressions", regressions) ];
+      ("owned growth", owned_growth); ("sync", sync); ("regressions", regressions) ];
   QCheck_base_runner.run_tests_main [ exact_floats; random_views; random_streams ]

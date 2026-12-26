@@ -214,13 +214,8 @@ so the source length never shrinks.
 ```ocaml
   let update () =
     S.update s tape;
-    let n = Source.length src and first = S.first_edit s in
     Source.set_length src (S.length s);
-    if first < n - 1 then Datatable.refresh t
-    else begin
-      if first < n then Datatable.changed t first;
-      Datatable.appended t
-    end
+    Datatable.sync t ~first_edit:(S.first_edit s)
   in
 ```
 
