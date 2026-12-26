@@ -7,3 +7,8 @@
  (name test_joins)
  (modules test_joins)
  (libraries micro md colstore))
+
+(test
+ (name test_at_price)
+ (modules test_at_price)
+ (libraries micro md))

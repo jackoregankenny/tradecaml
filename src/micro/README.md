@@ -211,3 +211,16 @@ growth and measurement overhead. Input construction is outside the timing.
 | Trade_bars, 100 prints | 15.55 | 0.11556 |
 | Trade_bars, 500 units | 15.56 | 0.11556 |
 | Trade_bars, 50 million notional | 15.40 | 0.11556 |
+
+## [At_price](at_price.mli)
+
+Count session volume in integer lots at each tick. Feed individual prints
+with `add`, or call `update` on one append-only tape and instrument after
+each batch. Unknown aggressors contribute only to the total. Each counter
+saturates at `max_int`. A sorted directory maps traded 32-tick pages to
+dense counters, so an outlier costs one page regardless of its distance.
+Independent readers can check changed prices as with `Md.Depth`.
+
+`clear` drops the pages but keeps the tape position for the next session.
+Create a fresh study when loading history or changing instruments. See
+[ladder_example.ml](../../examples/ladder_example.ml) for a live reader.
