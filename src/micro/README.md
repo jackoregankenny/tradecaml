@@ -90,9 +90,9 @@ time. Once the feed moves on, the group joins the permanent totals.
 Reads are constant time. The study retains its fill history and one
 result per fill and horizon. Rebuild after a prepend or correction.
 
-## Flow, VWAP and activity bars
+## Flow, VWAP, activity bars and sweeps
 
-All three read one [trade tape](../md/trades.mli). Append a batch, then
+All four read one [trade tape](../md/trades.mli). Append a batch, then
 call each study's `update`. With no new data that costs O(1). The release
 build checks `[@zero_alloc]` on these paths, with the usual exceptions
 for growing output columns and buffers.
@@ -186,10 +186,27 @@ forbids. The study keeps its own OHLCV columns and uses the row index
 as the key, preserving the original timestamp. It supplies no range
 pyramids or chart adapter.
 
+### Sweeps
+
+[Sweeps](sweeps.mli) groups consecutive prints by aggressor side. The
+default gap is zero, so a buy across several levels at one timestamp
+appears as one row. With a 0.5 s gap, buys at 0, 0.5 and 1 s still form
+one row. Each print is compared with its predecessor. Unknowns join only
+other unknowns. Two orders can appear as one if the feed gives them the
+same side and time.
+
+Each row holds the first time, side, total size, first and last prices,
+volume-weighted price and number of prints. Zero sizes count and can set
+the endpoints. VWAP is NaN until a positive size arrives. The live row
+keeps its mean relative to its first weighted price. The
+[tests](../../test/micro/test_sweeps.ml) compare random batches and
+prepends with both list grouping and a fresh study, and check a million
+prints a quarter point apart at a price of a trillion.
+
 ### Loading history
 
-After `Md.Trades.prepend`, call the usual `update`. Flow, Vwap and
-Trade_bars notice that `Md.Trades.origin` moved, even for one print at
+After `Md.Trades.prepend`, call the usual `update`. Flow, Vwap,
+Trade_bars and Sweeps notice that `Md.Trades.origin` moved, even for one print at
 the same timestamp. Replaying picks up changes to the first tick direction
 and all subsequent activity bar boundaries. Vwap starts at its anchor.
 Keep each study on one tape and create a fresh study when switching tapes.
@@ -204,9 +221,10 @@ growth and measurement overhead. Input construction is outside the timing.
 
 | Study | ns/trade | words/trade |
 |---|---:|---:|
-| Flow, one-second grid | 21.75 | 0.00820 |
-| Flow, start column | 21.25 | 0.00820 |
-| Vwap | 5.95 | 0.00001 |
-| Trade_bars, 100 prints | 15.55 | 0.11556 |
-| Trade_bars, 500 units | 15.56 | 0.11556 |
-| Trade_bars, 50 million notional | 15.40 | 0.11556 |
+| Flow, one-second grid | 20.58 | 0.00820 |
+| Flow, start column | 20.73 | 0.00820 |
+| Vwap | 5.88 | 0.00001 |
+| Sweeps, same timestamp | 31.92 | 5.03648 |
+| Trade_bars, 100 prints | 16.67 | 0.11557 |
+| Trade_bars, 500 units | 18.23 | 0.11557 |
+| Trade_bars, 50 million notional | 17.70 | 0.11557 |
