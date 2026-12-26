@@ -20,7 +20,7 @@
 
 (rule
  (alias js)
- (deps recording.cjs ../../demo/widgets.bc.js)
+ (deps recording.cjs ../../demo/terminal.bc.js)
  (action
   (progn
    (run node recording.cjs dark)
