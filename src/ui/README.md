@@ -1,0 +1,63 @@
+# Headless widgets
+
+[Ui.Ladder](ladder.mli) turns an [L2 book](../md/depth.mli), optional
+[traded volume](../micro/at_price.mli) and the user's resting orders into
+a fixed number of price rows. Link `tradecaml.ui` in a terminal or browser
+application. The caller owns drawing, input and order entry.
+
+From [ladder_example.ml](../../examples/ladder_example.ml), where bid
+and ask land in the same two-tick row:
+
+```ocaml
+open Md
+open Micro
+open Ui
+
+let () =
+  let book = Depth.create () and traded = At_price.create () in
+  Depth.set book ~side:Bid ~price:100 ~size:5;
+  Depth.set book ~side:Ask ~price:101 ~size:3;
+  let t = Ladder.create ~rows:5 ~group:2 ~traded book in
+  Ladder.set_own t ~side:Bid ~price:100 ~size:2;
+  At_price.add traded ~side:Buy ~price:101 ~size:4;
+  Ladder.sync t;
+  assert (Ladder.price t 2 = 100 && Ladder.row_of t 101 = 2);
+  assert (Ladder.bid t 2 = 5 && Ladder.ask t 2 = 3);
+  assert (Ladder.own_bid t 2 = 2 && Ladder.bought t 2 = 4);
+  let v = Ladder.version_of t 2 in
+  Depth.set book ~side:Bid ~price:99 ~size:1;
+  Ladder.sync t;
+  assert (Ladder.bid_cum t 3 = 6 && Ladder.version_of t 2 = v)
+```
+
+## Reading a frame
+
+Apply the feed and any input, then call `sync` once. Iterate from row 0
+(highest prices) to `rows t - 1`. Each row includes its low tick and
+excludes the next multiple of `group`. For example, with four ticks per
+row, −1 belongs to the row labelled −4. Use `row_of` to place a mark.
+A click on a grouped row identifies an interval. Choosing an exact order
+price within it is up to the application.
+
+Keep the previous `version_of` per screen row. Repaint if it differs or
+the row is new. If scaling bars by `max_size`, also redraw bars when that
+scale changes. Each source has its own change range. A sync revisits only
+the affected visible rows, propagating cumulative changes outwards until
+the running total agrees again. A layout change, source reset or expired
+change log can require a full pass. Even then the ladder reads only visible
+ticks. Cumulative sizes exclude off-screen levels and saturate at
+`max_int`, as do all the other lot columns.
+
+## Keeping prices steady
+
+Creation centres on the midpoint rounded down, the only available best
+price, or zero for an empty book. A crossed book uses the same midpoint
+and keeps both sides. The initial mode is `Manual`. Set `Follow { margin = 3 }`
+to recentre when either best price enters the outer three rows or jumps
+off screen. An empty book leaves the window still. If the spread exceeds
+the window, the midpoint takes precedence. Scrolling switches back to
+`Manual`. Calling `recentre` leaves the mode alone.
+
+Own sizes are absolute at each tick and side. They are displayed separately
+from market depth. The model does not infer fills, classify unknown trades,
+or supply last-trade or order-entry controls.

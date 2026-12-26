@@ -1,0 +1,6 @@
+; Headless widget models shared by terminal and browser renderers.
+(library
+ (name ui)
+ (public_name tradecaml.ui)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
+ (libraries colstore md micro))
