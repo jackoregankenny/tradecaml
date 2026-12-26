@@ -1,6 +1,6 @@
 (tests
- (names test_md test_retry test_resync)
- (modules test_md test_retry test_resync)
+ (names test_md test_retry test_resync test_orders)
+ (modules test_md test_retry test_resync test_orders)
  (libraries md colstore qcheck-core qcheck-core.runner))
 
 (executable
