@@ -71,4 +71,4 @@
  (modules itch_bench)
  (modes native)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
- (libraries itch md replay unix))
+ (libraries hindsight itch md replay unix))

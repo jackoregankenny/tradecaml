@@ -33,7 +33,10 @@ let generated () =
   for i = 0 to Buffer.length b - 1 do data.{i} <- Buffer.nth b i done;
   data
 
-let run data apply =
+(* What to do with each message: nothing, or make a book per stock and apply. *)
+type 'b work = Skip | Follow of (unit -> 'b) * ('b -> Itch.t -> int -> unit)
+
+let run data name work =
   let books = Array.make 65536 None and m = Itch.create data in
   let off = ref 0 and n = ref 0 and checksum = ref 0 in
   Gc.full_major ();
@@ -42,19 +45,17 @@ let run data apply =
     (match Itch.decode m ~off:!off with Message -> () | _ -> failwith "invalid frame");
     let loc = Itch.locate m in
     checksum := !checksum lxor Itch.timestamp m lxor loc lxor Char.code (Itch.kind m);
-    if apply then begin
-      let b = match books.(loc) with
-        | Some b -> b
-        | None -> let b = Orders.create () in books.(loc) <- Some b; b
-      in
-      Replay.apply b m !n
-    end;
+    (match work with
+     | Skip -> ()
+     | Follow (create, apply) ->
+         let b = match books.(loc) with Some b -> b | None -> let b = create () in books.(loc) <- Some b; b in
+         apply b m !n);
     incr n;
     off := Itch.next m
   done;
   let elapsed = Unix.gettimeofday () -. start and allocated = Gc.allocated_bytes () -. words in
-  Printf.printf "%-18s %d messages  %.2f ns/message  %.4f words/message  checksum %d\n%!"
-    (if apply then "decode + Orders" else "decode + header") !n (elapsed *. 1e9 /. float !n)
+  Printf.printf "%-28s %d messages  %.2f ns/message  %.4f words/message  checksum %d\n%!"
+    name !n (elapsed *. 1e9 /. float !n)
     (allocated /. 8. /. float !n) !checksum
 
 let () =
@@ -63,5 +64,8 @@ let () =
     | _ -> print_endline "generated A E D"; generated ()
   in
   for i = 0 to Bigarray.Array1.dim data / 4096 - 1 do ignore (Sys.opaque_identity data.{4096 * i}) done;
-  run data false;
-  run data true
+  let stock b m _ = ignore (Itch.Stock.apply b m : bool) in
+  run data "decode + header" Skip;
+  run data "decode + Orders" (Follow (Orders.create, Replay.apply));
+  run data "decode + Stock" (Follow ((fun () -> Itch.Stock.create ()), stock));
+  run data "decode + Stock + Hindsight" (Follow ((fun () -> Itch.Stock.create ~hindsight:(Hindsight.create ()) ()), stock))

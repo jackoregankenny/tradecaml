@@ -37,7 +37,7 @@ A reusable view makes filtering cheap. A reader can inspect the header
 and skip other instruments without copying their payloads. There is no
 callback or per-frame record. Only a successful decode moves the view.
 Read fields before reusing the buffer or moving to the next frame.
-The [interface](itch.mli) lists the available accessors. Requesting a
+The [interface](decoder.mli) lists the available accessors. Requesting a
 field absent from the current message raises `Invalid_argument`.
 
 The two-byte big-endian prefix counts bytes including the type and
@@ -65,10 +65,38 @@ data types and message formats on pages 4–20.
 | Y L V W K J h N O | Checked size and common header only |
 
 The decoder does no matching, feed recovery, code validation, transport
-framing or decompression. See [replay](../../test/itch/replay.ml) for
-applying displayed orders to [`Md.Orders`](../md/orders.mli). C removes
-shares from the original resting price even when its execution price
-differs. P, Q and B leave displayed depth alone.
+framing or decompression.
+
+## Following a stock
+
+[`Itch.Stock`](stock.mli) applies a stock's messages to its order book, a
+[`Md.Orders`](../md/orders.mli), and can keep a
+[`Hindsight`](../hindsight/README.md) record of them at the same time:
+
+```ocaml
+let h = Hindsight.create () in
+let s = Itch.Stock.create ~hindsight:h () in
+(* for each message m of this stock, in file order *)
+if Itch.Stock.apply s m then (* an event: note Itch.timestamp m *)
+```
+
+It knows three things about Nasdaq that a naive reading gets wrong, all found
+by checking `Hindsight` against real orders:
+
+- **Orders keep their place by entry, not by when they were shown.** An order
+  can be held back and shown later. Order numbers are given out in entry order,
+  so they say who is ahead. Rank by the time shown and 2 to 7% of trades seem
+  to jump the queue. Rank by number and none of 107,373 did.
+- **A trade away from the shown price (message C) says nothing about the queue
+  at that price.** Outside the auctions, 1,617 of 1,618 were exactly one tick
+  worse for the resting order than it showed: orders displayed a tick back from
+  where they can trade, to comply with a better quote on another exchange.
+- **A halted stock's book can be crossed.** Orders rest without trading until
+  the reopening is printed, so nothing placed then is marketable.
+
+Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019 up to
+11:20. Hidden trades (P) are left out of the record. They name no side, so
+`Hindsight` can miss a fill inside the spread, never invent one.
 
 ## Tests and measurement
 
@@ -80,11 +108,31 @@ Run `scripts/fetch-data.sh itch-head` before testing to include the
 shares, spreads for trading stocks during system hours, and all final
 levels against summed live orders. The sample ends before regular hours.
 
-On an Apple M4 Pro, `JOBS=2 scripts/bench.sh itch_bench` over the
-2,299,781 cached messages measured 16.15 ns and 0.0000 words per message
-for framing, validation and a checksum of type, locate and timestamp.
-Adding dispatch to one book per locate took 98.42 ns and 0.5976 words
-per message in total, including book creation and growth. File mapping
-and the top-level locate array are outside the timed interval. With no
-file, or with `--generated`, the benchmark generates adds, partial fills
-and deletes before timing.
+`Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
+halts and reopenings, and on the real sample. Both compare `Hindsight` with
+[a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
+library's books. To repeat the regular-hours check, download the day (3.5 GB)
+and cut out some stocks:
+
+```sh
+scripts/fetch-data.sh itch-day
+scripts/build.sh test/itch/slice.exe test/itch/real_hindsight.exe
+gunzip -c data/itch/12302019.NASDAQ_ITCH50.gz |
+  _build/default/test/itch/slice.exe data/itch/busy.itch TSLA AAPL MSFT SPY AMD INTC
+_build/default/test/itch/real_hindsight.exe data/itch/busy.itch 6 20000
+```
+
+`JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, over the sample's
+2,299,781 messages and a book for every stock, including making and growing
+the books:
+
+| | ns/message | words/message |
+|---|---:|---:|
+| Decode, check and read the header | 15.90 | 0.0000 |
+| and keep `Md.Orders` | 95.70 | 0.5976 |
+| and follow with `Itch.Stock` instead | 114.71 | 3.0098 |
+| and record `Hindsight` too | 188.32 | 8.5535 |
+
+The words are buffer growth. File mapping and the table of stocks are outside
+the timing. With no file, or with `--generated`, it makes adds, partial fills
+and deletes up first.
