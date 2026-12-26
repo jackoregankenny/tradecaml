@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jackoregankenny/tradecaml/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jackoregankenny/tradecaml/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/jackoregankenny/tradecaml/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jackoregankenny/tradecaml/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="OxCaml 5.2" src="https://img.shields.io/badge/OxCaml-5.2-ec6813">
   <img alt="Runs native and in the browser" src="https://img.shields.io/badge/runs-native%20%C2%B7%20browser-5b5bd6">
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/licence-MIT-blue"></a>
