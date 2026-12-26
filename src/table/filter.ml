@@ -71,12 +71,12 @@ let[@zero_alloc] holds t src c r =
   | None -> true
   | Some p -> (
       match (Array.unsafe_get t.cols c).field with
-      | Num f -> num_ok p (Source.num src f r)
-      | Str f -> text_ok p (Source.text src f r) (Array.unsafe_get t.needles c))
+      | Num f -> num_ok p (Source.unsafe_num src f r)
+      | Str f -> text_ok p (Source.unsafe_text src f r) (Array.unsafe_get t.needles c))
 
 let[@zero_alloc] [@inline] found_in t src r word j =
   match (Array.unsafe_get t.cols (Array.unsafe_get t.text_cols j)).field with
-  | Str f -> Value.contains (Source.text src f r) word
+  | Str f -> Value.contains (Source.unsafe_text src f r) word
   | Num _ -> false
 
 (* Loops stop at the first answer: this runs per row on every filter change. *)
