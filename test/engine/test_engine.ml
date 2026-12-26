@@ -431,3 +431,14 @@ let () =
   v.y1 <- 1.;
   invalid draw;
   assert (Float.abs (Profile.total out -. 100.) < 1e-8)
+
+let () =
+  let t = Track.create ~name:"trades" ~overlay:true Track.Step and b = Bars.create () in
+  List.iter (fun time -> invalid (fun () -> Track.add t ~time 0.)) [nan; infinity; neg_infinity];
+  append b 0.;
+  Track.add t ~time:45. 1.;
+  Track.sync t b ~interval:60.;
+  assert (Series.x (Track.placed t) 0 = 0.25);
+  append b 30.;
+  Track.sync t b ~interval:60.;
+  assert (Series.x (Track.placed t) 0 = 0.75)
