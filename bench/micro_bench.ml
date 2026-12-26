@@ -36,13 +36,22 @@ let () =
     Column.set mids i (100. +. float_of_int (i mod 23) /. 100.)
   done;
   let cursor = Asof.create () and dst = Array.make n 0 in
-  run "Asof.find, sequential" n (fun () ->
-      for i = 0 to n - 1 do
-        dst.(i) <- Asof.find cursor times ~n (Float_u.of_float (Column.get times i))
-      done);
-  assert (dst.(0) = 1);
-  run "Asof.join, per query" n (fun () -> Asof.join times ~n ~queries:times ~m:n ~dst);
-  assert (dst.(n - 1) = n - 1);
+  (* Same populated queries, density and destination. Warm both paths
+     and amortise timer and scheduling noise over several complete scans. *)
+  let find () =
+    for i = 0 to n - 1 do
+      dst.(i) <- Asof.find cursor times ~n (Float_u.of_float (Column.get times i))
+    done
+  in
+  let join () = Asof.join times ~n ~queries:times ~m:n ~dst in
+  let scan name f =
+    f ();
+    for i = 0 to n - 1 do assert (dst.(i) = i lor 1) done;
+    let reps = 8 in
+    run name (reps * n) (fun () -> for _ = 1 to reps do f () done)
+  in
+  scan "Asof.find, sequential" find;
+  scan "Asof.join, per query" join;
   let s = Sampler.create ~width:0.1 () in
   run "Sampler.add, 20 events/bucket" n (fun () -> sample s times mids n);
   assert (Sampler.length s = n / 20);
