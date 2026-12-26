@@ -61,3 +61,20 @@ the window, the midpoint takes precedence. Scrolling switches back to
 Own sizes are absolute at each tick and side. They are displayed separately
 from market depth. The model does not infer fills, classify unknown trades,
 or supply last-trade or order-entry controls.
+
+## Frame cost
+
+One run of `scripts/bench.sh ui_bench` on an Apple M4 Pro, with load
+averages of 3.52, 3.39 and 3.35 at completion. Each case measures 100,000
+frames after warmup, with 60 rows, four depth changes per trade on average
+and one sync per frame. The price sequence is generated before timing.
+Each case measured 0.00010 words per frame including counter overhead.
+
+| Changes per frame | 1 tick per row (ns/frame) | 10 ticks per row (ns/frame) |
+|---:|---:|---:|
+| 1 | 125.2 | 77.4 |
+| 5 | 640.8 | 1,334.1 |
+| 10 | 728.8 | 2,503.8 |
+| 50 | 1,403.5 | 4,500.1 |
+| 100 | 1,646.1 | 5,039.5 |
+| 200 | 2,255.9 | 5,793.1 |
