@@ -86,7 +86,10 @@ val levels : t -> float array
 
 val update : t -> Bars.t -> unit
 (** Bring the outputs up to date with the bars. Cheap when nothing changed;
-    starts over when given different bars. *)
+    starts over when given different bars. On a prepend, close recursive
+    state may be reused (relative tolerance [1e-10] on the sum of magnitudes,
+    plus [1e-12] absolute). The built-in suffix path is checked for zero
+    allocation outside growth. A custom [compute] callback may allocate. *)
 
 val outputs : t -> Series.t array
 (** One indexed series per output, valid until the next [update]. *)

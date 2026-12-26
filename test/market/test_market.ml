@@ -347,3 +347,8 @@ let () =
   Book.sync t missing;
   assert (Book.rows t > 0);
   ignore (Book.depth t 0 0 : float)
+
+let () =
+  List.iter (fun n ->
+    let xs, ys = Gen.walk n in
+    assert (Float.Array.length xs = n && Float.Array.length ys = n)) [0; 1; 4097]

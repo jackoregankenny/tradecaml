@@ -75,7 +75,8 @@ let derived () =
 (* Lowest source bar edited (an index now), or 0 to start over. *)
 let first_edit b ~owner ~ver = if owner != b then 0 else Bars.min_edit_since b ver
 
-(* Closes [from, n) copied into [s]: the per-tick path. *)
+(* The source close column covers [0,n). reserve makes the suffix
+   writable and front makes [0,k) writable, where k <= n. *)
 let[@zero_alloc] copy_closes s c ~from ~n =
   Series.reserve s n;
   let ys = Series.unsafe_ys s in

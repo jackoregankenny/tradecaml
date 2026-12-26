@@ -442,3 +442,11 @@ let () =
   append b 30.;
   Track.sync t b ~interval:60.;
   assert (Series.x (Track.placed t) 0 = 0.75)
+
+let () =
+  let d = Style.derived () and b = Gen.bars 4097 in
+  for i = 1 to 70 do
+    Bars.prepend b (Gen.bars ~start:(-.float_of_int i) 1);
+    let s = Style.closes d b in
+    List.iter (fun j -> assert (Series.y s j = Bars.close b j)) [0; i; i + 4095; i + 4096]
+  done
