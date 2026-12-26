@@ -142,6 +142,8 @@ let fok_extreme_limits =
   QCheck.Test.make ~count:200 ~name:"lob: fill-or-kill at extreme limits"
     QCheck.(triple bool (int_range (-2000) 20000) (int_range 1 20))
     (fun (buy, price, qty) ->
+      (* Shrinking leaves the range, and a zero quantity raises: that would hide the failure. *)
+      QCheck.assume (qty > 0);
       let b = Lob.create () in
       ignore (Lob.limit b ~id:1 ~side:(side (not buy)) ~price ~qty:10 ~tif:Day);
       let any, never = if buy then (max_int, min_int) else (min_int, max_int) in
