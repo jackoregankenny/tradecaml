@@ -169,6 +169,7 @@ let silence () =
   stop s;
   start s;
   (link w).opened ();
+  check "restart requires new image" (status s == Syncing && Option.is_some w.pending);
   (pending w).reply (image 2);
   w.now <- w.now +. 3.;
   check "timer not yet delivered" (status s == Stale);
@@ -199,6 +200,31 @@ let snapshots () =
   (link w).opened ();
   (pending w).reply (fun b -> image 2 b; failwith "bad image");
   waiting w s 4. "bad image";
+  stop s;
+  stopped w s
+
+let replacement () =
+  let w = world () in
+  let s = make w in
+  start s;
+  (link w).opened ();
+  (pending w).reply (image 1);
+  (link w).book (fun b ->
+      Resync.diff b ~first:3 ~last:3;
+      Resync.level b Ask ~price:2 ~size:4;
+      Resync.commit b);
+  check "gap hides book" (status s == Syncing && w.requests = 2);
+  late w s;
+  (pending w).reply (image 2);
+  check "replay on same link" (status s == Live && Depth.size w.depth Bid 1 = 2 && Depth.size w.depth Ask 2 = 4);
+  (link w).closed "lost";
+  advance w 1.;
+  (link w).opened ();
+  (pending w).reply (image 4);
+  advance w 2.;
+  late w s;
+  advance w 1.;
+  check "dead stream cannot freshen" (status s == Stale);
   stop s;
   stopped w s
 
@@ -256,6 +282,7 @@ let () =
   backoff ();
   silence ();
   snapshots ();
+  replacement ();
   reentrant ()
 
 (* Full copies of six independent queues. Only the wire generator knows
@@ -373,14 +400,15 @@ let schedules stream =
     let lost = w.pending in
     start s;
     next ();
-    for _ = 0 to 10 do
+    for _ = 0 to 9 do
       Option.iter (fun (l : link) ->
           l.opened ();
           l.book (diff !seq);
           if stream then l.book (snapshot !seq)) w.link;
       if w.pending != lost then Option.iter (fun r -> r.reply (snapshot !seq)) w.pending;
       verify ();
-      advance w 1.
+      advance w 1.;
+      verify ()
     done;
     check "bounded recovery" (status s == Live && !published = !seq && correct ());
     stop s;
