@@ -19,7 +19,14 @@
 
    Output is interleaved x,y in the rect's pixel units. A vertex whose x is
    [break] starts a new line (a gap in the data). Nothing allocates once the
-   buffers have grown to their working size. *)
+   buffers have grown to their working size.
+
+   Array bounds: [levels] has [slots] entries. [ensure] reserves nb+1
+   boundaries and nb extrema; bin spans stay in [0,nb], including the
+   endpoint, and [copy_cached] intersects the old and new ranges. Bounds
+   are ordered indices into the owner's equally long x and y columns.
+   Each compute reserves two floats per possible vertex before writing:
+   at most four vertices per column or group, plus the two neighbours. *)
 
 let break = 1e30
 
@@ -312,28 +319,18 @@ let[@inline] raw_y o xs i y =
 
 let[@inline] raw o xs ys i = raw_y o xs i (Column.get ys i)
 
-(* The pixel column being drawn: its centre. *)
-type col = { mutable x : float }
-
-let col = { x = 0. }
-
-(* Loop cursors over bins: a ref mutated in an inner loop would be a fresh
-   heap cell per iteration under js_of_ocaml. *)
-type cur = { mutable j : int; mutable j2 : int }
-
-let cur = { j = 0; j2 = 0 }
-
 (* The column's extremes ([acc], raw) at its centre, in the direction of
    travel. *)
-let extremes o up =
+let[@inline] extremes o centre up =
+  let x = Float_u.to_float centre in
   if acc.alo <= acc.ahi then begin
     let lo = if o.log then View.log_y acc.alo else acc.alo in
     let hi = if o.log then View.log_y acc.ahi else acc.ahi in
     let a = if up then lo else hi and b = if up then hi else lo in
     let k = 2 * o.n in
-    Float.Array.unsafe_set o.pts k col.x;
+    Float.Array.unsafe_set o.pts k x;
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (a *. pm.sy));
-    Float.Array.unsafe_set o.pts (k + 2) col.x;
+    Float.Array.unsafe_set o.pts (k + 2) x;
     Float.Array.unsafe_set o.pts (k + 3) (pm.oy -. (b *. pm.sy));
     if o.log && acc.alo <= 0. then begin
       if Float.is_nan a then (Float.Array.unsafe_set o.pts k break; Float.Array.unsafe_set o.pts (k + 1) 0.);
@@ -345,12 +342,12 @@ let extremes o up =
 (* One pixel column holding bins [j, j2) of [l], points [a, b): its points
    if three or fewer, else first, extremes, last. A column of one large bin,
    the usual case, takes its extremes as they are. *)
-let column o xs ys (l : level) j j2 a b =
+let column o xs ys (l : level) j j2 a b centre =
   if b - a <= 3 then for m = a to b - 1 do raw o xs ys m done
   else begin
     let first = Column.get ys a and last = Column.get ys (b - 1) in
     raw_y o xs a first;
-    if j = j2 || a <> Array.unsafe_get l.bnd j || b <> Array.unsafe_get l.bnd j2 then begin
+    if j = j2 then begin
       (* The cache is view-independent. A clipped edge needs its own extrema. *)
       Series.minmax o.owner a b mm;
       acc.alo <- mm.lo;
@@ -364,15 +361,10 @@ let column o xs ys (l : level) j j2 a b =
       acc_reset ();
       for i = j to j2 - 1 do
         let p = Array.unsafe_get l.bnd i and q = Array.unsafe_get l.bnd (i + 1) in
-        if q - p > 3 then begin
-          let lo = Float.Array.unsafe_get l.lo i and hi = Float.Array.unsafe_get l.hi i in
-          if lo < acc.alo then acc.alo <- lo;
-          if hi > acc.ahi then acc.ahi <- hi
-        end
-        else fold_bin ys l i p (q - p)
+        fold_bin ys l i p (q - p)
       done
     end;
-    extremes o (first <= last);
+    extremes o centre (first <= last);
     raw_y o xs (b - 1) last
   end
 
@@ -384,8 +376,7 @@ let direct o xs ys i0 i1 =
     let x = Float.floor (pm.ox +. ((Column.get xs !a -. pm.x0) *. pm.sx)) in
     let b = ref (!a + 1) in
     while !b < i1 && pm.ox +. ((Column.get xs !b -. pm.x0) *. pm.sx) < x +. 1. do incr b done;
-    col.x <- x +. 0.5;
-    column o xs ys o.spare 0 0 !a !b;
+    column o xs ys o.spare 0 0 !a !b (Float_u.of_float (x +. 0.5));
     a := !b
   done
 
@@ -455,19 +446,20 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
         (* Bins are one or two to a pixel column: draw each column's bins as
            one, the column being the one holding the bin's centre. *)
         let ws = w *. pm.sx and c0 = pm.ox +. ((((ka +. 0.5) *. w) -. pm.x0) *. pm.sx) in
-        cur.j <- 0;
-        while cur.j < nb do
-          let j = cur.j in
+        let next = ref 0 in
+        while !next < nb do
+          let j = !next in
+          incr next;
           let a = Array.unsafe_get bnd j in
-          if Array.unsafe_get bnd (j + 1) = a then cur.j <- j + 1
-          else begin
+          if Array.unsafe_get bnd !next <> a then begin
             let x = Float.floor (c0 +. (float_of_int j *. ws)) in
             let e = x +. 1. in
-            cur.j2 <- j + 1;
-            while cur.j2 < nb && c0 +. (float_of_int cur.j2 *. ws) < e do cur.j2 <- cur.j2 + 1 done;
-            col.x <- x +. 0.5;
-            column o xs ys l j cur.j2 (Int.max i0 a) (Int.min i1 (Array.unsafe_get bnd cur.j2));
-            cur.j <- cur.j2
+            while !next < nb && c0 +. (float_of_int !next *. ws) < e do incr next done;
+            let b = Array.unsafe_get bnd !next and centre = Float_u.of_float (x +. 0.5) in
+            (* Only clipped columns need new extrema. Pass an empty bin
+               span for those, as in [direct], and reuse whole bins as-is. *)
+            if a < i0 || b > i1 then column o xs ys l 0 0 (Int.max i0 a) (Int.min i1 b) centre
+            else column o xs ys l j !next a b centre
           end
         done;
       end;
