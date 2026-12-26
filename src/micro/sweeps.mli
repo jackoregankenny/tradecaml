@@ -28,9 +28,7 @@ val length : t -> int [@@zero_alloc]
 
 val first_edit : t -> int [@@zero_alloc]
 (** O(1). First row written by the latest update, or [max_int] if none.
-    Read after each update. For a table with [n] rows, refresh if below
-    [n - 1], otherwise notify a change if equal to [n - 1] before placing
-    any appended rows. A prepend can merge at the join but never removes
+    Read after each update, or pass it to [Table.Datatable.sync]. A prepend can merge at the join but never removes
     a boundary between existing prints, so length never decreases. *)
 
 val time : t -> int -> float

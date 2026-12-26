@@ -298,6 +298,14 @@ let refresh t =
   appended t;
   rebuild t regroup
 
+let sync t ~first_edit =
+  let last = t.known - 1 in
+  if first_edit < last then refresh t
+  else begin
+    if first_edit = last then changed t last;
+    appended t
+  end
+
 (* ---- Creation and view state ---- *)
 
 let check_names cols =

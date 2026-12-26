@@ -82,6 +82,12 @@ val set_text : t -> row:int -> col:int -> string -> unit
 val refresh : t -> unit
 (** Rebuild from the source, O(n log n). Groups come back expanded. *)
 
+val sync : t -> first_edit:int -> unit
+(** Catch up with a source whose rows from [first_edit] on are new or
+    changed ([max_int]: no edits), as studies such as [Micro.Sweeps]
+    report. Costs {!changed} and {!appended} when only the last row and
+    what follows it moved, the usual live case, and {!refresh} otherwise. *)
+
 (** {2 The view} *)
 
 type view = {
