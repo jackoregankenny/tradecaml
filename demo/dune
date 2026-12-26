@@ -1,4 +1,5 @@
 (executables
+ (modules (:standard \ hindsight hindsight_market))
  (names main gallery terminal)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
@@ -7,5 +8,17 @@
 
 (rule
  (alias demo)
- (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js)
+ (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js)
  (action (progn)))
+
+(library
+ (name hindsight_market)
+ (modules hindsight_market)
+ (libraries tradecaml))
+
+(executable
+ (name hindsight)
+ (modules hindsight)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web hindsight_market))

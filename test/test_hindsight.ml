@@ -171,6 +171,7 @@ let boundaries () =
   let finish () = touch h ~bid:min_int ~ask:max_int in
   let buy at price = fill h ~at ~side:Buy ~price in
   let grid ats height low dst = raster h ~side:Sell ~ats ~low ~height ~dst in
+  assert (length h = 0);
   invalid (fun () -> buy 0 0);
   invalid (fun () -> rested h ~side:Buy ~price:3);
   invalid (fun () -> executed h ~side:Sell ~price:3 ~born:0);
@@ -178,10 +179,12 @@ let boundaries () =
   invalid finish;
   grid [||] 4 0 [||];
   let at = begin_event h in
+  invalid (fun () -> length h);
   invalid (fun () -> begin_event h);
   invalid (fun () -> touch h ~bid:2 ~ask:2);
   invalid (fun () -> touch h ~bid:3 ~ask:2);
   finish ();
+  assert (length h = 1);
   invalid finish;
   let lo = min_int + 1 and hi = max_int - 1 in
   assert (buy at hi = never && fill h ~at ~side:Sell ~price:lo = never);

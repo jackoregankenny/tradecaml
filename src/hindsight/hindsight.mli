@@ -61,6 +61,10 @@ val touch : t -> bid:int -> ask:int -> unit [@@zero_alloc]
 
     Query between events. All placement events must be closed. *)
 
+val length : t -> int [@@zero_alloc]
+(** Number of closed events, in [0 .. C]. O(1). Like {!fill}, raises
+    [Invalid_argument] during an unfinished event. *)
+
 val marketable : int
 (** [-1]. Would take liquidity immediately at placement. *)
 

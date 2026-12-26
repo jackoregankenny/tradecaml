@@ -1,3 +1,18 @@
 (tests
+ (modules test_ladder test_grid)
  (names test_ladder test_grid)
  (libraries ui micro md))
+
+(executable
+ (name test_fill_map)
+ (modes exe byte js)
+ (modules test_fill_map)
+ (libraries ui lob hindsight))
+
+(rule
+ (aliases runtest fill_map)
+ (action (run %{exe:test_fill_map.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:test_fill_map.bc.js})))

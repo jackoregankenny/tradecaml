@@ -89,3 +89,71 @@ highlight flags. The caller handles changes that affect the whole grid,
 including the ladder bar scale. [Native properties](../../test/ui/test_grid.ml)
 compare picking with a linear scan, stamps with the last input, and UTF-8
 truncation with enumerating the prefixes.
+
+## First fills by time and price
+
+[Fill_map](fill_map.mli) adds a clock and quotes to a caller's
+[Hindsight](../hindsight/README.md) index. Append after each touch.
+Each column samples the middle of a time bin, each row a tick, low
+prices first. Place a buy at or below mid, a sell above. Two first-fill
+rasters supply the answers. Read the mid as of fill time plus horizon
+in constant time per cell. A cursor settles each target once as the day
+advances, or rebuilds the column in one pass on a horizon change.
+At the latest timestamp a tied update can still move the mid.
+
+From [fill_map_example.ml](../../examples/fill_map_example.ml), a buy
+at 100 fills at second 4. Ten seconds later the mid is 101.5, so the
+map shows +3 half ticks. With two seconds of patience only placements
+in the latter half of the first four seconds qualify.
+
+```ocaml
+open Ui
+
+let () =
+  let h = Hindsight.create () in
+  let m = Fill_map.create ~horizon:10. h in
+  let close time bid ask =
+    Hindsight.touch h ~bid ~ask;
+    Fill_map.append m ~time ~bid ~ask
+  in
+  let bid = Hindsight.begin_event h in
+  close 0. 100 101;
+  let ask = Hindsight.begin_event h in
+  Hindsight.executed h ~side:Buy ~price:100 ~born:bid;
+  Hindsight.rested h ~side:Sell ~price:100;
+  close 4. 99 100;
+  let dst = [| 0 |] in
+  let draw () =
+    Fill_map.raster m ~mode:Outcome ~start:0. ~stop:2. ~low:100 ~columns:1 ~rows:1 ~dst
+  in
+  draw ();
+  assert (dst.(0) = Fill_map.pending);
+  ignore (Hindsight.begin_event h);
+  Hindsight.executed h ~side:Sell ~price:100 ~born:ask;
+  Hindsight.executed h ~side:Sell ~price:101 ~born:bid;
+  Hindsight.rested h ~side:Buy ~price:101;
+  close 14. 101 102;
+  draw ();
+  assert (dst.(0) = 3);
+  let buys = [| Fill_map.stats () |] in
+  Fill_map.by_distance m ~start:0. ~stop:4. ~patience:2. ~side:Buy ~dst:buys;
+  assert (Fill_map.share buys.(0) = 0.5);
+  assert (Fill_map.mean_wait buys.(0) = 1.);
+  assert (Fill_map.mean_markout buys.(0) = 1.5)
+```
+
+Use `probe` for one order or `by_distance` for a time-weighted table.
+Within a run of unchanged same-side touch, later orders cannot fill
+earlier at a fixed price. Split the run only if the endpoint fills
+differ. Intersect each interval with the patience cutoff and integrate
+wait over it. A long quiet interval counts in full, repeated timestamps
+add no weight. The last placements may still be waiting as the day runs.
+Unobserved markouts drop out of the markout mean only. These hypothetical
+moves ignore size, fees and market reaction and do not measure real profit.
+
+[Properties](../../test/ui/test_fill_map.ml) check every prefix of seeded
+Lob days against individual fill queries and integration per event.
+Run `JOBS=2 scripts/build.sh @test/ui/fill_map @test/ui/js` for native and
+32-bit checks. `JOBS=2 scripts/bench.sh fill_map_bench` times the demo
+preload, both 1400 × 200 maps and both sides of the distance table on
+a million events.
