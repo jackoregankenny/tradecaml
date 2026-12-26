@@ -1,0 +1,17 @@
+(tests
+ (names test_history test_recovery)
+ (modules test_history test_recovery)
+ (libraries md))
+
+(executables
+ (names test_reversed test_power)
+ (modules test_reversed test_power)
+ (libraries md))
+
+(rule
+ (alias review-reversed-range)
+ (action (run ./test_reversed.exe)))
+
+(rule
+ (alias review-retry-power)
+ (action (run ./test_power.exe)))
