@@ -59,29 +59,38 @@ let[@zero_alloc] recover src dst p i n =
   for k = i to stop - 1 do set dst k nan done;
   stop
 
+(* A one-point average is a copy. Subtracting the previous price first
+   could erase small prices after a large one, or carry a NaN forward. *)
+let[@zero_alloc] copy src dst i0 n =
+  for i = i0 to n - 1 do set dst i (get src i) done
+
 let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
-  let next = ref i0 in
-  while !next < n do
-    let i0 = !next in
-    let base = get src i0 in
-    let sum = ref (Float_u.to_float (centered_sum src i0 p (Float_u.of_float base))) in
-    set dst i0 (base +. (!sum /. fp));
-    next := i0 + 1;
-    while !next < n && !sum = !sum do
-      let i = !next in
-      sum := !sum +. (get src i -. get src (i - p));
-      set dst i (base +. (!sum /. fp));
-      incr next
-    done;
-    if !next < n then next := recover src dst p !next n
-  done
+  if p = 1 then copy src dst i0 n
+  else begin
+    let next = ref i0 in
+    while !next < n do
+      let i0 = !next in
+      let base = get src i0 in
+      let sum = ref (Float_u.to_float (centered_sum src i0 p (Float_u.of_float base))) in
+      set dst i0 (base +. (!sum /. fp));
+      next := i0 + 1;
+      while !next < n && !sum = !sum do
+        let i = !next in
+        sum := !sum +. (get src i -. get src (i - p));
+        set dst i (base +. (!sum /. fp));
+        incr next
+      done;
+      if !next < n then next := recover src dst p !next n
+    done
+  end
 
 let[@inline always] smooth ~alpha ~src ~dst ~first ~p ~from ~n =
   let seed = seed first p n in
   let i0 = blank dst ~start:seed ~from ~n in
-  for i = i0 to n - 1 do
+  if p = 1 then copy src dst i0 n
+  else for i = i0 to n - 1 do
     if i = seed then set dst i (Float_u.to_float (window_sum src i p) /. float_of_int p)
     else set dst i ((alpha *. get src i) +. ((1. -. alpha) *. get dst (i - 1)))
   done
@@ -98,57 +107,63 @@ let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let denom = fp *. (fp +. 1.) /. 2. in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
-  let next = ref i0 in
-  while !next < n do
-    let i0 = !next in
-    let base = get src i0 in
-    let s = ref 0. and w = ref 0. in
-    for m = i0 - p + 1 to i0 do
-      let x = get src m -. base in
-      s := !s +. x;
-      w := !w +. (float_of_int (m - i0 + p) *. x)
-    done;
-    set dst i0 (base +. (!w /. denom));
-    next := i0 + 1;
-    while !next < n && !w = !w do
-      let i = !next in
-      let x = get src i -. base in
-      w := !w -. !s +. (fp *. x);
-      s := !s +. x -. (get src (i - p) -. base);
-      set dst i (base +. (!w /. denom));
-      incr next
-    done;
-    if !next < n then next := recover src dst p !next n
-  done
+  if p = 1 then copy src dst i0 n
+  else begin
+    let next = ref i0 in
+    while !next < n do
+      let i0 = !next in
+      let base = get src i0 in
+      let s = ref 0. and w = ref 0. in
+      for m = i0 - p + 1 to i0 do
+        let x = get src m -. base in
+        s := !s +. x;
+        w := !w +. (float_of_int (m - i0 + p) *. x)
+      done;
+      set dst i0 (base +. (!w /. denom));
+      next := i0 + 1;
+      while !next < n && !w = !w do
+        let i = !next in
+        let x = get src i -. base in
+        w := !w -. !s +. (fp *. x);
+        s := !s +. x -. (get src (i - p) -. base);
+        set dst i (base +. (!w /. denom));
+        incr next
+      done;
+      if !next < n then next := recover src dst p !next n
+    done
+  end
 
 (* Sliding Welford: mean and sum of squared deviations M2, updated when
    x_in replaces x_out. Steadier than sum-of-squares on large prices. *)
 let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
   let fp = float_of_int p in
   let i0 = blank dst ~start:(seed first p n) ~from ~n in
-  let next = ref i0 in
-  while !next < n do
-    let i0 = !next in
-    let base = get src i0 in
-    let sum = Float_u.to_float (centered_sum src i0 p (Float_u.of_float base)) in
-    let mean = ref (sum /. fp) and m2 = ref 0. in
-    for m = i0 - p + 1 to i0 do
-      let d = get src m -. base -. !mean in
-      m2 := !m2 +. (d *. d)
-    done;
-    set dst i0 (sqrt (!m2 /. fp));
-    next := i0 + 1;
-    while !next < n && !m2 = !m2 do
-      let i = !next in
-      let x_in = get src i -. base and x_out = get src (i - p) -. base in
-      let old = !mean in
-      mean := old +. ((x_in -. x_out) /. fp);
-      m2 := Float.max 0. (!m2 +. ((x_in -. x_out) *. (x_in -. !mean +. x_out -. old)));
-      set dst i (sqrt (!m2 /. fp));
-      incr next
-    done;
-    if !next < n then next := recover src dst p !next n
-  done
+  if p = 1 then for i = i0 to n - 1 do set dst i (if Float.is_nan (get src i) then nan else 0.) done
+  else begin
+    let next = ref i0 in
+    while !next < n do
+      let i0 = !next in
+      let base = get src i0 in
+      let sum = Float_u.to_float (centered_sum src i0 p (Float_u.of_float base)) in
+      let mean = ref (sum /. fp) and m2 = ref 0. in
+      for m = i0 - p + 1 to i0 do
+        let d = get src m -. base -. !mean in
+        m2 := !m2 +. (d *. d)
+      done;
+      set dst i0 (sqrt (!m2 /. fp));
+      next := i0 + 1;
+      while !next < n && !m2 = !m2 do
+        let i = !next in
+        let x_in = get src i -. base and x_out = get src (i - p) -. base in
+        let old = !mean in
+        mean := old +. ((x_in -. x_out) /. fp);
+        m2 := Float.max 0. (!m2 +. ((x_in -. x_out) *. (x_in -. !mean +. x_out -. old)));
+        set dst i (sqrt (!m2 /. fp));
+        incr next
+      done;
+      if !next < n then next := recover src dst p !next n
+    done
+  end
 
 (* Track the extreme's index; rescan the window only when it falls out. *)
 let[@inline] better ~max a b = a <> a || (if max then a >= b else a <= b)
