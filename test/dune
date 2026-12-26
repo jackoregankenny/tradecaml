@@ -1,8 +1,12 @@
 (tests
- (names test_core test_lob)
+ (names test_core test_lob test_hindsight)
  (libraries tradecaml qcheck-core qcheck-core.runner))
 
 ; Run the matching engine alone, without the chart and data tests.
 (rule
  (alias lob)
  (action (run %{exe:test_lob.exe})))
+
+(rule
+ (alias hindsight)
+ (action (run %{exe:test_hindsight.exe})))

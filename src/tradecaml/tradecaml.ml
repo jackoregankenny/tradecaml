@@ -34,6 +34,7 @@ module Stats = Engine.Stats
 module Bricks = Engine.Bricks
 module Track = Engine.Track
 module Lob = Lob
+module Hindsight = Hindsight
 module Instrument = Md.Instrument
 module Trades = Md.Trades
 module Depth = Md.Depth
