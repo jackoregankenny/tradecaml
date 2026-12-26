@@ -188,12 +188,11 @@ pyramids or chart adapter.
 
 ### Loading history
 
-After `Md.Trades.prepend`, call `Flow.rebuild f tape ~length`,
-`Vwap.rebuild v tape` and `Trade_bars.rebuild bars tape` for the studies
-in use. Do the same on switching tapes. Length and version alone cannot
-distinguish a single prepended print from an append, and equal timestamps
-are legal. A replay also picks up changes to the first tick direction
-and all subsequent activity bar boundaries.
+After `Md.Trades.prepend`, call the usual `update`. Flow, Vwap and
+Trade_bars notice that `Md.Trades.origin` moved, even for one print at
+the same timestamp. Replaying picks up changes to the first tick direction
+and all subsequent activity bar boundaries. Vwap starts at its anchor.
+Keep each study on one tape and create a fresh study when switching tapes.
 
 ### Cost per new trade
 

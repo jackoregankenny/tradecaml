@@ -4,6 +4,8 @@
     {[
       let bars = Trade_bars.create (Volume 500.) in
       Trade_bars.update bars tape;
+      Md.Trades.prepend tape older;
+      Trade_bars.update bars tape;
       Trade_bars.length bars
     ]} *)
 
@@ -17,17 +19,14 @@ val create : threshold -> t
 (** O(1). @raise Invalid_argument unless the threshold is finite and positive. *)
 
 val update : t -> Md.Trades.t -> unit [@@zero_alloc]
-(** Append from the same tape. The trade reaching or crossing the threshold
+(** Follow the same tape, replaying in O(trades) after a prepend.
+    Create a new study to change tapes. The trade reaching the threshold
     closes its bar in full. This preserves prints and bounds work even for
     a huge trade. No excess carries forward. Amortised O(1) per new trade,
     allocating only on growth. Zero sizes still contribute to OHLC.
     Sizes must be non-negative, times, prices and price times size finite, and
     prices non-negative for {!Notional} bars (a spread can trade below zero),
     or [Invalid_argument] is raised. Per-bar sums must fit a float. *)
-
-val rebuild : t -> Md.Trades.t -> unit [@@zero_alloc]
-(** Call after prepending history or changing tape. O(trades), same errors
-    as {!update}. *)
 
 val length : t -> int [@@zero_alloc]
 (** O(1). Includes the live bar, up to [max_int] rows. *)

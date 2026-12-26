@@ -288,7 +288,9 @@ let prepend_matches =
       let newer = List.map (fun x -> x +. last) newer in
       let o = tape_of older and t = tape_of newer in
       let want = contents o @ contents t and v = Trades.version t in
+      assert (Trades.origin t = 0);
       Trades.prepend t o;
+      assert (Trades.origin t = - List.length older);
       same (contents t) want
       && (Trades.length o = 0 || Trades.version t > v)
       && Trades.lower_bound t (Float_u.of_float last) <= List.length older)
@@ -300,7 +302,7 @@ let tape_rejects =
       raises (append t 1.5) && raises (append t Float.nan) && raises (append empty Float.nan)
       && raises (fun () -> Trades.prepend t late)
       && raises (fun () -> Trades.prepend t t)
-      && Trades.length t = 2 && Trades.length empty = 0)
+      && Trades.length t = 2 && Trades.origin t = 0 && Trades.length empty = 0)
 
 (* ---- Instrument ---- *)
 

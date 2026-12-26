@@ -18,10 +18,14 @@ type t : mutable_data
 type side =
   | Buy  (** the buyer crossed the spread *)
   | Sell  (** the seller crossed *)
-  | Unknown  (** the feed doesn't say; studies fall back to the tick rule *)
+  | Unknown  (** the feed doesn't say; some studies fall back to the tick rule *)
 
 val create : unit -> t
 val length : t -> int
+
+val origin : t -> int
+(** Physical position of trade zero. Starts at zero, unchanged by append,
+    falls by [k] when [k] trades are prepended. O(1). *)
 
 val version : t -> int
 (** Counts every mutation. *)

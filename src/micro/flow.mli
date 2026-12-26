@@ -4,6 +4,8 @@
     {[
       let f = Flow.create ~anchor:session_open (Fixed { start = session_open; step = 60. }) in
       Flow.update f tape ~length:30;
+      Md.Trades.prepend tape older;
+      Flow.update f tape ~length:30;
       Flow.cvd f 29
     ]} *)
 
@@ -23,16 +25,17 @@ val create : ?anchor:float -> buckets -> t
     @raise Invalid_argument for non-finite parameters or non-positive step. *)
 
 val update : t -> Md.Trades.t -> length:int -> unit [@@zero_alloc]
-(** Append from the same tape. [length] requests 0 to [max_int] buckets,
+(** Follow the same tape. [length] requests 0 to [max_int] buckets,
     including empty ones. O(1) per new trade and bucket crossed or added,
-    amortised, allocating only on growth. Shrinking or adding a start that
-    splits a previously filled bucket triggers a rebuild.
+    amortised, allocating only on growth. Prepending trades, shrinking
+    the grid or adding a start that splits a previously filled bucket
+    triggers a rebuild, O(trades + buckets).
     @raise Invalid_argument for negative length, non-finite or non-increasing
     boundaries, non-finite consumed times, prices or sizes, or negative sizes.
     Volume sums must fit a float. *)
 
 val rebuild : t -> Md.Trades.t -> length:int -> unit [@@zero_alloc]
-(** Call after prepending trades, changing tapes or editing previous starts.
+(** Call after changing tapes or editing previous bucket starts.
     O(trades + buckets), same errors as {!update}. *)
 
 val length : t -> int [@@zero_alloc]

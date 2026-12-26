@@ -16,6 +16,7 @@ type t = {
   cvd : Column.t;
   mutable len : int;
   mutable seen : int;
+  mutable origin : int;
   mutable row : int;
   mutable up : bool;
 }
@@ -30,7 +31,7 @@ let create ?anchor buckets =
    | _ -> ());
   { buckets; anchor = Option.value anchor ~default:Float.neg_infinity;
     buy = Column.create (); sell = Column.create (); inferred = Column.create (); cvd = Column.create ();
-    len = 0; seen = 0; row = -1; up = true }
+    len = 0; seen = 0; origin = 0; row = -1; up = true }
 
 let[@inline] start t i =
   match t.buckets with
@@ -89,7 +90,7 @@ let[@zero_alloc] check_grid t from length =
 
 let[@zero_alloc] compute t tape ~length ~reset =
   if length < 0 then invalid_arg "Flow: negative length";
-  let reset = reset || length < t.len in
+  let reset = reset || Trades.origin tape <> t.origin || length < t.len in
   check_grid t (if reset then 0 else t.len) length;
   (* A newly supplied bar may split the previously open last bar. *)
   let reset = reset || (match t.buckets with
@@ -115,6 +116,7 @@ let[@zero_alloc] compute t tape ~length ~reset =
   end;
   t.len <- length;
   for i = from to !limit - 1 do add t tape i done;
+  t.origin <- Trades.origin tape;
   t.seen <- !limit
 
 let[@zero_alloc] update t tape ~length = compute t tape ~length ~reset:false
