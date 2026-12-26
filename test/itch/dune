@@ -4,7 +4,13 @@
  (name replay)
  (modules replay testdata)
  (modes native)
- (libraries hindsight itch md unix))
+ (libraries itch md unix))
+
+(library
+ (name ghost)
+ (modules ghost)
+ (modes native)
+ (libraries hindsight itch))
 
 (test
  (name real_itch)
@@ -24,4 +30,16 @@
  (deps (env_var TRADECAML_DATA))
  (modules real_hindsight)
  (modes native)
- (libraries hindsight replay itch md))
+ (libraries ghost hindsight replay itch md))
+
+(test
+ (name test_stock)
+ (modules test_stock)
+ (modes native)
+ (libraries ghost hindsight itch md))
+
+(executable
+ (name slice)
+ (modules slice)
+ (modes native)
+ (libraries itch))
