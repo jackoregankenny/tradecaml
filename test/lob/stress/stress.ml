@@ -1,5 +1,4 @@
-(* scripts/build.sh @test/lob/stress/stress
-   A persistent map of real prices to queues. Try FOK on a copy and discard
+(* A persistent map of real prices to queues. Try FOK on a copy and discard
    on a short fill. No page arithmetic or explicit arrival sequence in the model. *)
 open Checked
 module Prices = Map.Make (Int)
@@ -230,19 +229,18 @@ let stress () =
   scenario true;
   scenario false
 
-(* scripts/build.sh @test/lob/stress/fault
-   Simulate exhaustion at the first Grow allocation during a reprice. *)
+(* Simulate exhaustion at the first Grow allocation during a reprice. *)
 let fault () =
   let b = create ~orders:16 () in
-  let add id = ignore (limit b ~id ~side:Buy ~price:0 ~qty:1 ~tif:Day) in
-  add 1; add 2;
+  let add id price = ignore (limit b ~id ~side:Buy ~price ~qty:1 ~tif:Day) in
+  (* Two pages fill the index, so a third needs memory. *)
+  add 1 0; add 2 16;
   Grow.fail_next := true;
-  (try ignore (amend b ~id:1 ~price:16 ~qty:1); assert false with Out_of_memory -> ());
+  (try ignore (amend b ~id:1 ~price:32 ~qty:1); assert false with Out_of_memory -> ());
   Printf.printf "after failed amend, order count = %d, lots for id 1 = %d\n%!" (orders b) (resting b 1);
   assert (orders b = 2 && resting b 1 = 1)
 
-(* scripts/build.sh @test/lob/stress/bounds
-   Reserve a spare page, fill the order pool and fail on pool growth.
+(* Reserve a spare page, fill the order pool and fail on pool growth.
    The next market order should still find a valid maker. *)
 let bounds () =
   let b = create ~orders:16 () in
@@ -255,8 +253,7 @@ let bounds () =
   Printf.printf "after failed limit: best bid %d, level 0 is %d\n%!" (best_bid b) (level b Buy 0);
   assert (market b ~id:18 ~side:Sell ~qty:1 = 1)
 
-(* scripts/build.sh @test/lob/stress/capacity
-   Use T = 256 so the documented hard limits are reachable in a small test. *)
+(* Use T = 256 so the documented hard limits are reachable in a small test. *)
 let capacity () =
   assert (max_orders = 16 && max_trades = 256);
   assert (invalid (fun () -> create ~orders:17 ()));

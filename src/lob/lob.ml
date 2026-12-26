@@ -121,26 +121,31 @@ let[@zero_alloc] remove t slot =
 
 (* ---- Orders ---- *)
 
+(* Allocate everything before storing any of it: if memory runs out, the
+   pool still matches its arrays. *)
 let[@zero_alloc] [@inline never] grow_pool t =
   let n = Array.length t.o_id in
   let m = 2 * n in
   let g a = Grow.ints_keep a m ~fill:0 in
-  t.o_id <- g t.o_id;
-  t.o_qty <- g t.o_qty;
-  t.o_level <- g t.o_level;
-  t.o_buy <- g t.o_buy;
-  t.o_prev <- g t.o_prev;
-  t.o_next <- g t.o_next;
+  let id = g t.o_id and qty = g t.o_qty and level = g t.o_level in
+  let buy = g t.o_buy and prev = g t.o_prev and next = g t.o_next in
+  let slots = Grow.ints_keep [||] (4 * m) ~fill:nil in
+  t.o_id <- id;
+  t.o_qty <- qty;
+  t.o_level <- level;
+  t.o_buy <- buy;
+  t.o_prev <- prev;
+  t.o_next <- next;
   for i = n to m - 1 do
     Array.unsafe_set t.o_next i (if i + 1 < m then i + 1 else nil)
   done;
   t.free <- n;
   (* Only called when the pool is full, so every old slot is live. *)
-  t.slots <- Grow.ints_keep [||] (4 * m) ~fill:nil;
+  t.slots <- slots;
   for s = 0 to n - 1 do put t (Array.unsafe_get t.o_id s) s done
 
+(* [day] has made sure a slot is free. *)
 let[@zero_alloc] alloc t =
-  if t.free = nil then grow_pool t;
   let s = t.free in
   t.free <- Array.unsafe_get t.o_next s;
   t.used <- t.used + 1;
@@ -179,9 +184,13 @@ let[@zero_alloc] position l base =
   done;
   !lo
 
-(* Shift only the index, never queues or order links. *)
+(* Growing is separate from inserting so that callers can do it before they
+   change the book. [index] is stored last, so an interrupted growth is
+   simply repeated. *)
+let[@zero_alloc] [@inline] reserve_page l = if l.pages = Array.length l.index then grow_pages l
+
+(* Shift only the index, never queues or order links. Needs a spare page. *)
 let[@zero_alloc] [@inline never] insert_page l base k =
-  if l.pages = Array.length l.index then grow_pages l;
   let j = Array.unsafe_get l.index l.pages in
   if k < l.pages then Grow.blit_ints l.index k l.index (k + 1) (l.pages - k);
   Array.unsafe_set l.index k j;
@@ -321,7 +330,10 @@ let[@zero_alloc] take t ~id ~buy ~limit ~qty =
 let[@inline] check_price price =
   if price = min_int || price = max_int then invalid_arg "Lob: resting price out of range"
 
+(* Reserve before matching: running out of memory then changes nothing. *)
 let[@zero_alloc] day t ~id ~buy ~price ~qty =
+  if t.free = nil then grow_pool t;
+  reserve_page (ladder_of t buy);
   let f = take t ~id ~buy ~limit:(priority (not buy) price) ~qty in
   if f < qty then rest t ~id ~buy ~price ~qty:(qty - f);
   f
@@ -375,6 +387,7 @@ let[@zero_alloc] amend t ~id ~price ~qty =
         check_trades t;
         let others = if j = nil then 0 else Array.unsafe_get l.qty j - (if i = j then q else 0) in
         if others > max_int - qty then invalid_arg "Lob.amend: depth overflow";
+        reserve_page l;
         drop t l i s;
         day t ~id ~buy ~price ~qty
       end
