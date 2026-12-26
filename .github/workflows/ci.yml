@@ -70,6 +70,15 @@ jobs:
       - name: Install dependencies
         if: steps.switch.outputs.cache-hit != 'true'
         run: OPAMSWITCH="$TRADECAML_SWITCH" scripts/ci-deps.sh
+      # The switch is over 8 GB, and the save writes its archive beside it. A
+      # full disk is only a warning there, and every later run then reinstalls.
+      - name: Make room to save the cache
+        if: steps.switch.outputs.cache-hit != 'true'
+        run: |
+          opam clean --yes --all-switches --download-cache --logs --switch-cleanup
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          du -sh ~/.opam
+          df -h ~
       - uses: actions/cache/save@v5
         if: steps.switch.outputs.cache-hit != 'true'
         with:
