@@ -38,8 +38,8 @@
  (modes native)
  (libraries ghost hindsight itch md))
 
-(executable
- (name slice)
- (modules slice)
+(executables
+ (names slice unseen)
+ (modules slice unseen)
  (modes native)
  (libraries itch))

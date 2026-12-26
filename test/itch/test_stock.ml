@@ -1,6 +1,6 @@
 (* Itch.Stock on made-up days. The venue below hides orders before showing
-   them, trades some away from their shown price, halts and reopens with a
-   cross: every ghost in every day must match Ghost's slow answer. *)
+   them, trades some away from their shown price, halts either way and reopens
+   with a cross: every ghost in every day must match Ghost's slow answer. *)
 
 (* {1 Writing messages} *)
 
@@ -18,12 +18,13 @@ let price n = `Int (4, n)
 let name = `Text "TEST    "
 let add n side q p = body 'A' [ id n; `Text side; qty q; name; price p ]
 let trade n q = body 'E' [ id n; qty q; id 0 ]
-let trade_at n q p = body 'C' [ id n; qty q; id 0; `Text "Y"; price p ]
+let trade_at ?(print = "Y") n q p = body 'C' [ id n; qty q; id 0; `Text print; price p ]
 let reduce n q = body 'X' [ id n; qty q ]
 let remove n = body 'D' [ id n ]
 let replace n n' q p = body 'U' [ id n; id n'; qty q; price p ]
 let cross q p = body 'Q' [ `Int (8, q); name; price p; id 0; `Text "H" ]
 let action state = body 'H' [ name; `Text state; `Text "     " ]
+let operational ?(market = "Q") state = body 'h' [ name; `Text market; `Text state ]
 
 let decode s =
   let n = String.length s in
@@ -42,7 +43,8 @@ type resting = { n : int; side : Hindsight.side; at : int; mutable left : int; s
 (* A log of messages consistent with entry-order priority. *)
 let day rng =
   let draw k = Random.State.int rng k in
-  let log = ref [] and shown = ref [] and hidden = ref [] and next = ref 1 and halted = ref false in
+  let log = ref [] and shown = ref [] and hidden = ref [] and next = ref 1 in
+  let halted = ref (draw 4 = 0) and resume = ref (action "T") in
   let say m = log := m :: !log in
   let number () = incr next; !next in
   let better side a b = match side with Hindsight.Buy -> a > b | Sell -> a < b in
@@ -74,13 +76,27 @@ let day rng =
   in
   let enter () = { n = number (); side = (if draw 2 = 0 then Buy else Sell); at = 100 + draw 9; left = 1 + draw 5; slid = false } in
   let arrive o = if !halted then show o else meet o in
-  let clear p =
-    List.iter (fun side ->
-        List.filter (fun o -> o.side = side && better side (real o) p) !shown
-        |> List.sort first
-        |> List.iter (fun o -> ignore (hit o o.left : int))) [ Hindsight.Buy; Sell ];
-    say (cross 10 p)
+  (* Reopen at [p]: every order through it trades, all of one side's at it and
+     the oldest few of the other's. As Nasdaq does, report some of them, print
+     the cross, start trading and only then report the rest. *)
+  let reopen p =
+    let all = if draw 2 = 0 then Hindsight.Buy else Sell in
+    let takes side =
+      let mine = List.filter (fun o -> o.side = side) !shown in
+      let at = List.filter (fun o -> o.at = p) mine |> List.sort (fun a b -> Int.compare a.n b.n) in
+      let few = draw 3 in
+      List.filter (fun o -> better side o.at p) mine @ if side = all then at else List.filteri (fun i _ -> i < few) at
+    in
+    let through = List.sort (fun a b -> Int.compare b.n a.n) (takes Buy @ takes Sell) in
+    shown := List.filter (fun o -> not (List.memq o through)) !shown;
+    let early = draw (1 + List.length through) in
+    let report o = say (trade_at ~print:"N" o.n o.left p) in
+    List.iteri (fun i o -> if i < early then report o) through;
+    say (cross 10 p);
+    say !resume;
+    List.iteri (fun i o -> if i >= early then report o) through
   in
+  if not !halted then say !resume;
   for _ = 1 to 60 do
     match draw 24 with
     | 0 -> hidden := enter () :: !hidden
@@ -106,8 +122,13 @@ let day rng =
         shown := o' :: List.filter (fun x -> x != o) !shown;
         say (replace o.n o'.n o'.left o'.at)
     | 9 ->
-        if !halted then (say (action "T"); halted := false; clear (100 + draw 9))
-        else (say (action "H"); halted := true)
+        if !halted then (halted := false; reopen (100 + draw 9))
+        else begin
+          let stop, go = if draw 2 = 0 then action "H", action "T" else operational "H", operational "T" in
+          say stop;
+          halted := true;
+          resume := go
+        end
     | _ -> arrive (enter ())
   done;
   List.rev !log
@@ -131,7 +152,7 @@ let check seed =
               failwith (Printf.sprintf "seed %d: ghost after event %d at %d: followed to %d, Hindsight says %d" seed at price want got)
           done) [ Hindsight.Buy; Sell ]) events
 
-(* {1 The three rules, by hand} *)
+(* {1 The rules, by hand} *)
 
 let follow log =
   let h = Hindsight.create () in
@@ -139,26 +160,71 @@ let follow log =
   List.iter (fun m -> assert (Itch.Stock.apply s (decode m))) log;
   s, fun at price -> Hindsight.fill h ~at ~side:Buy ~price
 
+let never = Hindsight.never
+let marketable = Hindsight.marketable
+let live = action "T"
+
 let () =
   (* Order 5 is shown after 9 but was entered before it, so a bid placed in
      between is behind 5 and only 12 is behind that bid. *)
-  let s, buy = follow [ add 3 "B" 1 100; add 9 "B" 1 99; add 5 "B" 1 100; add 12 "B" 1 100; trade 3 1; trade 5 1; trade 12 1 ] in
+  let s, buy =
+    follow [ live; add 3 "B" 1 100; add 9 "B" 1 99; add 5 "B" 1 100; add 12 "B" 1 100; trade 3 1; trade 5 1; trade 12 1 ]
+  in
   assert (Md.Orders.count (Itch.Stock.book s) = 1);
-  assert (buy 0 100 = 5 && buy 1 100 = 6);
+  assert (buy 1 100 = 6 && buy 2 100 = 7);
   (* Shown at 100, traded at 101: nobody at 100 or 101 is released. *)
-  let _, buy = follow [ add 1 "S" 1 102; add 2 "B" 1 100; trade_at 2 1 101 ] in
-  assert (buy 0 100 = Hindsight.never && buy 0 101 = Hindsight.never);
-  (* Halted, a bid above the offers waits for the reopening price. *)
-  let s, buy = follow [ add 1 "S" 1 102; action "H"; add 2 "B" 1 103; action "T"; trade 2 1; cross 1 102 ] in
-  assert (Itch.Stock.trading s && buy 0 102 = Hindsight.marketable);
-  (* 103 is ahead of the bid that trades; 102 meets the offer left there. *)
-  assert (buy 1 103 = 4 && buy 1 102 = 4 && buy 1 101 = Hindsight.never);
+  let _, buy = follow [ live; add 1 "S" 1 102; add 2 "B" 1 100; trade_at 2 1 101 ] in
+  assert (buy 1 100 = never && buy 1 101 = never)
+
+let () =
+  (* Halted until the first trading action, and trading from the first order
+     message after it. *)
+  let s, buy = follow [ add 1 "S" 1 101; live; add 2 "S" 1 102 ] in
+  assert (Itch.Stock.trading s && buy 0 101 = 2 && buy 1 101 = 2 && buy 2 101 = marketable);
+  (* Both kinds of halt must end. Another market's is no concern of ours. *)
+  let s, buy =
+    follow [ live; add 1 "S" 9 101; operational "H"; action "H"; live; reduce 1 1; operational "T"; reduce 1 1; action "P" ]
+  in
+  assert (buy 1 101 = marketable && buy 2 101 = 7 && buy 5 101 = 7 && buy 7 101 = marketable && buy 8 101 = never);
+  assert (not (Itch.Stock.apply s (decode (operational ~market:"B" "H"))) && not (Itch.Stock.trading s))
+
+let () =
+  (* Halted, a bid above the offers waits for the reopening price: 103 is
+     ahead of the bid that trades, 102 meets the offer left there. *)
+  let bulk n p = trade_at ~print:"N" n 1 p in
+  let _, buy =
+    follow [ live; add 1 "S" 1 102; action "H"; add 2 "B" 1 103; bulk 2 102; cross 1 102; live; add 3 "S" 1 105 ] in
+  assert (buy 1 102 = marketable && buy 3 103 = 4 && buy 3 102 = 7 && buy 3 101 = never);
+  (* Once the bid's part is reported, the offer is alone in the book but
+     already sold, whatever comes next. A bid at 102 has no claim on it. *)
+  let sold rest = follow ([ live; action "H"; add 1 "S" 1 101; add 2 "B" 1 103; bulk 2 102 ] @ rest @ [ add 3 "S" 1 105 ]) in
+  List.iter (fun rest ->
+      let _, buy = sold rest in
+      assert (buy 3 102 = never && buy 3 103 = 4))
+    [ [ cross 1 102; live; bulk 1 102 ]; [ live; bulk 1 102; cross 1 102 ]; [ live; cross 1 102; bulk 1 102 ]; [ bulk 1 102; cross 1 102; live ] ];
+  (* A bulk execution while already trading interrupts nothing. *)
+  let _, buy = follow [ live; add 1 "S" 1 101; add 2 "B" 2 100; bulk 2 100 ] in
+  assert (buy 3 101 = marketable)
+
+let () =
+  let invalid f = match f () with exception Invalid_argument _ -> true | _ -> false in
   (* A contradiction leaves the book, the count and the record alone. *)
-  let refused m = match Itch.Stock.apply s (decode m) with exception Invalid_argument _ -> true | _ -> false in
+  let ids = List.init 16 (fun i -> i + 1) in
+  let s, buy = follow (live :: List.map (fun i -> add i "S" 2 (100 + i)) ids @ [ remove 16 ]) in
   let before = Itch.Stock.events s in
-  assert (refused (trade 77 1) && refused (add 1 "B" 1 100) && refused (reduce 1 9) && refused (remove 2));
-  assert (Itch.Stock.events s = before && Md.Orders.count (Itch.Stock.book s) = 1 && buy 0 101 = Hindsight.never);
-  assert (not (Itch.Stock.apply s (decode (body 'S' [ `Text "Q" ]))))
+  List.iter (fun m -> assert (invalid (fun () -> Itch.Stock.apply s (decode m))))
+    [ trade 77 1; reduce 1 9; remove 16; add 1 "B" 1 100; add 20 "?" 1 100; replace 77 78 1 100;
+      (* Numbers are never given out twice. *)
+      add 16 "S" 1 100; replace 15 15 1 100; replace 15 16 1 100 ];
+  assert (Itch.Stock.events s = before && Md.Orders.count (Itch.Stock.book s) = 15 && buy 16 100 = never);
+  assert (Itch.Stock.apply s (decode (replace 15 17 1 100)) && buy 16 100 = before);
+  let s, _ = follow [ live; add 5 "B" 1 100; add 3 "B" 1 100 ] in
+  assert (invalid (fun () -> Itch.Stock.apply s (decode (replace 3 3 1 101))));
+  assert (not (Itch.Stock.apply s (decode (body 'S' [ `Text "Q" ]))));
+  let used = Hindsight.create () in
+  ignore (Hindsight.begin_event used : int);
+  Hindsight.touch used ~bid:min_int ~ask:max_int;
+  assert (invalid (fun () -> Itch.Stock.create ~hindsight:used ()))
 
 let () =
   for seed = 1 to 400 do check seed done

@@ -80,13 +80,13 @@ footer { margin-top:10px; justify-content:space-between }
         <button id="h1" aria-pressed="false">1 s</button><button id="h10" aria-pressed="true">10 s</button><button id="h60" aria-pressed="false">60 s</button>
       </div>
     </fieldset>
-    <p class="how">Every point is an order you could have placed: a buy below the market, a sell above it. Its colour says how it turned out.</p>
+    <p class="how">Every point is an order you could have placed: a buy below the market, a sell above it. Its colour says which way the price went once it filled.</p>
     <div id="map"></div>
     <div class="key">
       <div id="moves">
-        <span><i style="--swatch:var(--up)"></i>Made money</span>
-        <span><i style="--swatch:var(--down)"></i>Lost money</span>
-        <span><i style="--swatch:var(--blue);opacity:.4"></i>Filled, too soon to say</span>
+        <span><i style="--swatch:var(--up)"></i>Price moved its way</span>
+        <span><i style="--swatch:var(--down)"></i>Price moved against it</span>
+        <span><i style="--swatch:var(--blue);opacity:.4"></i>Filled, no later price yet</span>
       </div>
       <div id="waits" hidden><span>Short wait <i class="scale"></i> Long wait</span></div>
       <span><i class="touch"></i>Bid / ask</span><span><i></i>Not filled</span>
@@ -103,7 +103,7 @@ footer { margin-top:10px; justify-content:space-between }
   </aside>
 </main>
 <footer>
-  <span>Hover to trace an order · Click to pin</span>
+  <span>Hover to trace an order · Click or Enter to pin, arrows to move it</span>
   <span>Wheel to zoom · Drag to pan · Double-click to follow live</span>
 </footer>
 </body>

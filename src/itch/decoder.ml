@@ -103,7 +103,7 @@ let[@inline] index i width = if i < 0 || i >= width then invalid_arg "Itch: inde
 let[@zero_alloc] stock t i =
   index i 8;
   match t.code with
-  | 'R' | 'H' -> alpha t (11 + i)
+  | 'R' | 'H' | 'h' -> alpha t (11 + i)
   | 'A' | 'F' | 'P' -> alpha t (24 + i)
   | 'Q' -> alpha t (19 + i)
   | 'I' -> alpha t (28 + i)
@@ -115,6 +115,9 @@ let[@zero_alloc] event t = if t.code = 'S' then alpha t 11 else missing ()
 let[@zero_alloc] trading_state t = if t.code = 'H' then alpha t 19 else missing ()
 let[@zero_alloc] reserved t = if t.code = 'H' then alpha t 20 else missing ()
 let[@zero_alloc] reason t i = index i 4; if t.code = 'H' then alpha t (21 + i) else missing ()
+
+let[@zero_alloc] halt_market t = if t.code = 'h' then alpha t 19 else missing ()
+let[@zero_alloc] halt_action t = if t.code = 'h' then alpha t 20 else missing ()
 
 let[@inline] directory t = if t.code <> 'R' then missing ()
 let[@zero_alloc] market_category t = directory t; alpha t 19

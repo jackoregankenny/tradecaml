@@ -61,8 +61,8 @@ data types and message formats on pages 4–20.
 |---|---|
 | A F E C X D U | Adds, executions, partial cancels, deletes and replacements |
 | P Q B | Trades, crosses and broken trades |
-| S R H I | System events, stock directory, trading action and NOII |
-| Y L V W K J h N O | Checked size and common header only |
+| S R H h I | System events, stock directory, trading action, operational halt and NOII |
+| Y L V W K J N O | Checked size and common header only |
 
 The decoder does no matching, feed recovery, code validation, transport
 framing or decompression.
@@ -85,19 +85,35 @@ by checking `Hindsight` against real orders:
 
 - **Orders keep their place by entry, not by when they were shown.** An order
   can be held back and shown later. Order numbers are given out in entry order,
-  so they say who is ahead. Rank by the time shown and up to 6% of a stock's
-  trades seem to jump the queue. Rank by number and none of 233,297 did.
-- **A trade away from the shown price (message C) says nothing about the queue
-  at that price.** Outside the opening and closing auctions, 3,753 of 3,757
-  were one tick worse for the resting order than it showed, the rest half a
-  tick: orders displayed a tick back from where they can trade, to comply with
-  a better quote on another exchange.
-- **A halted stock's book can be crossed.** Orders rest without trading until
-  the reopening is printed, so nothing placed then is marketable.
+  so they say who is ahead. Of 229,461 trades at the price their order showed,
+  none passed an order at that price with a lower number.
+- **A trade away from the shown price (message C) is not a trade in the queue
+  at that price.** There were 3,836 of these. Leaving out those stamped with
+  an auction's own time, 3,791 of 3,795 were one tick worse for the resting
+  order than it showed and the other four half a tick. That fits orders
+  displayed a tick back from where they can trade, to comply with a better
+  quote on another exchange, though the feed gives no reason.
+- **A halted stock's book can be crossed.** Orders rest without trading, and
+  nothing placed then is marketable. The reopening comes as some of the
+  auction's executions, the auction print, the trading action, and then the
+  rest of the executions. Trading resumes with the first ordinary message
+  after those, since what is left in the book before then may already be sold.
 
-Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019 (the
-6%, MSFT's, is up to 11:20; the rest is all day). Hidden trades (P) are left out of the record. They name no side, so
-`Hindsight` can miss a fill inside the spread, never invent one.
+Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA through 30 December 2019.
+
+What it cannot know:
+
+- **Orders entered but not yet shown.** One entered before a hypothetical order
+  and shown after it should be ahead. If its number is above every one shown
+  for the stock so far, nothing gives it away and it is placed behind, so
+  `Hindsight` can report a fill too early. `unseen.exe` counts them using other
+  stocks' numbers: 0.15% of SPY's orders and 0.26% of TSLA's. It cannot say for
+  most stocks, whose numbers come from a different sequence.
+- **Hidden trades (P)** name no side, so they are left out. A fill inside the
+  spread can be missed.
+- **Reused numbers.** Nasdaq promises a new number for every order each day.
+  Reuse is refused when the number was once the highest shown, and otherwise
+  goes unnoticed.
 
 ## Tests and measurement
 
@@ -112,15 +128,23 @@ levels against summed live orders. The sample ends before regular hours.
 `Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
 halts and reopenings, and on the real sample. Both compare `Hindsight` with
 [a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
-library's books. To repeat the whole-day check, download the day (3.5 GB)
-and cut out some stocks:
+library's books. It does share the rules above, so real reopenings are also
+checked against the one price the auction prints: wherever in the halt it was
+placed, an order better than that price must fill in the auction and a worse
+one must not. All 11 in five stocks that halted that day pass. None of them
+depends on the exact message that resumes trading, which only the hand-written
+cases check. To repeat the whole-day checks, download the day (3.5 GB) and cut
+out some stocks:
 
 ```sh
 scripts/fetch-data.sh itch-day
-scripts/build.sh test/itch/slice.exe test/itch/real_hindsight.exe
-gunzip -c data/itch/12302019.NASDAQ_ITCH50.gz |
-  _build/default/test/itch/slice.exe data/itch/busy.itch TSLA AAPL MSFT SPY AMD INTC
-_build/default/test/itch/real_hindsight.exe data/itch/busy.itch 6 20000
+scripts/build.sh test/itch/slice.exe test/itch/unseen.exe test/itch/real_hindsight.exe
+day=data/itch/12302019.NASDAQ_ITCH50.gz bin=_build/default/test/itch
+gunzip -c $day | $bin/slice.exe data/itch/busy.itch TSLA AAPL MSFT SPY AMD INTC
+gunzip -c $day | $bin/slice.exe data/itch/halts.itch SLGL CETXP ZWZZT ZJZZT MKD
+$bin/real_hindsight.exe data/itch/busy.itch 6 20000
+$bin/real_hindsight.exe data/itch/halts.itch 5 20000
+gunzip -c $day | $bin/unseen.exe SPY TSLA
 ```
 
 `JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, over the sample's
@@ -129,10 +153,10 @@ the books:
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 15.82 | 0.0000 |
-| and keep `Md.Orders` | 96.05 | 0.5976 |
-| and follow with `Itch.Stock` instead | 114.27 | 3.0137 |
-| and record `Hindsight` too | 194.44 | 8.5573 |
+| Decode, check and read the header | 16.96 | 0.0000 |
+| and keep `Md.Orders` | 97.35 | 0.5976 |
+| and follow with `Itch.Stock` instead | 115.45 | 3.0176 |
+| and record `Hindsight` too | 196.29 | 8.5612 |
 
 The words are buffer growth. File mapping and the table of stocks are outside
 the timing. With no file, or with `--generated`, it makes adds, partial fills

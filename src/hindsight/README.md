@@ -78,12 +78,13 @@ touch complete the grid. The caller's buffer holds the running answers.
 ## On real orders
 
 The rules above rest on price-time priority. On Nasdaq's own record of
-30 December 2019, all 233,297 trades in AAPL, AMD, INTC, MSFT, SPY and TSLA
-kept to it, once each order is ranked by when it was entered rather than when
-it was shown. 120,000 ghosts placed at random through the day and followed
-message by message all filled exactly when `fill` says.
-[`Itch.Stock`](../itch/README.md#following-a-stock) does the ranking and has
-the commands to repeat this.
+30 December 2019, AAPL, AMD, INTC, MSFT, SPY and TSLA had 229,461 trades at the
+price their order showed. None passed an order at that price that was entered
+earlier, going by order number. 120,000 ghosts placed at random through the
+day and followed message by message, by the same rules but with no index, all
+filled exactly when `fill` says. [`Itch.Stock`](../itch/README.md#following-a-stock)
+does the ranking, says what the feed leaves unknown and has the commands to
+repeat this.
 
 [`Ui.Fill_map`](../ui/README.md) turns a record into a picture and a table by
 distance from the touch, and [the demo](../../demo/hindsight.ml) draws it live.
