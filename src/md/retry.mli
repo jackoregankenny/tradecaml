@@ -38,7 +38,8 @@ val default : policy
 
 val delay : policy -> attempt:int -> rand:float -> float
 (** Seconds to wait before retry [attempt]. Always in
-    [\[(1 - jitter) * d, d\]] with [d] as above, and never above [cap].
+    [\[(1 - jitter) * d, d\]] with [d] as above, up to float rounding, and
+    never above [cap].
     [rand] is clamped to [\[0, 1\]] (NaN becomes 0); a negative [attempt] counts as 0. *)
 
 val at : policy -> attempt:int -> now:float -> rand:float -> float

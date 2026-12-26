@@ -81,6 +81,20 @@ snapshots and snapshots too old to join the chain. Compare for inequality
 because counters wrap. Sequence numbers must stay ordered without wrapping.
 In the browser, rebase large venue ids to signed 32-bit ints.
 
+### Venues
+
+`Resync` names no venue: an adapter turns each protocol into sequence
+ranges and absolute sizes. How five public feeds map onto it, from their
+documentation in December 2026:
+
+| Feed | Adapter steps and limits |
+|---|---|
+| [Binance Spot diff depth](https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md#how-to-manage-a-local-order-book-correctly) | 1. Subscribe and buffer, saving the first U. 2. Fetch REST depth at S. Refetch for S below the initial U, even though Resync would accept U−1. Discard u ≤ S and check the initial bridge per the guide. 3. Supply the snapshot and remaining [U,u] absolute levels with zero deletes. Restart on U > previous u + 1. The capped snapshot leaves unchanged outer levels unknown. Require complete coverage of the book being advertised. |
+| [Binance USDⓈ-M futures](https://developers.binance.com/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/How-to-manage-a-local-order-book-correctly) | 1. Buffer externally and fetch the bounded image. 2. Discard u < S and require U ≤ S ≤ u. Keep u = S for chaining even though its sizes are covered. 3. Require each pu to equal the preceding u, otherwise restart. After validation, encode the bridge as S+1 through u if it advances, then pu+1 through u for advancing messages, or use local ordinals. Raw U adjacency cannot prove the pu link. Same partial-depth caveat. |
+| [Coinbase Exchange full](https://docs.cdp.coinbase.com/exchange/websocket-feed/channels#full-channel) and [sequencing](https://docs.cdp.coinbase.com/exchange/websocket-feed/overview#sequence-numbers) | 1. Queue per product, get a level-3 snapshot, aggregate resting orders and publish that image at S. 2. Skip through S. Check +1 before mutating an external order-ID map. Rebuild on a gap. 3. Translate each event n to [n,n] with final price totals. Include empty commits for events without a book change, e.g. received or done for a nonresting order. Raw order events cannot be fed directly. |
+| [OKX incremental books](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel) | 1. Start from the channel snapshot (prevSeqId = −1). 2. Verify predecessor equality before every update. Ignore matching empty repeats. Map 10→15 to [11,15] with absolute sizes. 3. Restart on a mismatch. For a linked maintenance decrease such as 15→3, reset and resubscribe or use strictly growing local ordinals throughout. A raw decrease would look late. The documented checksum for books is deprecated. |
+| [Kraken v2 book](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/book) and [checksum guide](https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2) | 1. Take the subscribed image. 2. Stage updates in wire order, including repeated prices, truncate to subscribed depth and preserve decimal precision. 3. Verify the top-ten CRC32 before display, resubscribe on mismatch. No sequence range exists. Synthetic counters cannot detect omissions, and CRC does not certify deeper levels. A separate validator and explicit removals for truncated rows are needed. |
+
 ## Reconnecting
 
 The adapter owns the network, clock, timers and retries for lost snapshot

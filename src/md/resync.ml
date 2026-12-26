@@ -76,7 +76,11 @@ let[@zero_alloc] diff t ~first ~last =
   let live = synced t in
   let have_prev = live || t.msgs > 0 in
   let prev = if live then t.seq else if t.msgs > 0 then t.lasts.(t.msgs - 1) else t.floor in
-  if last < first then (t.floor <- Int.max t.floor prev; gap t)
+  if last < first then begin
+    (* Something up to [last] may be lost, so an older snapshot won't do. *)
+    t.floor <- Int.max t.floor (Int.max prev last);
+    gap t
+  end
   else if have_prev && last <= prev then t.stale <- t.stale + 1
   else begin
     (* [prev + 1] is evaluated only when [prev < last]. *)

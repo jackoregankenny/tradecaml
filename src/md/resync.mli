@@ -39,7 +39,11 @@ val diff : t -> first:int -> last:int -> unit [@@zero_alloc]
 (** Updates [\[first, last\]], giving the absolute size after [last]
     of every level touched in that range. Discard duplicates and late
     diffs, apply contiguous or overlapping diffs in place, and request a
-    snapshot on a gap (including [last < first]).
+    snapshot on a gap.
+
+    [last < first] is a decoding fault. It counts as a gap, and the book
+    stays hidden until a snapshot reaches [last] or the session is
+    {!reset}, so a fault shows as a missing book, never a wrong one.
 
     While waiting, buffer a contiguous chain in arrival order. A gap
     or full message buffer restarts the chain at this diff. Exhausting
@@ -73,7 +77,9 @@ val reset : t -> unit [@@zero_alloc]
 
 val synced : t -> bool [@@zero_alloc]
 (** True only when the book represents a complete sequence. False
-    throughout in-place writes, including a live diff before commit. *)
+    throughout in-place writes, including a live diff before commit. It
+    says the book is consistent, not that it is recent: a silent
+    connection stays synced. Watch the time of the last message too. *)
 
 val seq : t -> int [@@zero_alloc]
 (** Last published update. Meaningful only while {!synced}. *)
