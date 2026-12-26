@@ -15,7 +15,13 @@
    frame, so live ticks cost one bar too.
 
    Output is rectangles in Candles' layout (x0 y0 x1 y1 kind), growing left
-   from the plot's right edge, and a POC line across the plot. *)
+   from the plot's right edge, and a POC line across the plot.
+
+   cover restricts all bar scans to [0,length). ensure_rows reserves
+   every base row before use. Coarsening maps [klo,khi) into [lo,hi)
+   by floor division and sum_rows intersects each group with [klo,khi).
+   Both scratch arrays cover the active prefix [0,sn). Each displayed
+   row emits at most two rectangles, plus one POC for the frame. *)
 
 let kind_va_up = 4.
 let kind_va_down = 5.
@@ -294,13 +300,15 @@ let range = Pyramid.range ()
 (* The profile of the bars overlapping view [v], drawn into [r]: rows about
    [row_px] device px tall, the busiest [width] px wide. [log]: the view's y
    is log price. *)
-let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~line o =
+let clear_frame o =
   o.n <- 0;
   o.sn <- 0;
   o.f.total <- 0.;
   o.poc <- min_int;
   o.va_lo <- 0;
-  o.va_hi <- -1;
+  o.va_hi <- -1
+
+let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~line o =
   let n = Bars.length bars in
   let lo = if log then exp v.y0 else v.y0 and hi = if log then exp v.y1 else v.y1 in
   if n > 0 && r.width > 0. && r.height > 0. && v.x1 > v.x0 && hi > lo then begin
@@ -315,6 +323,16 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
         if log then Ticks.nice_step ((hi -. lo) /. rows *. (sqrt (lo *. hi) /. ((lo +. hi) /. 2.)))
         else step
       in
+      (* Check before converting to int. A narrow view of a very distant
+         price may have representable display rows but overflow the finer
+         grid. Use the display step directly in that case. *)
+      Bars.price_range bars i0 (i1 + 1) range;
+      let extent = if range.lo > range.hi then 0. else Float.max (Float.abs range.lo) (Float.abs range.hi) in
+      let limit = float_of_int (max_int - 256) in
+      if not (step > 0. && Float.is_finite step && extent /. step < limit)
+         || (range.hi -. range.lo) /. step >= float_of_int (max_int / 32) then
+        invalid_arg "Profile.compute: price range outside grid";
+      clear_frame o;
       (* Keep the base grid while the step is a whole multiple of it,
          coarsening it past 100 base rows per display row so a bar never
          spans too many; zoomed in below it, start again at a tenth of the
@@ -324,11 +342,13 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
         let q = step /. o.f.base in
         let r = Float.round q in
         o.owner == bars && r >= 1. && Float.abs (q -. r) < 1e-6
+        && extent /. o.f.base < limit
       in
       let fresh = not fits in
       if fresh then begin
         reset o;
-        o.f.base <- (10. ** Float.floor (Float.log10 step)) /. 10.
+        let base = (10. ** Float.floor (Float.log10 step)) /. 10. in
+        o.f.base <- (if base > 0. && extent /. base < limit then base else step)
       end
       else
         while step /. o.f.base > 100.5 do
@@ -345,12 +365,12 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
       cover o bars i0 (Int.min (i1 + 1) (n - 1));
       let live = i1 = n - 1 in
       if live then (o.f.sign <- 1.; accumulate o bars (n - 1) n);
-      Bars.price_range bars i0 (i1 + 1) range;
       if range.lo <= range.hi then begin
         let k0 = row_of o range.lo and k1 = row_of o range.hi in
         sum_rows o k0 k1;
         analyse o k0 k1;
-        let d0 = Int.max k0 (row_of o lo) and d1 = Int.min k1 (row_of o hi) in
+        let[@inline always] clipped p = int_of_float (Float.floor (Float.min limit (Float.max (-.limit) (p /. step)))) in
+        let d0 = Int.max k0 (clipped lo) and d1 = Int.min k1 (clipped hi) in
         let peak = ref 0. in
         for k = d0 to d1 do
           let x = row o k in
@@ -387,5 +407,5 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
         end
       end;
       if live then (o.f.sign <- -1.; accumulate o bars (n - 1) n)
-    end
-  end
+    end else clear_frame o
+  end else clear_frame o
