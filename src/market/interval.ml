@@ -7,6 +7,7 @@ type t = Minutes of int | Hours of int | Day | Week
 let all = [ Minutes 1; Minutes 5; Minutes 15; Minutes 30; Hours 1; Hours 4; Day; Week ]
 
 let seconds = function
+  | Minutes n | Hours n when n <= 0 -> invalid_arg "Interval: non-positive duration"
   | Minutes m -> 60. *. float_of_int m
   | Hours h -> 3600. *. float_of_int h
   | Day -> 86400.
@@ -25,6 +26,7 @@ let equal a b = Float.equal (seconds a) (seconds b)
 let monday = -3. *. 86400.
 
 let bar_start i t =
+  if not (Float.is_finite t) then invalid_arg "Interval.bar_start: non-finite time";
   match i with
   | Week -> (Float.floor ((t -. monday) /. seconds Week) *. seconds Week) +. monday
   | _ -> Float.floor (t /. seconds i) *. seconds i
@@ -32,6 +34,7 @@ let bar_start i t =
 (* Merge consecutive bars falling in the same interval bar: first open,
    highest high, lowest low, last close, summed volume, at the bar start. *)
 let resample i src =
+  ignore (seconds i : float);
   let n = Bars.length src in
   let out = Bars.create () in
   let k = ref 0 in

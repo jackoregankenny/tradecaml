@@ -17,7 +17,11 @@ val compute :
 (** Profile of the bars overlapping the view, as rectangles growing left
     from the right edge of the rect: rows about [row_px] device px tall, the
     busiest [width] px wide, and a POC line [line] px thick across the rect.
-    [log]: the view's y is log price. *)
+    [log]: the view's y is log price. With no visible bars or no usable
+    prices, the total is zero and the value area is empty.
+    @raise Invalid_argument for a non-finite or zero step, absolute price
+    divided by step at least [max_int - 256], or a span of [max_int / 32]
+    steps or more. *)
 
 (** {2 Output}
 
@@ -59,7 +63,8 @@ val va : va
 
 val value_area : Float.Array.t -> Float.Array.t -> int -> unit
 (** [value_area u d n]: POC and 70% value area of rows [\[0, n)] whose
-    sizes are [u.(k) +. d.(k)], into {!va}. *)
+    sizes are [u.(k) +. d.(k)], into {!va}.
+    @raise Invalid_argument if [n] is negative or exceeds either length. *)
 
 val kind_separator : float
 

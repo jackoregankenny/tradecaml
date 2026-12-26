@@ -47,6 +47,7 @@ type out = {
   mutable n_candle : int;
   mutable n_volume : int;
   mutable group : int;
+  mutable length : int;  (* bars at the last sync *)
   mutable visible : int;
   mutable drawn : int;
   mutable owner : Bars.t;
@@ -67,7 +68,7 @@ let no_bars = Bars.create ()
 
 let out () =
   {
-    rects = Float.Array.create 4096; n_candle = 0; n_volume = 0; group = 1; visible = 0;
+    rects = Float.Array.create 4096; n_candle = 0; n_volume = 0; group = 1; length = 0; visible = 0;
     drawn = 0; owner = no_bars; org = 0; ver = -1; levels = [||]; base = empty ();
     f = { vtop = 0. }; log = false; layout = Body;
   }
@@ -87,7 +88,7 @@ let volume_top o = o.f.vtop
 let[@inline] fmax (a : float) b = if b > a || a <> a then b else a
 let[@inline] fmin (a : float) b = if b < a || a <> a then b else a
 
-(* Room for level [k]: growth, so assumed allocation-free (see Grow). *)
+(* Room for level [k]: allocates only on growth, excluded from the steady-state check. *)
 let[@zero_alloc assume] [@inline never] add_levels o k =
   let a = Array.init (k + 4) (fun _ -> empty ()) in
   Array.blit o.levels 0 a 0 (Array.length o.levels);
@@ -97,6 +98,10 @@ let level o k =
   if k >= Array.length o.levels then add_levels o k;
   o.levels.(k)
 
+(* The base columns cover [org,org+length). ensure reserves every
+   intersecting group, clamping child reads to the previous level.
+   Visible indices and checked crosshair queries select only these groups.
+   Each visible group emits at most six price rects and one volume rect. *)
 (* Entries of level k over physical positions [lo, hi). *)
 let first_entry lo k = lo asr k
 let end_entry hi k = ((hi - 1) asr k) + 1
@@ -139,6 +144,8 @@ let rec ensure o lo hi k =
   end
 
 let sync o bars =
+  o.length <- Bars.length bars;
+  o.group <- 1;
   let b = o.base and org = Bars.origin bars in
   b.o <- Bars.unsafe_open bars; b.h <- Bars.unsafe_high bars; b.l <- Bars.unsafe_low bars;
   b.c <- Bars.unsafe_close bars; b.v <- Bars.unsafe_volume bars;
@@ -368,6 +375,7 @@ let warm bars o =
 let level_of o k = if k = 0 then o.base else o.levels.(k)
 
 let group_index o i =
+  if i < 0 || i >= o.length then invalid_arg "Candles: invalid bar";
   let k = ref 0 in
   while 1 lsl !k < o.group do incr k done;
   (!k, (i + o.org) asr !k)

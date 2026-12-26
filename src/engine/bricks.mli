@@ -22,6 +22,9 @@
     {!sync} follows the source incrementally. Renko, Kagi and P&F also take
     the forming bar's price on every sync, as from a tick stream, so bricks
     form live and are never taken back; Line Break waits for bars to close.
+    Non-finite closes are ignored. Renko and P&F also ignore closes
+    whose absolute box number is at least [2^52], beyond the supported
+    unit grid. Volume still accrues to the last brick.
     Other changes (a new series, history in front, edits) rebuild: {!bars}
     is then a new value. *)
 
@@ -44,7 +47,8 @@ val reversal : int
 (** Boxes to reverse a P&F column (3). *)
 
 val thick : t -> int -> bool
-(** Kagi: whether segment [i] starts thick. *)
+(** Kagi: whether segment [i] starts thick. Both accessors raise
+    [Invalid_argument] on other styles or indices outside {!bars}. *)
 
 val switch : t -> int -> float
 (** Kagi: the price where segment [i] changes thickness, or [nan]. *)
