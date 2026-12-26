@@ -7,9 +7,10 @@ let () =
     Hindsight.touch h ~bid ~ask;
     Fill_map.append m ~time ~bid ~ask
   in
-  ignore (Hindsight.begin_event h);
+  let bid = Hindsight.begin_event h in
   close 0. 100 101;
-  ignore (Hindsight.begin_event h);
+  let ask = Hindsight.begin_event h in
+  Hindsight.executed h ~side:Buy ~price:100 ~born:bid;
   Hindsight.rested h ~side:Sell ~price:100;
   close 4. 99 100;
   let dst = [| 0 |] in
@@ -19,6 +20,9 @@ let () =
   draw ();
   assert (dst.(0) = Fill_map.pending);
   ignore (Hindsight.begin_event h);
+  Hindsight.executed h ~side:Sell ~price:100 ~born:ask;
+  Hindsight.executed h ~side:Sell ~price:101 ~born:bid;
+  Hindsight.rested h ~side:Buy ~price:101;
   close 14. 101 102;
   draw ();
   assert (dst.(0) = 3);

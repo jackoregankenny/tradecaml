@@ -71,7 +71,7 @@ let[@zero_alloc] append t ~time ~bid ~ask =
   t.n <- i + 1;
   advance t i
 
-let set_horizon t h =
+let[@zero_alloc] set_horizon t h =
   check t;
   check_horizon h;
   if h <> t.horizon then begin

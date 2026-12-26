@@ -85,6 +85,63 @@ if (process.argv[2]) {
   Element.prototype.getContext = function () {
     return this.ctx ??= new Proxy(new Recording(), {get: (o, k) => k in o ? o[k] : () => ({addColorStop() {}})})
   };
+  if (process.argv[3] === "hindsight") {
+    let images = 0;
+    Recording.prototype.createImageData = (w, h) => ({data:new Uint8ClampedArray(4 * w * h)});
+    Recording.prototype.putImageData = function (image) {
+      images++;
+      const colours = new Set(new Uint32Array(image.data.buffer));
+      assert(colours.size > 10);
+    };
+    Recording.prototype.drawImage = function () { assert.equal(this.imageSmoothingEnabled, false) };
+    const start = performance.now();
+    require("../../demo/hindsight.bc.js");
+    let frames = 0;
+    while (!nodes.map && frames < 60) frame(++frames);
+    frame(0);
+    console.log("hindsight: preload and first frame", Math.round(performance.now() - start), "ms in Node");
+    assert.equal(document.documentElement.dataset.theme, theme);
+    assert.equal(images, 1);
+    const map = nodes.map.children[0], [base, overlay] = map.children.map(c => c.ctx);
+    assert.match(map.attrs["aria-label"], /price/);
+    assert(base.texts().some(s => s.includes(":")));
+    assert(base.texts().some(s => s.includes(".")));
+    for (const id of ["buys", "sells"]) {
+      const table = nodes[id].children[0].children[0].ctx;
+      assert(table.texts().includes("Fill %"));
+      assert(table.texts().some(s => s.includes(".")));
+    }
+    const point = {clientX:38, clientY:40};
+    map.fire("pointermove", point); frame(16);
+    assert.match(overlay.texts().join(" "), /(Buy|Sell).*waited.*ticks after 10 s/);
+    overlay.reset();
+    map.fire("click", point); map.fire("pointerleave"); frame(32);
+    assert(overlay.texts().length > 0);
+    assert.equal(images, 1);
+    map.key("Escape"); frame(48);
+    nodes.wait.fire("click"); frame(64);
+    assert.equal(nodes.moves.hidden, true);
+    assert.equal(images, 2);
+    nodes.outcome.fire("click"); nodes.h60.fire("click"); frame(80);
+    assert.equal(nodes.h60.attrs["aria-pressed"], "true");
+    assert.equal(images, 3);
+    map.fire("wheel", {...point, deltaY:-300}); frame(96);
+    map.fire("pointerdown", point);
+    map.fire("pointermove", {clientX:80, clientY:44});
+    map.fire("pointerup", point); frame(112);
+    map.key("ArrowRight"); map.key("+"); frame(128);
+    map.fire("dblclick"); frame(144);
+    assert.equal(images, 7);
+    frame(500); frame(516);
+    assert.equal(images, 8);
+    nodes.pause.fire("click"); frame(532);
+    assert.equal(nodes.pause.textContent, "Resume");
+    assert(!next);
+    nodes.pause.fire("click"); frame(548); frame(1050); frame(1066);
+    assert.equal(images, 9);
+    console.log("hindsight: demo frames passed in", theme);
+    return;
+  }
   require("../../demo/terminal.bc.js");
   for (const ms of [0,250,266,500,516]) frame(ms);
   assert.equal(document.documentElement.dataset.theme, theme);

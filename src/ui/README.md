@@ -116,9 +116,10 @@ let () =
     Hindsight.touch h ~bid ~ask;
     Fill_map.append m ~time ~bid ~ask
   in
-  ignore (Hindsight.begin_event h);
+  let bid = Hindsight.begin_event h in
   close 0. 100 101;
-  ignore (Hindsight.begin_event h);
+  let ask = Hindsight.begin_event h in
+  Hindsight.executed h ~side:Buy ~price:100 ~born:bid;
   Hindsight.rested h ~side:Sell ~price:100;
   close 4. 99 100;
   let dst = [| 0 |] in
@@ -128,6 +129,9 @@ let () =
   draw ();
   assert (dst.(0) = Fill_map.pending);
   ignore (Hindsight.begin_event h);
+  Hindsight.executed h ~side:Sell ~price:100 ~born:ask;
+  Hindsight.executed h ~side:Sell ~price:101 ~born:bid;
+  Hindsight.rested h ~side:Buy ~price:101;
   close 14. 101 102;
   draw ();
   assert (dst.(0) = 3);
@@ -146,3 +150,10 @@ wait over it. A long quiet interval counts in full, repeated timestamps
 add no weight. The last placements may still be waiting as the day runs.
 Unobserved markouts drop out of the markout mean only. These hypothetical
 moves ignore size, fees and market reaction and do not measure real profit.
+
+[Properties](../../test/ui/test_fill_map.ml) check every prefix of seeded
+Lob days against individual fill queries and integration per event.
+Run `JOBS=2 scripts/build.sh @test/ui/fill_map @test/ui/js` for native and
+32-bit checks. `JOBS=2 scripts/bench.sh fill_map_bench` times the demo
+preload, both 1400 × 200 maps and both sides of the distance table on
+a million events.
