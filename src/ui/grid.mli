@@ -7,6 +7,9 @@ type field = Own_bid | Bid | Price | Ask | Own_ask | Bought | Sold | Bid_cum | A
 val ladder : traded:bool -> cumulative:bool -> field array
 (** Symmetric around [Price]. O(1). *)
 
+val side : field -> Md.Depth.side option
+(** The wing containing this column, [None] for price. O(1). *)
+
 val fit : width:float -> field array -> float array
 (** Rounded column edges including 0 and [width] (a nonnegative integer).
     O(columns). [fit ~width:500. (ladder ~traded:false ~cumulative:false)]. *)
@@ -17,6 +20,11 @@ val edges : scale:float -> width:(int -> int) -> int array -> float array
 
 val column : float array -> float -> int
 (** Display position or -1 outside the edges. O(log columns). *)
+
+val rows : height:float -> totals:bool -> float -> int
+(** [rows ~height ~totals available] counts whole body rows after reserving
+    a header and optional totals line. [available] is a nonnegative surface
+    height within [int] range and each row is at least one pixel. O(1). *)
 
 val slot : height:float -> rows:int -> float -> int
 (** Body slot at y below a single header of the same height, -1 outside

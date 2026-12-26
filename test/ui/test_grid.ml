@@ -17,6 +17,11 @@ let geometry () =
   let n = Array.length cols in
   assert (a.(0) = 0. && a.(n) = width);
   assert (match cols.(n / 2) with Price -> true | _ -> false);
+  Array.iteri (fun i field ->
+      assert (match side field with
+        | Some Md.Depth.Bid -> i < n / 2
+        | Some Md.Depth.Ask -> i > n / 2
+        | None -> i = n / 2)) cols;
   for i = 0 to n do assert (Float.abs (a.(i) +. a.(n - i) -. width) <= 1.) done;
   check_edges a;
   let widths = Array.init (Random.int 16) (fun _ -> Random.int 24) in
@@ -26,7 +31,10 @@ let geometry () =
   Array.iteri (fun i c ->
       assert (Float.abs (a.(i + 1) -. a.(i) -. float_of_int (Int.max 4 widths.(c)) *. scale) <= 1.)) order;
   check_edges a;
-  let h = 1 + Random.int 40 and rows = Random.int 60 in
+  let h = 1 + Random.int 40 and available = Random.int 900 and totals = Random.bool () in
+  let rows = rows ~height:(float_of_int h) ~totals (float_of_int available) in
+  let used = (rows + 1 + Bool.to_int totals) * h in
+  assert ((rows = 0 || used <= available) && used + h > available);
   let y = Random.int ((rows + 3) * h) - h in
   let expected = ref (-1) in
   for i = 0 to rows - 1 do
