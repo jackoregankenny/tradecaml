@@ -30,7 +30,7 @@
     ]}
 
     Every function below is [[@zero_alloc]] in release builds, except
-    {!create} and {!footprint}. "Gap" below is the number of empty prices
+    {!create}, {!create_sparse} and {!footprint}. "Gap" below is the number of empty prices
     a scan crosses. *)
 
 type t : mutable_data
@@ -39,6 +39,14 @@ type side = Bid | Ask
 val create : ?max_span:int -> unit -> t
 (** [max_span] (default 65,536 ticks) is rounded up to a power of two.
     @raise Invalid_argument unless it is in [\[1, 2{^30}\]]. *)
+
+val create_sparse : unit -> t
+(** O(1). Keep all prices, even across wide gaps. Memory follows the peak
+    level count. In this mode the following costs override those below:
+    for n levels, [size], [next], [microprice] and updates take O(log n),
+    inserting or deleting a level O(n), [level] and [clear] O(1), [cum]
+    and [imbalance] O(levels requested). [dropped] stays zero.
+    [set] also raises Invalid_argument above [Sys.max_array_length] levels per side. *)
 
 (** {2 Updates} *)
 
@@ -112,4 +120,4 @@ val dropped : t -> int [@@zero_alloc]
     best. Nonzero means the far book is incomplete. *)
 
 val footprint : t -> int
-(** Bytes held by the two rings. *)
+(** Bytes held by both sides’ price and size arrays. *)
