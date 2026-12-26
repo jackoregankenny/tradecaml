@@ -45,6 +45,7 @@ module Markout = Micro.Markout
 module Flow = Micro.Flow
 module Vwap = Micro.Vwap
 module Trade_bars = Micro.Trade_bars
+module Sweeps = Micro.Sweeps
 module Civil = Cal.Civil
 module Zone = Cal.Zone
 module Calendar = Cal.Calendar
