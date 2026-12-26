@@ -20,6 +20,7 @@ let create () =
     len = 0; version = 0 }
 
 let length t = t.len
+let origin t = Column.origin t.time
 let version t = t.version
 
 let[@inline] encode = function Buy -> 1. | Sell -> -1. | Unknown -> 0.

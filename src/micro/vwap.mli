@@ -5,6 +5,8 @@
     {[
       let v = Vwap.create ~anchor:session_open in
       Vwap.update v tape;
+      Md.Trades.prepend tape older;
+      Vwap.update v tape;
       Vwap.price v +. 2. *. Vwap.stdev v
     ]} *)
 
@@ -14,13 +16,14 @@ val create : anchor:float -> t
 (** O(1). @raise Invalid_argument for a non-finite anchor. *)
 
 val update : t -> Md.Trades.t -> unit [@@zero_alloc]
-(** O(1) per new trade on the same append-only tape. Zero sizes have no
+(** O(1) per new trade on the same tape. After a prepend, replays in
+    O(log n + trades from the anchor). Zero sizes have no
     weight. From the anchor on, times, prices and sizes must be finite and
     sizes non-negative, or [Invalid_argument] is raised. As with all sums,
     accumulated weights and weighted squared deviations must fit a float. *)
 
 val rebuild : ?anchor:float -> t -> Md.Trades.t -> unit
-(** Call after a prepend or tape change, or to move the anchor in either
+(** Call after a tape change, or to move the anchor in either
     direction. Defaults to the current anchor. O(log n + trades from the
     anchor). Same errors as {!create} and {!update}. *)
 
