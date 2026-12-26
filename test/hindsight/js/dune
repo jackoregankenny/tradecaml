@@ -1,0 +1,14 @@
+(executable
+ (name hindsight_js)
+ (modes js byte)
+ (libraries tradecaml.hindsight))
+
+(rule
+ (alias js)
+ (deps hindsight_js.bc-for-jsoo hindsight_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o hindsight_js.pretty.js hindsight_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' hindsight_js.pretty.js")
+   (run node hindsight_js.bc.js))))
