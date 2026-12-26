@@ -3,7 +3,7 @@
 (tests
  (modules (:standard \ itch_example))
  (names
-  cal_example flow_example hindsight_example keys_example ladder_example lob_example md_example
+  cal_example fill_map_example flow_example hindsight_example keys_example ladder_example lob_example md_example
   micro_example session_example stats_example table_example tape_example)
  (libraries tradecaml stdlib_upstream_compatible))
 

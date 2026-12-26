@@ -15,7 +15,7 @@ let messages data f =
 
 let check data ghosts (locate, name) =
   let h = Hindsight.create () in
-  let stock = Itch.Stock.create ~hindsight:h () and slow = Ghost.create () and events = ref [] in
+  let stock = Itch.Stock.create ~tick:100 ~hindsight:h () and slow = Ghost.create () and events = ref [] in
   messages data (fun m -> if Itch.locate m = locate && Itch.Stock.apply stock m then events := Ghost.step slow m :: !events);
   let events = Array.of_list (List.rev !events) and rng = Random.State.make [| locate |] in
   let count f = Array.fold_left (fun n e -> if f e then n + 1 else n) 0 events in
@@ -25,8 +25,9 @@ let check data ghosts (locate, name) =
     let at = Random.State.int rng n and side = if Random.State.bool rng then Hindsight.Buy else Sell in
     let e = events.(at) in
     let touch = match side with Buy -> e.bid | Sell -> e.ask in
-    let price = if touch = min_int || touch = max_int then 1_000_000 else touch + (100 * (Random.State.int rng 21 - 10)) in
-    let want = Ghost.fate events ~at ~side ~price and got = Hindsight.fill h ~at ~side ~price in
+    let price = if touch = min_int || touch = max_int then 100 * 100 else (touch / 100 * 100) + (100 * (Random.State.int rng 21 - 10)) in
+    let price = Int.max 0 price in
+    let want = Ghost.fate events ~at ~side ~price and got = Hindsight.fill h ~at ~side ~price:(price / 100) in
     if want = Hindsight.marketable then incr marketable else if want = Hindsight.never then incr never;
     if want <> got then
       failwith (Printf.sprintf "%s: ghost after event %d at %d: followed to %d, Hindsight says %d" name at price want got)

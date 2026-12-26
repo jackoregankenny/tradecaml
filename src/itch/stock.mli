@@ -15,21 +15,25 @@
       with bids above asks. Nothing placed then is marketable, and it waits
       for the reopening.
 
-    With these, no trade in six busy stocks on 30 December 2019 (to 11:20) goes
-    to an order with an older one waiting at its price; with display order
-    instead, 2 to 7% do.
+    With these, none of 233,297 trades in six busy stocks on 30 December 2019 goes
+    to an order with an older one waiting at its price. Up to 11:20, 2 to 7%
+    of a stock's trades seem to if the first two are ignored.
 
     {[
       let h = Hindsight.create () in
-      let s = Itch.Stock.create ~hindsight:h () in
+      let s = Itch.Stock.create ~tick:100 ~hindsight:h () in
       (* for each message m, decoded in file order, with this stock's locate *)
       if Itch.Stock.apply s m then Column.push times (float (Itch.timestamp m) *. 1e-9)
     ]} *)
 
 type t
 
-val create : ?hindsight:Hindsight.t -> unit -> t
-(** O(1). [hindsight] must be empty, and fed only through this stock. *)
+val create : ?tick:int -> ?hindsight:Hindsight.t -> unit -> t
+(** O(1). [hindsight] must be empty, and fed only through this stock. Its
+    prices are ITCH's divided by [tick] (default 1, $0.0001): 100 makes them
+    cents. A price between ticks is recorded so that every order on a tick
+    still fills exactly when it should. {!book} keeps ITCH's prices.
+    @raise Invalid_argument if [tick < 1]. *)
 
 val apply : t -> Decoder.t -> bool [@@zero_alloc]
 (** Apply a decoded message. True if it was an event: an order message a

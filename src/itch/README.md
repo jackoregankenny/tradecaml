@@ -75,7 +75,7 @@ framing or decompression.
 
 ```ocaml
 let h = Hindsight.create () in
-let s = Itch.Stock.create ~hindsight:h () in
+let s = Itch.Stock.create ~tick:100 ~hindsight:h () in
 (* for each message m of this stock, in file order *)
 if Itch.Stock.apply s m then (* an event: note Itch.timestamp m *)
 ```
@@ -85,17 +85,18 @@ by checking `Hindsight` against real orders:
 
 - **Orders keep their place by entry, not by when they were shown.** An order
   can be held back and shown later. Order numbers are given out in entry order,
-  so they say who is ahead. Rank by the time shown and 2 to 7% of trades seem
-  to jump the queue. Rank by number and none of 107,373 did.
+  so they say who is ahead. Rank by the time shown and up to 6% of a stock's
+  trades seem to jump the queue. Rank by number and none of 233,297 did.
 - **A trade away from the shown price (message C) says nothing about the queue
-  at that price.** Outside the auctions, 1,617 of 1,618 were exactly one tick
-  worse for the resting order than it showed: orders displayed a tick back from
-  where they can trade, to comply with a better quote on another exchange.
+  at that price.** Outside the opening and closing auctions, 3,753 of 3,757
+  were one tick worse for the resting order than it showed, the rest half a
+  tick: orders displayed a tick back from where they can trade, to comply with
+  a better quote on another exchange.
 - **A halted stock's book can be crossed.** Orders rest without trading until
   the reopening is printed, so nothing placed then is marketable.
 
-Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019 up to
-11:20. Hidden trades (P) are left out of the record. They name no side, so
+Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019 (the
+6%, MSFT's, is up to 11:20; the rest is all day). Hidden trades (P) are left out of the record. They name no side, so
 `Hindsight` can miss a fill inside the spread, never invent one.
 
 ## Tests and measurement
@@ -111,7 +112,7 @@ levels against summed live orders. The sample ends before regular hours.
 `Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
 halts and reopenings, and on the real sample. Both compare `Hindsight` with
 [a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
-library's books. To repeat the regular-hours check, download the day (3.5 GB)
+library's books. To repeat the whole-day check, download the day (3.5 GB)
 and cut out some stocks:
 
 ```sh
@@ -128,10 +129,10 @@ the books:
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 15.90 | 0.0000 |
-| and keep `Md.Orders` | 95.70 | 0.5976 |
-| and follow with `Itch.Stock` instead | 114.71 | 3.0098 |
-| and record `Hindsight` too | 188.32 | 8.5535 |
+| Decode, check and read the header | 15.82 | 0.0000 |
+| and keep `Md.Orders` | 96.05 | 0.5976 |
+| and follow with `Itch.Stock` instead | 114.27 | 3.0137 |
+| and record `Hindsight` too | 194.44 | 8.5573 |
 
 The words are buffer growth. File mapping and the table of stocks are outside
 the timing. With no file, or with `--generated`, it makes adds, partial fills

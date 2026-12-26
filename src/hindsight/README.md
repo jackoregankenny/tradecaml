@@ -75,6 +75,19 @@ prices. Unreached rows inherit the answer to their right. A backwards
 walk over each row's queue breakpoints and a final check of each column's
 touch complete the grid. The caller's buffer holds the running answers.
 
+## On real orders
+
+The rules above rest on price-time priority. On Nasdaq's own record of
+30 December 2019, all 233,297 trades in AAPL, AMD, INTC, MSFT, SPY and TSLA
+kept to it, once each order is ranked by when it was entered rather than when
+it was shown. 120,000 ghosts placed at random through the day and followed
+message by message all filled exactly when `fill` says.
+[`Itch.Stock`](../itch/README.md#following-a-stock) does the ranking and has
+the commands to repeat this.
+
+[`Ui.Fill_map`](../ui/README.md) turns a record into a picture and a table by
+distance from the touch, and [the demo](../../demo/hindsight.ml) draws it live.
+
 ## Limits
 
 This models the first trade of one vanishingly small order that never

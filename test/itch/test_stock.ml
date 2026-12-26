@@ -114,8 +114,8 @@ let day rng =
 
 let check seed =
   let log = day (Random.State.make [| seed |]) in
-  let h = Hindsight.create () in
-  let stock = Itch.Stock.create ~hindsight:h () and plain = Itch.Stock.create () and slow = Ghost.create () in
+  let h = Hindsight.create () and tick = 1 + (seed mod 3) in
+  let stock = Itch.Stock.create ~tick ~hindsight:h () and plain = Itch.Stock.create () and slow = Ghost.create () in
   let events = Array.of_list (List.map (fun s ->
       let m = decode s in
       assert (Itch.Stock.apply stock m && Itch.Stock.apply plain m);
@@ -125,8 +125,8 @@ let check seed =
   Array.iter (fun (e : Ghost.event) -> assert (not e.jumped)) events;
   Array.iteri (fun at _ ->
       List.iter (fun side ->
-          for price = 98 to 111 do
-            let want = Ghost.fate events ~at ~side ~price and got = Hindsight.fill h ~at ~side ~price in
+          for price = 98 / tick to 111 / tick do
+            let want = Ghost.fate events ~at ~side ~price:(price * tick) and got = Hindsight.fill h ~at ~side ~price in
             if want <> got then
               failwith (Printf.sprintf "seed %d: ghost after event %d at %d: followed to %d, Hindsight says %d" seed at price want got)
           done) [ Hindsight.Buy; Sell ]) events
