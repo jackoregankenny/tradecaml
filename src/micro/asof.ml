@@ -39,11 +39,17 @@ let[@zero_alloc] find t times ~n query =
     t.last
   end
 
+(* Keep the inner scan separate. With a nested while, the arm64 backend
+   materialises the comparison as a boolean on every probe. This tail loop
+   branches directly on it and passes the query unboxed. *)
+let[@zero_alloc] rec advance times n i query =
+  if i < n && Column.get times i <= Float_u.to_float query then advance times n (i + 1) query else i
+
 let[@zero_alloc] join times ~n ~queries ~m ~dst =
   if n < 0 || m < 0 || m > Array.length dst then invalid_arg "Asof.join: invalid lengths";
   let i = ref 0 in
   for j = 0 to m - 1 do
     let q = Column.get queries j in
-    while !i < n && Column.get times !i <= q do incr i done;
+    i := advance times n !i (Float_u.of_float q);
     dst.(j) <- if Float.is_nan q then -1 else !i - 1
   done

@@ -1,5 +1,5 @@
 (* Native micro-benchmarks for the core engine. Run:
-     dune exec --root . -j 1 bench/bench.exe -- [points] *)
+     scripts/bench.sh bench [points] [--line-only] *)
 open Tradecaml
 
 let now = Clock.now
@@ -64,14 +64,16 @@ let () =
   for _ = 1 to frames do
     let x = Series.last_x (Model.series m) +. 60. in
     let y = Gen.tick r ~last:(Series.last_y (Model.series m)) ~vol:0.001 in
+    let w0 = Gc.minor_words () in
     let a = now () in
     Model.append m x y;
     Model.set_last m (y *. 1.0001);
     Model.update m;
-    Stats.add st (now () -. a)
+    Stats.add st (now () -. a);
+    words := !words +. (Gc.minor_words () -. w0)
   done;
-  words := 0.;
-  report "append + set_last + update" st;
+  report ~calls:frames "append + set_last + update" st;
+  if Array.length Sys.argv > 2 && Sys.argv.(2) = "--line-only" then exit 0;
   words := 0.;
   let st = Stats.create 100_000 in
   let rr = Series.range () in

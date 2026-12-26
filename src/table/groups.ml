@@ -61,8 +61,8 @@ let[@inline always] mix h parent = ((h lxor (parent * 0x1E3779B1)) * 0x05EBCA6B)
 
 let[@zero_alloc] row_hash t parent l r =
   match Array.unsafe_get t.fields (l - 1) with
-  | Schema.Num f -> mix (Value.num_hash (Source.num t.src f r)) parent
-  | Schema.Str f -> mix (Value.text_hash (Source.text t.src f r)) parent
+  | Schema.Num f -> mix (Value.num_hash (Source.unsafe_num t.src f r)) parent
+  | Schema.Str f -> mix (Value.text_hash (Source.unsafe_text t.src f r)) parent
 
 let[@zero_alloc] group_hash t g =
   match Array.unsafe_get t.fields (level t g - 1) with
@@ -73,8 +73,8 @@ let[@zero_alloc] holds t g parent_g r =
   parent t g = parent_g
   &&
   match Array.unsafe_get t.fields (level t g - 1) with
-  | Schema.Num f -> Value.num_eq (key_num t g) (Source.num t.src f r)
-  | Schema.Str f -> Value.text_eq (key_str t g) (Source.text t.src f r)
+  | Schema.Num f -> Value.num_eq (key_num t g) (Source.unsafe_num t.src f r)
+  | Schema.Str f -> Value.text_eq (key_str t g) (Source.unsafe_text t.src f r)
 
 (* ---- The table ---- *)
 
@@ -100,8 +100,8 @@ let[@zero_alloc] make t parent_g r =
   Array.unsafe_set t.parent_ g parent_g;
   Array.unsafe_set t.level_ g l;
   (match Array.unsafe_get t.fields (l - 1) with
-  | Schema.Num f -> Float.Array.unsafe_set t.num g (Source.num t.src f r)
-  | Schema.Str f -> Array.unsafe_set t.str g (Source.text t.src f r));
+  | Schema.Num f -> Float.Array.unsafe_set t.num g (Source.unsafe_num t.src f r)
+  | Schema.Str f -> Array.unsafe_set t.str g (Source.unsafe_text t.src f r));
   Array.unsafe_set t.members g 0;
   Array.unsafe_set t.passing_ g 0;
   Array.unsafe_set t.coll g 0;

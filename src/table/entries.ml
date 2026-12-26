@@ -323,10 +323,10 @@ let forget t =
   t.nids <- 0;
   t.len <- 0
 
-(* Append to the last block, opening one when it is three-quarters full so
-   the first updates after a load rarely split. *)
-let push t e =
-  if t.nb = 0 || block_length t (t.nb - 1) >= t.cap * 3 / 4 then begin
+(* Append in display order. The caller reserves ids and chooses a fill
+   limit in [1,cap], so the last block always has room after opening. *)
+let push t limit e =
+  if t.nb = 0 || block_length t (t.nb - 1) >= limit then begin
     let b = new_block t in
     t.cnt.(b) <- 0;
     link t t.nb b
@@ -337,11 +337,29 @@ let push t e =
   set_where t e b;
   t.len <- t.len + 1
 
+(* A fresh table starts in source order (or its reverse) with every row
+   visible. Pack full blocks as for incremental appends, build the tree once. *)
+let[@zero_alloc] init_rows t ~newest n =
+  reserve t ~rows:n ~groups:0;
+  for i = 0 to n - 1 do
+    let r = if newest then n - 1 - i else i in
+    push t t.cap r;
+    set_vis_of t r 1
+  done;
+  tally t
+
 let load t es =
   let most f = Array.fold_left (fun m e -> Int.max m (f e)) 0 es in
   reserve t ~rows:(most (fun e -> e + 1)) ~groups:(most (fun e -> -e));
   forget t;
-  Array.iter (push t) es;
+  (* Leave slack for updates after sorting. *)
+  Array.iter (push t (t.cap * 3 / 4)) es;
+  tally t
+
+(* Without groups there are no headers or collapsed ancestors. Both
+   arrays are indexed by row id, independent of the current sort order. *)
+let[@zero_alloc] recount_rows t pass =
+  Grow.blit_ints pass 0 t.rv 0 t.len;
   tally t
 
 (* Direct loops, not [iter]: this runs over every row on each filter change. *)
