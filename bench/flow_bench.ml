@@ -41,10 +41,12 @@ let () =
     fun () -> Trade_bars.update b tape
   in
   let v = Vwap.create ~anchor:0. in
+  let sweeps = Sweeps.create () in
   let studies =
     [ "Flow fixed", flow (Fixed { start = 0.; step = 1. });
       "Flow starts", flow (Starts starts);
       "Vwap", (fun () -> Vwap.update v tape);
+      "Sweeps", (fun () -> Sweeps.update sweeps tape);
       "Trade_bars trades", bars (Trades 100);
       "Trade_bars volume", bars (Volume 500.);
       "Trade_bars notional", bars (Notional 50_000_000.) ]
