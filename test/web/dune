@@ -25,3 +25,11 @@
   (progn
    (run node recording.cjs dark)
    (run node recording.cjs light))))
+
+(rule
+ (alias js)
+ (deps recording.cjs ../../demo/hindsight.bc.js)
+ (action
+  (progn
+   (run node recording.cjs dark hindsight)
+   (run node recording.cjs light hindsight))))

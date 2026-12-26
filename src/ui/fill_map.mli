@@ -28,7 +28,7 @@ val append : t -> time:float -> bid:int -> ask:int -> unit [@@zero_alloc]
     not quote identity. O(1) amortised, O(N) space. *)
 
 val horizon : t -> float
-val set_horizon : t -> float -> unit
+val set_horizon : t -> float -> unit [@@zero_alloc]
 (** O(N) if changed. Markouts use the last quote at or before fill time
     plus horizon, including ties, only once the clock reaches that time. *)
 
@@ -81,7 +81,7 @@ val by_distance :
     behind this side's touch. Uniform placement time on [[start, stop)]
     ([start < stop]) intersected with the recorded span, skipping intervals
     with that side absent or its order price out of range. For each constant
-    book interval [a,b) clipped to that window, weight by [b-a]. A fill at
+    book interval [[a,b)] clipped to that window, weight by [b-a]. A fill at
     f anywhere in the day counts only on [[max(a,f-patience), b)] if nonempty.
     Patience is finite nonnegative seconds. Average [f-t] on that subset,
     and markout over its part with known horizon mid. Unfilled time near
