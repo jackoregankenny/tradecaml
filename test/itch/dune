@@ -1,0 +1,20 @@
+(copy_files ../testdata.ml)
+
+(library
+ (name replay)
+ (modules replay testdata)
+ (modes native)
+ (libraries itch md unix))
+
+(test
+ (name real_itch)
+ (deps (env_var TRADECAML_DATA))
+ (modules real_itch)
+ (modes native)
+ (libraries replay itch md))
+
+(test
+ (name test_itch)
+ (modules test_itch)
+ (modes native)
+ (libraries itch))
