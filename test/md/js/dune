@@ -1,0 +1,24 @@
+(executable
+ (name md_js)
+ (modes js byte)
+ (libraries tradecaml.md))
+
+(rule
+ (alias js)
+ (deps md_js.bc-for-jsoo md_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o md_js.pretty.js md_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' md_js.pretty.js")
+   (run node md_js.bc.js))))
+
+(rule
+ (alias js)
+ (deps ../test_session.bc-for-jsoo ../test_session.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o session.pretty.js ../test_session.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' session.pretty.js")
+   (run node ../test_session.bc.js))))

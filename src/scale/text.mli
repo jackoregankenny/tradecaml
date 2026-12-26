@@ -1,7 +1,9 @@
 (** Small, allocation-light number formatting (no Printf). *)
 
 val fixed : int -> float -> string
-(** [fixed d v]: [v] rounded to [d] (0–9) decimals, e.g. [fixed 2 1.005 = "1.01"]. *)
+(** [fixed d v]: [v] rounded to [d] decimals (clamped to 0–9), e.g.
+    [fixed 2 1.125 = "1.13"]. Halfway values round away from zero after
+    floating-point scaling. Non-finite results are ["NaN"], ["inf"] or ["-inf"]. *)
 
 val number : decimals:int -> float -> string
 (** {!fixed} with thousands separators. *)

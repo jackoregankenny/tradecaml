@@ -70,6 +70,7 @@ let[@zero_alloc] [@inline] rightmost t c =
     decr j
   done
 
+(* Only scratch growth allocates. The scoring loop reuses both arrays. *)
 let[@zero_alloc assume] [@inline never] grow t need =
   let n = Int.max need (2 * Array.length t.dp) in
   t.dp <- Array.make n 0;
@@ -132,14 +133,19 @@ let[@zero_alloc] [@inline never] score t c =
   let m = t.m and n = String.length c in
   if m = 0 then 1
   else if m > n || not (leftmost t c m n) then 0  (* [m > n]: skip the scan *)
+  else if t.lo.(m - 1) = m - 1 then begin
+    (* A prefix already earns every bonus. It needs no score matrix. *)
+    if m > (max_int - prefix_bonus) / (per_char + bonus) then invalid_arg "Fuzzy.score: score too large";
+    for i = 0 to m - 1 do t.pos.(i) <- i done;
+    ((per_char + bonus) * m) + prefix_bonus
+  end
   else begin
+    if n > 46340 && m > Sys.max_array_length / n then invalid_arg "Fuzzy.score: matrix too large";
     rightmost t c;
     if m * n > Array.length t.dp then grow t (m * n);
     first_row t c;
     for i = 1 to m - 1 do next_row t c i done;
-    (* The leftmost placement ends at m - 1 only if it is the prefix. *)
-    let s = trace t c + if t.lo.(m - 1) = m - 1 then prefix_bonus else 0 in
-    if s > 1 then s else 1
+    trace t c
   end
 
 let positions t = Array.copy t.pos
@@ -199,7 +205,9 @@ let[@zero_alloc] select t table k =
   !n
 
 let top t ~k table =
+  let k = Int.min k (Array.length table) in
   if k <= 0 then [||]
+  else if k > Sys.max_array_length / 3 then invalid_arg "Fuzzy.top: heap too large"
   else begin
     if 3 * k > Array.length t.heap then t.heap <- Array.make (3 * k) 0;
     let n = select t table k in

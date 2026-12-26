@@ -89,7 +89,8 @@ val volume_top : out -> float
 (** {2 The candle under a bar}
 
     Values of the group containing bar [i] at the last [compute]'s level:
-    the bar itself when nothing is merged. *)
+    the bar itself when nothing is merged or after [warm].
+    @raise Invalid_argument for indices outside the last bar range. *)
 
 val group_open : out -> int -> float
 val group_high : out -> int -> float

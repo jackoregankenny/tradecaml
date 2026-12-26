@@ -1,4 +1,7 @@
-(* Directions are ints (1 / -1) so comparing multiplies instead of matching. *)
+(* Directions are ints (1 / -1) so comparing multiplies instead of matching.
+   Sort and group setters keep only schema indices and build a direction
+   per key. Comparisons visit levels through the shallower entry's depth,
+   so a header always has the ancestor being read. *)
 
 type t = {
   cols : Schema.column array;
@@ -46,10 +49,10 @@ let[@inline always] depth t g e = if e >= 0 then Array.length t.levels else Grou
 (* Entry [e]'s key at level [l]: its own value for a row, its ancestor's
    key for a header. *)
 let[@inline always] num_key src g f l e =
-  if e >= 0 then Source.num src f e else Groups.key_num g (Groups.ancestor g (-1 - e) l)
+  if e >= 0 then Source.unsafe_num src f e else Groups.key_num g (Groups.ancestor g (-1 - e) l)
 
 let[@inline always] text_key src g f l e =
-  if e >= 0 then Source.text src f e else Groups.key_str g (Groups.ancestor g (-1 - e) l)
+  if e >= 0 then Source.unsafe_text src f e else Groups.key_str g (Groups.ancestor g (-1 - e) l)
 
 let[@zero_alloc] level_cmp t src g l a b =
   let d = Array.unsafe_get t.ldirs (l - 1) in
@@ -60,8 +63,8 @@ let[@zero_alloc] level_cmp t src g l a b =
 let[@zero_alloc] key_cmp t src k a b =
   let d = Array.unsafe_get t.dirs k in
   match (Array.unsafe_get t.cols (Array.unsafe_get t.keys k)).field with
-  | Num f -> Value.num_cmp d (Source.num src f a) (Source.num src f b)
-  | Str f -> Value.text_cmp d (Source.text src f a) (Source.text src f b)
+  | Num f -> Value.num_cmp d (Source.unsafe_num src f a) (Source.unsafe_num src f b)
+  | Str f -> Value.text_cmp d (Source.unsafe_text src f a) (Source.unsafe_text src f b)
 
 let[@zero_alloc] row_cmp t src a b =
   let r = ref 0 and k = ref 0 in

@@ -13,7 +13,13 @@
       group's header goes in, hidden); if r passes, count it into each
       group up to the totals (a group whose passing count leaves zero shows
       its header); insert r by binary search under [Order.compare]; show it
-      unless a group above is collapsed. Taking it out undoes this. *)
+      unless a group above is collapsed. Taking it out undoes this.
+
+   Row arrays are reserved together before [known] advances. Schema fields
+   are checked against the source once and the column array is private.
+   Each leaf is root or an id from the current grouping. *)
+
+module Source = Source.Checked
 
 type order = Oldest_first | Newest_first
 
@@ -47,7 +53,7 @@ type t = {
   mutable epoch : int; (* regroupings: header ids before one mean nothing after *)
 }
 
-let columns t = t.cols
+let columns t = Array.copy t.cols
 let group_epoch t = t.epoch
 
 let[@zero_alloc] stamp t r =
@@ -192,10 +198,21 @@ let[@zero_alloc] appended t =
     place t (t.known - 1)
   done
 
+let[@inline] clamp_top t i = Int.max 0 (Int.min i (Entries.visible t.entries - 1))
+
 let[@zero_alloc] changed t r =
   if r >= 0 && r < t.known then begin
-    unplace t r;
-    place t r
+    (* Removing and reinserting the same row can also remove and reinsert
+       its headers. Anchor once across the whole edit, not each half. *)
+    if t.follow_ || t.top_ = 0 then (unplace t r; place t r)
+    else begin
+      let i = t.top_ in
+      let e = Entries.nth t.entries i in
+      t.top_ <- 0;
+      unplace t r;
+      place t r;
+      t.top_ <- (if Entries.is_visible t.entries e then Entries.position t.entries e else clamp_top t i)
+    end
   end
 
 (* A write re-places its row only if the field decides placement. *)
@@ -203,7 +220,7 @@ let[@zero_alloc] after_write t r used = if r < t.known then if used then changed
 
 (* Writing the value a cell already holds does nothing: feeds repeat. *)
 let[@zero_alloc] set_num t ~row ~col v =
-  match (Array.unsafe_get t.cols col).field with
+  match t.cols.(col).field with
   | Str _ -> invalid_arg "Datatable.set_num: a text column"
   | Num f ->
       let x = Float_u.to_float v in
@@ -213,7 +230,7 @@ let[@zero_alloc] set_num t ~row ~col v =
       end
 
 let[@zero_alloc] set_text t ~row ~col v =
-  match (Array.unsafe_get t.cols col).field with
+  match t.cols.(col).field with
   | Num _ -> invalid_arg "Datatable.set_text: a numeric column"
   | Str f ->
       if not (Value.text_eq (Source.text t.src f row) v) then begin
@@ -246,7 +263,8 @@ let tally t =
 
 let refilter t =
   tally t;
-  Entries.recount t.entries (visible t)
+  if Groups.levels t.groups = 0 then Entries.recount_rows t.entries t.pass
+  else Entries.recount t.entries (visible t)
 
 let resort t =
   let es = Entries.to_array t.entries in
@@ -270,7 +288,8 @@ let regroup t =
 
 let rebuild t how =
   note_inputs t;
-  how t
+  how t;
+  t.top_ <- clamp_top t t.top_
 
 let refresh t =
   for r = 0 to t.known - 1 do
@@ -278,6 +297,14 @@ let refresh t =
   done;
   appended t;
   rebuild t regroup
+
+let sync t ~first_edit =
+  let last = t.known - 1 in
+  if first_edit < last then refresh t
+  else begin
+    if first_edit = last then changed t last;
+    appended t
+  end
 
 (* ---- Creation and view state ---- *)
 
@@ -290,6 +317,7 @@ let check_names cols =
     cols
 
 let create ?(order = Oldest_first) ?(block = 64) cols src =
+  let cols = Array.copy cols in
   check_names cols;
   Array.iter (Schema.check ~nums:(Source.nums src) ~texts:(Source.texts src)) cols;
   let newest = match order with Newest_first -> true | Oldest_first -> false in
@@ -299,8 +327,18 @@ let create ?(order = Oldest_first) ?(block = 64) cols src =
       ver = [||]; clock = 0; num_used = Array.make (Source.nums src) false;
       str_used = Array.make (Source.texts src) false; top_ = 0; height = 0; follow_ = false; epoch = 0 }
   in
+  (* With no keys or predicates yet, placement is already known. Keep
+     row stamps and totals in source order even for newest-first display. *)
   reserve_groups t;
-  appended t;
+  let n = Source.length src in
+  reserve_rows t n;
+  t.known <- n;
+  for r = 0 to n - 1 do
+    t.pass.(r) <- 1;
+    count_in t r 0 false;
+    stamp t r
+  done;
+  Entries.init_rows t.entries ~newest n;
   t
 
 let set_filter t ~col p =
@@ -338,11 +376,17 @@ let view t =
 let set_view t v =
   let n = Array.length t.cols in
   if Array.length v.filters <> n || Array.length v.aggs <> n then invalid_arg "Datatable.set_view: arrays";
+  Array.iteri
+    (fun c -> function
+      | Some p when not (Schema.pred_fits t.cols.(c) p) -> invalid_arg ("Datatable.set_view: " ^ t.cols.(c).name)
+      | _ -> ())
+    v.filters;
+  (* Aggregate configuration checks every slot before committing any. *)
+  configure_aggs t v.aggs;
   Array.iteri (Filter.set t.filter_) v.filters;
   Filter.set_search t.filter_ v.search;
   Order.set_sort t.order v.sort;
   Order.set_groups t.order v.groups;
-  configure_aggs t v.aggs;
   rebuild t regroup
 
 (* ---- Reading ---- *)
@@ -367,16 +411,23 @@ let[@zero_alloc] version_of t e =
 
 (* ---- Groups ---- *)
 
-let group_level t g = Groups.level t.groups g
-let group_parent t g = Groups.parent t.groups g
+let check_group t g =
+  if g < 0 || g >= Groups.count t.groups then invalid_arg "Datatable: group out of range"
+
+let group_level t g = check_group t g; Groups.level t.groups g
+let group_parent t g = check_group t g; Groups.parent t.groups g
 let level_index t g = List.nth (Order.groups t.order) (Groups.level t.groups g - 1)
 let level_column t g = t.cols.(level_index t g)
 
-let group_key t g =
+let format_key ~plain t g =
+  check_group t g;
+  if g = 0 then invalid_arg "Datatable.group_key: totals";
   let c = level_column t g in
   match c.field with
   | Str _ -> Groups.key_str t.groups g
-  | Num _ -> Schema.format ~plain:false c.kind (Groups.key_num t.groups g)
+  | Num _ -> Schema.format ~plain c.kind (Groups.key_num t.groups g)
+
+let group_key t g = format_key ~plain:false t g
 
 let in_subtree t g e =
   let l = Groups.level t.groups g and gs = t.groups in
@@ -407,21 +458,22 @@ let set_collapsed t g v =
   if g > 0 && g < Groups.count t.groups && collapsed t g <> v then begin
     Groups.set_collapsed t.groups g v;
     Groups.touch t.groups g;
-    iter_subtree t g (fun e -> show t e (visible t e))
+    iter_subtree t g (fun e -> show t e (visible t e));
+    t.top_ <- clamp_top t t.top_
   end
 
 (* ---- Viewport ---- *)
 
 let anchor t = if t.newest then 0 else Int.max 0 (rows t - t.height)
-let top t = if t.follow_ then anchor t else Int.max 0 (Int.min t.top_ (rows t - 1))
+let top t = if t.follow_ then anchor t else t.top_
 
 let set_viewport t ~top ~height =
-  t.top_ <- Int.max 0 top;
+  t.top_ <- clamp_top t top;
   t.height <- Int.max 0 height;
   t.follow_ <- false
 
 let set_follow t v =
-  t.top_ <- anchor t;
+  if t.follow_ then t.top_ <- clamp_top t (anchor t);
   t.follow_ <- v
 
 (* ---- Text ---- *)
@@ -433,7 +485,7 @@ let last_text t g f =
 
 let header_text ~plain t g c =
   let col = t.cols.(c) in
-  if g > 0 && level_index t g = c then group_key t g
+  if g > 0 && level_index t g = c then format_key ~plain t g
   else
     match (Aggs.agg t.aggs c, col.field) with
     | None, _ -> ""
@@ -443,7 +495,7 @@ let header_text ~plain t g c =
 
 let cell_text ?(plain = false) t e c =
   let col = t.cols.(c) in
-  if e < 0 then header_text ~plain t (-1 - e) c
+  if e < 0 then (check_group t (-1 - e); header_text ~plain t (-1 - e) c)
   else
     match col.field with
     | Str f -> Source.text t.src f e

@@ -49,7 +49,8 @@ val synthetic :
     Answers go through [defer] (e.g. a timeout, to act like a network).
     Live trades come every [trade_every] seconds of real time through
     [every] (which returns a cancel function), each [trade_step] (default 5)
-    seconds of simulated time after the last, and extend the history. *)
+    seconds of simulated time after the last, and extend the history.
+    Cancellation also suppresses callbacks already queued by [every]. *)
 
 val samples : (symbol * float) list
 (** Fictional agrichem symbols (urea, DAP, ammonia, potash, glyphosate)

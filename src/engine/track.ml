@@ -17,13 +17,15 @@ type t = {
   mutable lod : Lod.out;
   mutable owner : Bars.t;
   mutable org : int;
+  mutable interval : float;
+  mutable bars : int;
 }
 
 let no_bars = Bars.create ()
 
 let create ~name ~overlay style =
   { name; style; overlay; data = Series.create (); placed = Series.create (); lod = Lod.out ();
-    owner = no_bars; org = 0 }
+    owner = no_bars; org = 0; interval = nan; bars = 0 }
 
 let name t = t.name
 let style t = t.style
@@ -33,10 +35,12 @@ let lod t = t.lod
 let length t = Series.length t.data
 
 let add t ~time y =
-  if Series.length t.data > 0 && time < Series.last_x t.data then
+  if not (Float.is_finite time) || (Series.length t.data > 0 && time < Series.last_x t.data) then
     invalid_arg "Track.add: time before the last point";
   Series.append t.data time y
 
+(* The lower bound is in [0,n]. Read j only below n, and its predecessor
+   only if nonnegative. Both point columns cover [0, Series.length data). *)
 (* Position of [time], or nan while no bar holds it yet. Unboxed: a float
    returned from a call that isn't inlined would be allocated. *)
 let[@inline] position b ~interval time : float# =
@@ -70,10 +74,17 @@ let place t b ~interval =
 
 let sync t b ~interval =
   let interval = if interval > 0. then interval else 1. in
-  if t.owner != b || Bars.origin b <> t.org then begin
+  (* A shorter-than-expected bar can take points already placed in
+     the old last slot. Only the last placed time needs checking. *)
+  let n = Bars.length b and placed = Series.length t.placed in
+  if t.owner != b || Bars.origin b <> t.org || interval <> t.interval
+     || (n > t.bars && placed > 0 && Series.x t.data (placed - 1) >= Bars.time b t.bars)
+  then begin
+    t.interval <- interval;
     t.placed <- Series.create ();
     t.lod <- Lod.out ();
     t.owner <- b;
     t.org <- Bars.origin b
   end;
-  if Bars.length b > 0 then place t b ~interval
+  t.bars <- n;
+  if n > 0 then place t b ~interval

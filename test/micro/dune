@@ -1,0 +1,19 @@
+(test
+ (name test_flow)
+ (modules test_flow)
+ (libraries micro md colstore))
+
+(test
+ (name test_joins)
+ (modules test_joins)
+ (libraries micro md colstore))
+
+(test
+ (name test_sweeps)
+ (modules test_sweeps)
+ (libraries micro md colstore))
+
+(test
+ (name test_at_price)
+ (modules test_at_price)
+ (libraries micro md))

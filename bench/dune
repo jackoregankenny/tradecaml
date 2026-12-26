@@ -29,3 +29,33 @@
  (foreign_stubs (language c) (names table_clock))
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.table tradecaml.colstore unix))
+
+(executable
+ (name stats_bench)
+ (modules stats_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.stats tradecaml.colstore unix))
+
+(executable
+ (name flow_bench)
+ (modules flow_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries micro md colstore unix))
+
+(executable
+ (name cal_bench)
+ (modules cal_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.cal stdlib_upstream_compatible unix))
+
+(executable
+ (name micro_bench)
+ (modules micro_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries micro md colstore unix))
+
+(executable
+ (name ui_bench)
+ (modules ui_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries ui micro md unix))

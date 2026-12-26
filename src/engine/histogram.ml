@@ -18,6 +18,7 @@ let[@inline] py y = Float.round (geo.top +. ((geo.y1 -. y) *. geo.sy))
 let mm = Series.range ()
 
 let[@zero_alloc] compute s (v : View.t) (r : View.rect) ~group ~origin o =
+  if group <= 0 || group land (group - 1) <> 0 then invalid_arg "Histogram.compute: invalid group";
   o.n <- 0;
   let n = Series.length s in
   if n > 0 && r.width > 0. && v.x1 > v.x0 && v.y1 > v.y0 then begin
@@ -28,6 +29,7 @@ let[@zero_alloc] compute s (v : View.t) (r : View.rect) ~group ~origin o =
     let i1 = Int.min (n - 1) (int_of_float (Float.ceil (v.x1 +. 0.5)) - 1) in
     if i0 <= i1 then begin
       let j0 = (i0 + origin) asr k and j1 = (i1 + origin) asr k in
+      (* At most one stride per group in the inclusive range [j0,j1]. *)
       let need = (j1 - j0 + 1) * Candles.stride in
       if need > Float.Array.length o.rects then o.rects <- Grow.floats (need + (need / 2));
       geo.left <- r.left; geo.x0 <- v.x0; geo.sx <- r.width /. (v.x1 -. v.x0);

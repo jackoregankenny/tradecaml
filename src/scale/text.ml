@@ -19,20 +19,48 @@ let rec int_digits x =
     let hi = Float.floor (x /. 1e9) in
     int_digits hi ^ zero_pad 9 (int_of_float (x -. (hi *. 1e9)))
 
+(* Above 2^53 dividing by ten can lose low digits. Peel off 16 binary
+   digits at a time, rebuilding in base 10000 so even the intermediate
+   products fit in a browser int. Only needed for very large integers. *)
+let large_digits x =
+  let rec scale carry = function
+    | [] when carry = 0 -> []
+    | [] -> (carry mod 10000) :: scale (carry / 10000) []
+    | h :: t ->
+        let n = (h lsl 16) + carry in
+        (n mod 10000) :: scale (n / 10000) t
+  in
+  let rec limbs x =
+    if x < 10000. then [int_of_float x]
+    else
+      let q = Float.floor (x /. 65536.) in
+      scale (int_of_float (x -. (q *. 65536.))) (limbs q)
+  in
+  match List.rev (limbs x) with
+  | [] -> assert false
+  | h :: t -> string_of_int h ^ String.concat "" (List.map (zero_pad 4) t)
+
 let fixed decimals v =
   if Float.is_nan v then "NaN"
   else if Float.abs v = infinity then if v > 0. then "inf" else "-inf"
   else begin
     let d = Int.max 0 (Int.min 9 decimals) in
     let p = pow10.(d) in
-    let r = Float.round (Float.abs v *. p) in
-    if r >= 9e15 then (if v < 0. then "-" else "") ^ int_digits (Float.round (Float.abs v))
-    else begin
-      let ip = Float.floor (r /. p) in
-      let s = int_digits ip in
-      let s = if d = 0 then s else s ^ "." ^ zero_pad d (int_of_float (r -. (ip *. p))) in
-      if v < 0. && r > 0. then "-" ^ s else s
-    end
+    let a = Float.abs v in
+    let r = Float.round (a *. p) in
+    let ip, frac =
+      if r < 0x1p52 then
+        let ip = Float.floor (r /. p) in
+        ip, int_of_float (r -. (ip *. p))
+      else
+        (* Round just the fraction so a large integer part cannot swallow it. *)
+        let ip = Float.floor a in
+        let f = Float.round ((a -. ip) *. p) in
+        if f = p then ip +. 1., 0 else ip, int_of_float f
+    in
+    let s = if ip >= 9e15 then large_digits ip else int_digits ip in
+    let s = if d = 0 then s else s ^ "." ^ zero_pad d frac in
+    if v < 0. && (ip > 0. || frac > 0) then "-" ^ s else s
   end
 
 (* Insert ',' every three digits of the integer part of a decimal string. *)

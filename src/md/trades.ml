@@ -1,6 +1,8 @@
 (* Trade tape: four chunked columns (see Column). Column holds floats, so
    the side is stored as one (+1 buy, -1 sell, 0 unknown) and shares the
-   other columns' chunking and prepend instead of needing its own. *)
+   other columns' chunking and prepend instead of needing its own.
+   All four columns have [len] reserved entries. Appends and prepends
+   check the new length before computing any unchecked column index. *)
 
 type side = Buy | Sell | Unknown
 
@@ -18,6 +20,7 @@ let create () =
     len = 0; version = 0 }
 
 let length t = t.len
+let origin t = Column.origin t.time
 let version t = t.version
 
 let[@inline] encode = function Buy -> 1. | Sell -> -1. | Unknown -> 0.
@@ -39,6 +42,7 @@ let[@zero_alloc] [@inline] push c n x =
    break the order lower_bound relies on. *)
 let[@zero_alloc] [@inline] append t ~time ~price ~size ~side =
   let n = t.len in
+  if n = max_int then invalid_arg "Trades.append: tape full";
   let last = if n > 0 then Column.get t.time (n - 1) else Float.neg_infinity in
   if not (time >= last) then invalid_arg "Trades.append: time is NaN or went backwards";
   push t.time n time;
@@ -56,6 +60,7 @@ let push_front dst src k =
 
 let prepend t older =
   let k = older.len in
+  if k > max_int - t.len then invalid_arg "Trades.prepend: tape too long";
   if older == t then invalid_arg "Trades.prepend: a tape can't be prepended to itself";
   if k > 0 && t.len > 0 && Column.get older.time (k - 1) > Column.get t.time 0 then
     invalid_arg "Trades.prepend: trades must end at or before the first trade";
@@ -70,6 +75,7 @@ let prepend t older =
 
 let[@zero_alloc] lower_bound t v =
   let v = Float_u.to_float v and lo = ref 0 and hi = ref t.len in
+  if Float.is_nan v then invalid_arg "Trades.lower_bound: NaN time";
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
     if Column.get t.time mid < v then lo := mid + 1 else hi := mid

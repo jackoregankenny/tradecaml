@@ -165,15 +165,17 @@ type t = {
   mutable defaults : binding list;
   mutable overrides : (string * string * seq list) list;  (* scope, action, keys as written *)
   mutable all : binding list option;  (* defaults marked, then overrides; None when stale *)
+  mutable shown : (string list * binding list) option;  (* last cheat sheet, invalidated with [all] *)
   mutable typed : seq;
   mutable last : float;
 }
 
 let create ?(platform = Other) ~timeout () =
-  { platform; timeout; defaults = []; overrides = []; all = None; typed = []; last = 0. }
+  { platform; timeout; defaults = []; overrides = []; all = None; shown = None; typed = []; last = 0. }
 
 let check what s =
-  if String.exists (fun c -> c = ' ' || c = '\t' || c = '\n') s || String.equal s "*" then
+  let whitespace = function ' ' | '\t' | '\r' | '\n' | '\011' | '\012' -> true | _ -> false in
+  if String.exists whitespace s || String.equal s "*" then
     invalid_arg ("Keymap: bad " ^ what ^ ": " ^ s)
 
 let resolved t keys = List.map (resolve t.platform) keys
@@ -197,6 +199,7 @@ let all t =
   | None ->
       let mark b = if overridden t b then { b with origin = Replaced } else b in
       let l = List.map mark t.defaults @ List.concat_map (apply t) t.overrides in
+      t.shown <- None;
       t.all <- Some l;
       l
 
@@ -226,10 +229,35 @@ let feed t ~scope ~now k =
 
 let cancel t = t.typed <- []
 
-let bindings t ~scope =
+let reachable t scope =
   let related a b = starts a.keys b.keys || starts b.keys a.keys in
-  let visible shown s = List.filter (fun b -> not (List.exists (related b) shown)) (in_scope t s) in
+  let visible shown s =
+    (* An inner extension can suppress a shorter key in this scope,
+       leaving its siblings reachable. Remove those shadows first. *)
+    let candidates = List.filter (fun b -> not (List.exists (related b) shown)) (in_scope t s) in
+    let wins b =
+      let rec scan earlier = function
+        | [] -> true
+        | a :: rest when a == b -> scan false rest
+        | a :: rest ->
+            if starts a.keys b.keys && (earlier || not (equal a.keys b.keys)) then false
+            else scan earlier rest
+      in
+      scan true candidates
+    in
+    List.filter wins candidates
+  in
   List.fold_left (fun shown s -> shown @ visible shown s) [] (stack scope)
+
+(* A palette reads the same scope stack on every keystroke. *)
+let bindings t ~scope =
+  ignore (all t);
+  match t.shown with
+  | Some (stack, shown) when List.equal String.equal stack scope -> shown
+  | _ ->
+      let shown = reachable t scope in
+      t.shown <- Some (scope, shown);
+      shown
 
 type conflict =
   | Same of { scope : string; keys : seq; actions : string * string }
@@ -299,6 +327,8 @@ let upsert ov scope name f =
 let override t ?(scope = "") name seqs =
   check "scope" scope;
   check "name" name;
+  if String.equal name "" || String.starts_with ~prefix:"#" scope || List.exists List.is_empty seqs then
+    invalid_arg "Keymap.override: cannot serialize";
   t.overrides <- upsert t.overrides scope name (fun _ -> seqs);
   t.all <- None
 

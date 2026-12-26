@@ -2,7 +2,7 @@
    grouping, and the live workload: single cell updates (timed one by one
    on a monotonic clock, so the worst case shows) and frames of updates
    followed by a screen read (window, cell text, totals). Run:
-     dune exec --root . --profile release bench/table_bench.exe -- [rows] *)
+     scripts/bench.sh table_bench [rows] [--scans-only] *)
 open Colstore
 open Table
 module D = Datatable
@@ -11,7 +11,8 @@ external ns : unit -> int = "table_bench_ns" [@@noalloc]
 
 let ms t0 = Float.of_int (ns () - t0) /. 1e6
 
-(* Checked: an update allocates nothing, the call included. *)
+(* [updates] indexes rows and vals together over their common length k.
+   Checked: an update allocates nothing, the call included. *)
 let[@zero_alloc] update t row (vals : float array) i = D.set_num t ~row ~col:1 (Float_u.of_float (Array.unsafe_get vals i))
 
 let time name f =
@@ -95,12 +96,20 @@ let cols =
 let () =
   let n = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 100_000 in
   Printf.printf "datatable benchmark, %d rows\n%!" n;
-  let t = time "create (place every row)" (fun () -> D.create cols (source n)) in
+  let w0 = Gc.minor_words () and start = ns () in
+  let src = source n in
+  let ready = ns () in
+  let t = D.create cols src in
+  let stop = ns () in
+  let elapsed a b = Float.of_int (b - a) /. 1e6 in
+  Printf.printf "  create (source + placement)          %8.2f ms  (source %.2f, placement %.2f, %.0f words)\n%!"
+    (elapsed start stop) (elapsed start ready) (elapsed ready stop) (Gc.minor_words () -. w0);
   best "filter px > 500" (fun () -> D.set_filter t ~col:1 (Some (Schema.Gt 500.)));
   Printf.printf "    %d rows pass\n" (D.rows t);
   best "clear the filter" (fun () -> D.set_filter t ~col:1 None);
   best "search \"s12\"" (fun () -> D.set_search t "s12");
   best "clear the search" (fun () -> D.set_search t "");
+  if Array.length Sys.argv > 2 && Sys.argv.(2) = "--scans-only" then exit 0;
   time "sort by px desc" (fun () -> D.set_sort t [ (1, Schema.Desc) ]);
   time "sort by book, chg, px" (fun () -> D.set_sort t [ (4, Schema.Asc); (3, Schema.Desc); (1, Schema.Asc) ]);
   time "sort by px desc again" (fun () -> D.set_sort t [ (1, Schema.Desc) ]);
@@ -128,4 +137,6 @@ let () =
       ignore (Sys.opaque_identity !acc);
       ns () - s)
   in
-  dist "window + version_of, 50 rows (us)" 1e3 lat
+  dist "window + version_of, 50 rows (us)" 1e3 lat;
+  D.set_viewport t ~top:(D.rows t / 2) ~height:50;
+  updates t n "  ... with a max, scrolled" 100_000

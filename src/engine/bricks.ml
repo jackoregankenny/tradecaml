@@ -20,8 +20,9 @@ type t = {
   mutable time : float;  (* source time of the price being observed *)
   mutable first : float;  (* the first price, before any brick *)
   (* Renko: the last brick's boxes [lo, hi]; P&F: the column's *)
-  mutable lo : int;
-  mutable hi : int;
+  (* Whole numbers stored exactly even above the JavaScript int limit. *)
+  mutable lo : float;
+  mutable hi : float;
   mutable up : bool;
   (* Kagi *)
   mutable shoulder : float;
@@ -35,14 +36,19 @@ let no_bars = Bars.create ()
 
 let create ?(box = nan) kind =
   { kind; fixed = box; src = no_bars; src_org = 0; src_ver = -1; next = 0; seen_i = -1; seen_v = 0.; out = Bars.create ();
-    box = 0.; time = 0.; first = nan; lo = 0; hi = 0; up = true; shoulder = nan; waist = nan; yang = true;
+    box = 0.; time = 0.; first = nan; lo = 0.; hi = 0.; up = true; shoulder = nan; waist = nan; yang = true;
     k_thick = Column.create (); k_switch = Column.create () }
 
 let kind t = t.kind
 let bars t = t.out
 let box t = t.box
-let thick t i = Column.get t.k_thick i > 0.
-let switch t i = Column.get t.k_switch i
+(* kagi_segment reserves both fields for every emitted segment before
+   kagi_switch reads the last one. No other style has these columns. *)
+let check_segment t i =
+  if t.kind <> Kagi || i < 0 || i >= Bars.length t.out then invalid_arg "Bricks: invalid Kagi segment"
+
+let thick t i = check_segment t i; Column.get t.k_thick i > 0.
+let switch t i = check_segment t i; Column.get t.k_switch i
 
 (* ---- Output ---- *)
 
@@ -65,9 +71,9 @@ let add_volume t dv =
 
 (* ---- The four machines ---- *)
 
-let price t k = float_of_int k *. t.box
-let boxes_down t p = int_of_float (Float.floor ((p /. t.box) +. 1e-9))
-let boxes_up t p = int_of_float (Float.ceil ((p /. t.box) -. 1e-9))
+let price t k = k *. t.box
+let boxes_down t p = Float.floor ((p /. t.box) +. 1e-9)
+let boxes_up t p = Float.ceil ((p /. t.box) -. 1e-9)
 
 let renko t p =
   if Float.is_nan t.first then begin
@@ -75,15 +81,16 @@ let renko t p =
     t.lo <- boxes_down t p;
     t.hi <- t.lo
   end;
-  while p >= price t (t.hi + 1) -. 1e-9 *. t.box do
-    emit t ~open_:(price t t.hi) ~close:(price t (t.hi + 1));
+  let upper = boxes_down t p and lower = boxes_up t p in
+  while t.hi < upper do
+    emit t ~open_:(price t t.hi) ~close:(price t (t.hi +. 1.));
     t.lo <- t.hi;
-    t.hi <- t.hi + 1
+    t.hi <- t.hi +. 1.
   done;
-  while p <= price t (t.lo - 1) +. 1e-9 *. t.box do
-    emit t ~open_:(price t t.lo) ~close:(price t (t.lo - 1));
+  while t.lo > lower do
+    emit t ~open_:(price t t.lo) ~close:(price t (t.lo -. 1.));
     t.hi <- t.lo;
-    t.lo <- t.lo - 1
+    t.lo <- t.lo -. 1.
   done
 
 let line_break t p =
@@ -123,8 +130,8 @@ let point_figure t p =
       t.hi <- boxes_down t p;
       set_close t (price t t.hi)
     end
-    else if boxes_up t p <= t.hi - reversal then begin
-      t.up <- false; t.hi <- t.hi - 1; t.lo <- boxes_up t p;
+    else if boxes_up t p <= t.hi -. float_of_int reversal then begin
+      t.up <- false; t.hi <- t.hi -. 1.; t.lo <- boxes_up t p;
       emit t ~open_:(price t t.hi) ~close:(price t t.lo)
     end
   end
@@ -132,8 +139,8 @@ let point_figure t p =
     t.lo <- boxes_up t p;
     set_close t (price t t.lo)
   end
-  else if boxes_down t p >= t.lo + reversal then begin
-    t.up <- true; t.lo <- t.lo + 1; t.hi <- boxes_down t p;
+  else if boxes_down t p >= t.lo +. float_of_int reversal then begin
+    t.up <- true; t.lo <- t.lo +. 1.; t.hi <- boxes_down t p;
     emit t ~open_:(price t t.lo) ~close:(price t t.hi)
   end
 
@@ -188,7 +195,9 @@ let kagi t p =
   end
 
 let observe t p =
+  if Float.is_finite p then
   match t.kind with
+  | (Renko | Point_figure) when not (Float.abs (p /. t.box) < 0x1p52) -> ()
   | Renko -> renko t p
   | Line_break -> line_break t p
   | Kagi -> kagi t p

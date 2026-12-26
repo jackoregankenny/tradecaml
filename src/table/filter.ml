@@ -1,5 +1,6 @@
 (* [needles] holds each Contains predicate lower-cased once, so matching
-   never allocates; [active] lists the filtered columns. *)
+   never allocates; [active] and [text_cols] are subsets of schema indices.
+   [preds] and [needles] each have one slot per schema column. *)
 
 type t = {
   cols : Schema.column array;
@@ -70,12 +71,12 @@ let[@zero_alloc] holds t src c r =
   | None -> true
   | Some p -> (
       match (Array.unsafe_get t.cols c).field with
-      | Num f -> num_ok p (Source.num src f r)
-      | Str f -> text_ok p (Source.text src f r) (Array.unsafe_get t.needles c))
+      | Num f -> num_ok p (Source.unsafe_num src f r)
+      | Str f -> text_ok p (Source.unsafe_text src f r) (Array.unsafe_get t.needles c))
 
 let[@zero_alloc] [@inline] found_in t src r word j =
   match (Array.unsafe_get t.cols (Array.unsafe_get t.text_cols j)).field with
-  | Str f -> Value.contains (Source.text src f r) word
+  | Str f -> Value.contains (Source.unsafe_text src f r) word
   | Num _ -> false
 
 (* Loops stop at the first answer: this runs per row on every filter change. *)
@@ -88,11 +89,15 @@ let[@zero_alloc] found t src r word =
   !hit
 
 let[@zero_alloc] [@inline] passes t src r =
-  let ok = ref true and k = ref 0 in
-  while !ok && !k < Array.length t.active do
-    ok := holds t src (Array.unsafe_get t.active !k) r;
-    incr k
-  done;
+  let ok = ref true in
+  if Array.length t.active = 1 then ok := holds t src (Array.unsafe_get t.active 0) r
+  else begin
+    let k = ref 0 in
+    while !ok && !k < Array.length t.active do
+      ok := holds t src (Array.unsafe_get t.active !k) r;
+      incr k
+    done
+  end;
   let k = ref 0 in
   while !ok && !k < Array.length t.words do
     ok := found t src r (Array.unsafe_get t.words !k);

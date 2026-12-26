@@ -1,0 +1,27 @@
+(executable
+ (name widgets_js)
+ (modes js)
+ (js_of_ocaml (flags (:standard --pretty --opt 3)))
+ (libraries tradecaml tradecaml_web))
+
+(rule
+ (alias runtest)
+ (enabled_if (= %{profile} release))
+ (deps widgets_js.bc.js recording.cjs)
+ (action
+  (progn
+   (system "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' widgets_js.bc.js")
+   (run node recording.cjs))))
+
+(alias
+ (name js)
+ (enabled_if (= %{profile} release))
+ (deps (alias runtest)))
+
+(rule
+ (alias js)
+ (deps recording.cjs ../../demo/terminal.bc.js)
+ (action
+  (progn
+   (run node recording.cjs dark)
+   (run node recording.cjs light))))
