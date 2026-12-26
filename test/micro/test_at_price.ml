@@ -53,8 +53,12 @@ let () =
 (* Recount a list of prints from scratch, including prices that collide
    within a page and prices very far apart. *)
 let () =
-  let rng = Random.State.make [| 135 |] in
-  let pick n = Random.State.int rng n in
+  (* Same stream on both targets without linking Random's runtime dependencies. *)
+  let state = ref 135 in
+  let pick n =
+    state := (!state * 1_664_525 + 1_013_904_223) land 0x7fff_ffff;
+    (!state lsr 8) mod n
+  in
   let prices = Array.init 100 (fun i -> if i < 40 then i - 20 else (i - 70) * 1_000_003) in
   let v = At_price.create () and prints = ref [] in
   for _ = 1 to 500 do
