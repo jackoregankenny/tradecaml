@@ -356,6 +356,14 @@ let load t es =
   Array.iter (push t (t.cap * 3 / 4)) es;
   tally t
 
+(* Without groups there are no headers or collapsed ancestors. Both
+   arrays are indexed by row id, independent of the current sort order. *)
+let recount_rows t pass =
+  for r = 0 to t.len - 1 do
+    t.rv.(r) <- pass.(r)
+  done;
+  tally t
+
 (* Direct loops, not [iter]: this runs over every row on each filter change. *)
 let recount t visible =
   for k = 0 to t.nb - 1 do

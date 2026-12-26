@@ -89,11 +89,15 @@ let[@zero_alloc] found t src r word =
   !hit
 
 let[@zero_alloc] [@inline] passes t src r =
-  let ok = ref true and k = ref 0 in
-  while !ok && !k < Array.length t.active do
-    ok := holds t src (Array.unsafe_get t.active !k) r;
-    incr k
-  done;
+  let ok = ref true in
+  if Array.length t.active = 1 then ok := holds t src (Array.unsafe_get t.active 0) r
+  else begin
+    let k = ref 0 in
+    while !ok && !k < Array.length t.active do
+      ok := holds t src (Array.unsafe_get t.active !k) r;
+      incr k
+    done
+  end;
   let k = ref 0 in
   while !ok && !k < Array.length t.words do
     ok := found t src r (Array.unsafe_get t.words !k);

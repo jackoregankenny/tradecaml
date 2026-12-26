@@ -263,7 +263,8 @@ let tally t =
 
 let refilter t =
   tally t;
-  Entries.recount t.entries (visible t)
+  if Groups.levels t.groups = 0 then Entries.recount_rows t.entries t.pass
+  else Entries.recount t.entries (visible t)
 
 let resort t =
   let es = Entries.to_array t.entries in
