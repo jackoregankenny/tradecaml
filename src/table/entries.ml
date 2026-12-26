@@ -358,10 +358,8 @@ let load t es =
 
 (* Without groups there are no headers or collapsed ancestors. Both
    arrays are indexed by row id, independent of the current sort order. *)
-let recount_rows t pass =
-  for r = 0 to t.len - 1 do
-    t.rv.(r) <- pass.(r)
-  done;
+let[@zero_alloc] recount_rows t pass =
+  Grow.blit_ints pass 0 t.rv 0 t.len;
   tally t
 
 (* Direct loops, not [iter]: this runs over every row on each filter change. *)
