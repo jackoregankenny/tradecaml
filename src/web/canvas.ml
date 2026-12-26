@@ -167,3 +167,5 @@ let draw_area c ~(line : Jsx.t) ~width ~(fill_top : Jsx.t) ~(fill_bottom : Jsx.t
 
 let draw_line c ~color ~width ~(clip : Tradecaml.View.rect) pts n =
   if n >= 2 then clipped c clip (fun () -> stroke_line c ~color ~width pts n)
+
+type layer = { surface : Surface.t; ctx : t }
