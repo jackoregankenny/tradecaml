@@ -203,6 +203,27 @@ keeps its mean relative to its first weighted price. The
 prepends with both list grouping and a fresh study, and check a million
 prints a quarter point apart at a price of a trillion.
 
+[tape_example.ml](../../examples/tape_example.ml) gives the numeric columns
+directly to a newest-first [table](../table/README.md). Side displays
+as +1 for buy, -1 for sell and 0 for unknown. Treat the columns as
+read-only. After every batch, notify the table of a changed last row
+before placing any new rows. A prepend may rewrite several rows, which
+requires a refresh. It cannot remove a boundary between existing prints,
+so the source length never shrinks.
+
+```ocaml
+  let update () =
+    S.update s tape;
+    let n = Source.length src and first = S.first_edit s in
+    Source.set_length src (S.length s);
+    if first < n - 1 then Datatable.refresh t
+    else begin
+      if first < n then Datatable.changed t first;
+      Datatable.appended t
+    end
+  in
+```
+
 ### Loading history
 
 After `Md.Trades.prepend`, call the usual `update`. Flow, Vwap,
