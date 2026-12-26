@@ -38,6 +38,7 @@ module Hindsight = Hindsight
 module Instrument = Md.Instrument
 module Trades = Md.Trades
 module Depth = Md.Depth
+module Orders = Md.Orders
 module Resync = Md.Resync
 module Retry = Md.Retry
 module Session = Md.Session

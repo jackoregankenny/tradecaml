@@ -23,6 +23,12 @@
    bound. Prices are within [max_price] of zero, so no difference of two
    prices overflows.
 
+   Sparse halves (cap = 0) instead keep [0, count) of equal-length
+   prices and sizes in strictly worst-to-best price order, all sizes
+   positive. The best is the last entry. The mask stays -1, so a sum
+   starting at count - 1 visits exactly the requested prefix by rank.
+   Both representations share the change log.
+
    The change log: the price of change [v] is at [log.(v land log_mask)],
    and [logged] counts valid entries (at most 64) since the last clear
    or eviction. A reader must check in before a full counter cycle. *)
@@ -30,6 +36,7 @@
 type side = Bid | Ask
 
 type half = {
+  mutable prices : int array;
   mutable sizes : int array;
   mutable mask : int;  (* length sizes - 1: a field, so the hot path skips the array header *)
   mutable count : int;
@@ -53,13 +60,18 @@ let pow2 n =
   while !c < n do c := 2 * !c done;
   !c
 
-let half ~dir ~none ~cap = { sizes = [||]; mask = -1; count = 0; best = none; lo = max_int; hi = min_int; dir; cap; none }
+let half ~dir ~none ~cap =
+  { prices = [||]; sizes = [||]; mask = -1; count = 0; best = none; lo = max_int; hi = min_int; dir; cap; none }
+
+let make cap =
+  { bids = half ~dir:(-1) ~none:min_int ~cap; asks = half ~dir:1 ~none:max_int ~cap;
+    log = Array.make log_size 0; version = 0; logged = 0; dropped = 0 }
 
 let create ?(max_span = 1 lsl 16) () =
   if max_span < 1 || max_span > 1 lsl 30 then invalid_arg "Depth.create: max_span out of range";
-  let cap = pow2 max_span in
-  { bids = half ~dir:(-1) ~none:min_int ~cap; asks = half ~dir:1 ~none:max_int ~cap;
-    log = Array.make log_size 0; version = 0; logged = 0; dropped = 0 }
+  make (pow2 max_span)
+
+let create_sparse () = make 0
 
 let[@inline] half_of t side = match side with Bid -> t.bids | Ask -> t.asks
 
@@ -151,6 +163,60 @@ let[@zero_alloc] [@inline never] evict h p =
 
 let[@zero_alloc] [@inline] far h p = (p - h.best) * h.dir >= h.cap
 
+(* ---- Sparse prices ---- *)
+
+(* First price at least as good as p. Compare directly since a query
+   (unlike a resting price) may be either int extreme. *)
+let[@zero_alloc] lower h p =
+  let lo = ref 0 and hi = ref h.count in
+  while !lo < !hi do
+    let i = !lo + ((!hi - !lo) / 2) in
+    if (if h.dir < 0 then h.prices.(i) < p else h.prices.(i) > p) then lo := i + 1 else hi := i
+  done;
+  !lo
+
+let[@zero_alloc] size_of h p =
+  if h.cap <> 0 then get h p
+  else
+    let i = lower h p in
+    if i < h.count && h.prices.(i) = p then h.sizes.(i) else 0
+
+let[@zero_alloc] shift h src dst len =
+  if len > 0 then begin
+    Grow.blit_ints h.prices src h.prices dst len;
+    Grow.blit_ints h.sizes src h.sizes dst len
+  end
+
+let[@zero_alloc] sparse_put h p size =
+  let i = lower h p and n = h.count in
+  let old = if i < n && h.prices.(i) = p then h.sizes.(i) else 0 in
+  if old = size then false
+  else begin
+    if size = 0 then begin
+      shift h (i + 1) i (n - i - 1);
+      h.count <- n - 1
+    end else begin
+      if old = 0 then begin
+        if n = Array.length h.sizes then begin
+          if n = Sys.max_array_length then invalid_arg "Depth.set: too many levels";
+          let len =
+            if n > Sys.max_array_length / 2 then Sys.max_array_length
+            else Grow.next ~have:n ~need:(n + 1)
+          in
+          let prices = Grow.ints_keep h.prices len ~fill:0 and sizes = Grow.ints_keep h.sizes len ~fill:0 in
+          h.prices <- prices;
+          h.sizes <- sizes
+        end;
+        shift h i (i + 1) (n - i);
+        h.prices.(i) <- p;
+        h.count <- n + 1
+      end;
+      h.sizes.(i) <- size
+    end;
+    if h.count > 0 then h.best <- h.prices.(h.count - 1);
+    true
+  end
+
 (* ---- The book ---- *)
 
 let[@zero_alloc] [@inline] reset t =
@@ -173,7 +239,8 @@ let[@zero_alloc] [@inline never] place t h p size =
 (* The hot path: an update in range is one store. A removal outside the
    range is a no-op, so only an insert takes the slow path. *)
 let[@zero_alloc] [@inline] put t h p size =
-  if in_range h p then store h h.sizes h.mask p size else size <> 0 && place t h p size
+  if h.cap = 0 then sparse_put h p size
+  else if in_range h p then store h h.sizes h.mask p size else size <> 0 && place t h p size
 
 let[@zero_alloc] set t ~side ~price ~size =
   if size < 0 || price > max_price || price < -max_price then invalid_arg "Depth.set: negative size or price out of range";
@@ -186,7 +253,8 @@ let[@zero_alloc] set t ~side ~price ~size =
 
 (* Costs the range in use, not the ring. *)
 let[@zero_alloc] [@inline never] zero h =
-  if h.count > 0 then begin
+  if h.cap = 0 then h.count <- 0
+  else if h.count > 0 then begin
     let a = h.sizes and m = h.mask in
     for q = h.lo to h.hi do
       Array.unsafe_set a (q land m) 0
@@ -204,6 +272,7 @@ let[@zero_alloc] clear t =
 
 let[@zero_alloc] level_of h k =
   if k < 0 || k >= h.count then h.none
+  else if h.cap = 0 then h.prices.(h.count - 1 - k)
   else begin
     let a = h.sizes and m = h.mask and d = h.dir and p = ref h.best in
     for _ = 1 to k do p := walk a m (!p + d) d done;
@@ -214,17 +283,26 @@ let[@zero_alloc] level_of h k =
    [p] may be the last. [p] is clamped so the empty values ([min_int],
    [max_int]) a ladder walks into can't overflow the comparison. *)
 let[@zero_alloc] next_of h p =
-  let a = h.sizes and m = h.mask and d = h.dir and p = Int.max (-max_price - 1) (Int.min (max_price + 1) p) in
-  let q = ref (if h.count > 0 && better h p h.best then h.best else p + d) in
-  while in_range h !q && Array.unsafe_get a (!q land m) = 0 do q := !q + d done;
-  if in_range h !q then !q else h.none
+  if h.cap = 0 then begin
+    let i = lower h p in
+    if i = 0 then h.none else h.prices.(i - 1)
+  end else begin
+    let a = h.sizes and m = h.mask and d = h.dir and p = Int.max (-max_price - 1) (Int.min (max_price + 1) p) in
+    let q = ref (if h.count > 0 && better h p h.best then h.best else p + d) in
+    while in_range h !q && Array.unsafe_get a (!q land m) = 0 do q := !q + d done;
+    if in_range h !q then !q else h.none
+  end
+
+(* Sparse sums walk backwards by rank. Dense sums walk by price. *)
+let[@inline] first h = if h.cap = 0 then h.count - 1 else h.best
+let[@inline] step h = if h.cap = 0 then -1 else h.dir
 
 (* The total of the [n] best levels, summed in floats so a big book can't
    wrap a 32-bit int in the browser; unboxed, so a call that isn't
    inlined boxes nothing. *)
 let[@zero_alloc] [@inline] sum_of h n =
-  let a = h.sizes and m = h.mask and d = h.dir in
-  let s = ref 0. and left = ref (Int.min n h.count) and p = ref h.best in
+  let a = h.sizes and m = h.mask and d = step h in
+  let s = ref 0. and left = ref (Int.min n h.count) and p = ref (first h) in
   while !left > 0 do
     let v = Array.unsafe_get a (!p land m) in
     if v <> 0 then (s := !s +. float_of_int v; decr left);
@@ -234,7 +312,7 @@ let[@zero_alloc] [@inline] sum_of h n =
 
 let[@zero_alloc] best_bid t = best_or_none t.bids
 let[@zero_alloc] best_ask t = best_or_none t.asks
-let[@zero_alloc] size t side price = get (half_of t side) price
+let[@zero_alloc] size t side price = size_of (half_of t side) price
 let[@zero_alloc] count t side = (half_of t side).count
 let[@zero_alloc] level t side k = level_of (half_of t side) k
 let[@zero_alloc] next t side price = next_of (half_of t side) price
@@ -242,8 +320,8 @@ let[@zero_alloc] next t side price = next_of (half_of t side) price
 (* Sizes can exceed the exact integer range of a double. *)
 let[@zero_alloc] cum t side n =
   let h = half_of t side in
-  let a = h.sizes and m = h.mask and d = h.dir in
-  let s = ref 0 and left = ref (Int.min n h.count) and p = ref h.best in
+  let a = h.sizes and m = h.mask and d = step h in
+  let s = ref 0 and left = ref (Int.min n h.count) and p = ref (first h) in
   while !left > 0 do
     let v = Array.unsafe_get a (!p land m) in
     if v <> 0 then begin
@@ -263,7 +341,7 @@ let[@zero_alloc] microprice t =
   let b = t.bids and a = t.asks in
   if b.count = 0 || a.count = 0 then Float_u.of_float Float.nan
   else begin
-    let bs = float_of_int (get b b.best) and as_ = float_of_int (get a a.best) in
+    let bs = float_of_int (size_of b b.best) and as_ = float_of_int (size_of a a.best) in
     Float_u.of_float (((float_of_int b.best *. as_) +. (float_of_int a.best *. bs)) /. (bs +. as_))
   end
 
@@ -287,4 +365,4 @@ let[@zero_alloc] changed t since ~lowest =
 
 let[@zero_alloc] changed_lo t ~since = changed t since ~lowest:true
 let[@zero_alloc] changed_hi t ~since = changed t since ~lowest:false
-let footprint t = 8 * (Array.length t.bids.sizes + Array.length t.asks.sizes)
+let footprint t = (if t.bids.cap = 0 then 16 else 8) * (Array.length t.bids.sizes + Array.length t.asks.sizes)
