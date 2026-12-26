@@ -1,5 +1,10 @@
 (* Every library's modules under one name. *)
 
+(* Before [Stats] below, which is the chart engine's frame timer and hides
+   the library of the same name. *)
+module Latency = Stats.Latency
+module Ewm = Stats.Ewm
+module Realised = Stats.Realised
 module Float_u = Colstore.Float_u
 module Grow = Colstore.Grow
 module Column = Colstore.Column
@@ -32,6 +37,17 @@ module Lob = Lob
 module Instrument = Md.Instrument
 module Trades = Md.Trades
 module Depth = Md.Depth
+module Resync = Md.Resync
+module Retry = Md.Retry
+module Asof = Micro.Asof
+module Sampler = Micro.Sampler
+module Markout = Micro.Markout
+module Flow = Micro.Flow
+module Vwap = Micro.Vwap
+module Trade_bars = Micro.Trade_bars
+module Civil = Cal.Civil
+module Zone = Cal.Zone
+module Calendar = Cal.Calendar
 module Keymap = Keys.Keymap
 module Fuzzy = Keys.Fuzzy
 module Command = Keys.Command
