@@ -1,3 +1,14 @@
 (tests
  (names test_md test_retry test_resync)
+ (modules test_md test_retry test_resync)
  (libraries md colstore qcheck-core qcheck-core.runner))
+
+(executable
+ (name test_session)
+ (modules test_session binance_spot okx_books)
+ (modes exe byte js)
+ (libraries md))
+
+(rule
+ (alias runtest)
+ (action (run ./test_session.exe)))
