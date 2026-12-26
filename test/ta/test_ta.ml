@@ -194,3 +194,25 @@ let () =
     Kernel.[ sma; wma; ema; rma ];
   Kernel.stdev ~src ~dst ~first:0 ~p:1 ~from:0 ~n:5;
   assert (Column.get dst 1 = 0. && Float.is_nan (Column.get dst 2) && Column.get dst 3 = 0.)
+
+let () =
+  let b = Bars.create () in
+  for i = 0 to 19 do
+    Bars.append b ~time:(float_of_int i) ~open_:5. ~high:5. ~low:5. ~close:5.
+      ~volume:(if i mod 2 = 0 then nan else 0.)
+  done;
+  let check spec k expected =
+    let t = Indicator.create spec in
+    Indicator.update t b;
+    assert (Float.equal (Indicator.value t k 19) expected)
+  in
+  check (Rsi 4) 0 50.;
+  check Vwap 0 5.;
+  check (Sma 21) 0 nan;
+  check (Bollinger (4,2.)) 1 5.;
+  let n = 1_000_000 and src = Column.create () and dst = Column.create () in
+  List.iter (fun c -> Column.reserve c n) [src; dst];
+  for i = 0 to n - 1 do Column.set src i (if i mod 100 = 0 then nan else 0.1) done;
+  Kernel.cumsum ~src ~dst ~first:0 ~from:0 ~n;
+  (* Compare with the exact decimal sum, rather than repeating the additions. *)
+  assert (Float.abs (Column.get dst (n - 1) -. 99_000.) < 2e-6)

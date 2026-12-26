@@ -21,6 +21,7 @@ let start_time = 1640995200.  (* 2022-01-01T00:00:00Z *)
 
 let walk ?(seed = 42l) ?(start = start_time) ?(step = 60.) ?(p0 = 100.) n =
   let r = rng seed in
+  (* Both arrays have exactly n slots, and the loop writes [0,n). *)
   let xs = Float.Array.create n and ys = Float.Array.create n in
   let base = 0.0009 in
   let a = 0.06 and b = 0.92 in
