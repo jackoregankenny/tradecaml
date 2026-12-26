@@ -195,6 +195,8 @@ let[@inline] check_at t at =
 let[@inline] check_closed t =
   if t.recording then invalid_arg "Hindsight: unfinished event"
 
+let[@zero_alloc] length t = check_closed t; t.count
+
 let[@zero_alloc] fill t ~at ~side ~price =
   check_closed t;
   check_at t at;
