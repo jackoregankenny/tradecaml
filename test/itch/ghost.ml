@@ -33,7 +33,7 @@ type t = {
   mutable action : bool;  (* the last H said trading *)
   mutable stopped : bool;  (* the last h for Nasdaq said halted *)
   mutable matching : bool;
-  mutable print : (int * int) option;  (* the last reopening: its price, and the newest order by then *)
+  mutable print : (int * order Ints.t) option;  (* the last reopening since a halt: its price and the book *)
   mutable newest : int;
 }
 
@@ -65,7 +65,7 @@ let take t id qty =
   end
 
 let in_print t id =
-  match t.print with Some (price, newest) when id <= newest -> Some price | _ -> None
+  match t.print with Some (price, there) when Ints.mem id there -> Some price | _ -> None
 
 (* Orders the reopening must have taken but has not yet reported. *)
 let unsettled t =
@@ -101,13 +101,14 @@ let step t m =
    | 'Q' ->
        if qty m > 0 then begin
          cross := Some (price m);
-         if not t.matching then t.print <- Some (price m, t.newest)
+         if not t.matching then t.print <- Some (price m, t.live)
        end
    | 'H' -> t.action <- trading_state m = 'T'
    | 'h' -> assert (halt_market m = 'Q'); t.stopped <- halt_action m = 'H'
    | _ -> assert false);
   let bid = match Ints.max_binding_opt t.bids with Some (p, _) -> p | None -> min_int in
   let ask = match Ints.min_binding_opt t.asks with Some (p, _) -> p | None -> max_int in
+  if t.stopped || not t.action then (match kind m with 'H' | 'h' -> t.print <- None | _ -> ());
   if t.stopped || (not t.action) || bid >= ask then t.matching <- false
   else if not (t.matching || bulk || String.contains "QHh" (kind m) || unsettled t) then t.matching <- true;
   let bid, ask = if t.matching then bid, ask else min_int, max_int in

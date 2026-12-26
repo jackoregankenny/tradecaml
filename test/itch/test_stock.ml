@@ -229,6 +229,22 @@ let () =
       let _, buy = follow [ add 1 "S" 2 101; cross 9 102; live; gone; add 9 "S" 1 104 ] in
       assert (buy 4 104 = marketable))
     [ remove 1; replace 1 5 1 103; reduce 1 2; trade 1 2 ];
+  (* An order entered before the auction but shown after it was not in it, so
+     it does not hold trading up and its trades are its own. *)
+  let start = [ add 10 "B" 1 101; add 11 "S" 1 99; bulk 10 100; cross 1 100; live ] in
+  let _, buy = follow (start @ [ bulk 11 100; add 5 "B" 1 101; add 12 "S" 1 103 ]) in
+  assert (buy 7 103 = marketable);
+  let _, buy = follow (start @ [ add 5 "B" 1 101; bulk 11 100; add 12 "S" 1 104; bulk 5 100 ]) in
+  assert (buy 7 104 = marketable && buy 7 102 = 8);
+  let _, buy = follow [ add 10 "S" 1 105; cross 1 100; live; add 5 "B" 1 100; bulk 5 100 ] in
+  assert (buy 3 101 = 4);
+  (* The next halt forgets the auction: an order left over from one can trade
+     in the next at the same price. *)
+  List.iter (fun (stop, go) ->
+      let _, buy =
+        follow [ add 1 "B" 2 100; add 2 "S" 1 99; bulk 2 100; cross 1 100; live; bulk 1 100; add 3 "S" 1 103; stop;
+                 add 4 "S" 1 99; bulk 1 100; cross 1 100; go; bulk 4 100 ] in
+      assert (buy 8 101 = 9)) [ action "H", live; operational "H", operational "T" ];
   (* The flag means nothing outside an auction. *)
   let _, buy = follow [ live; add 1 "B" 1 100; add 2 "S" 1 105; bulk 1 99 ] in
   assert (buy 2 100 = 3);
@@ -237,6 +253,8 @@ let () =
   (* Nor for an order shown short of the auction's price, so not in it. *)
   let _, buy = follow [ add 1 "B" 1 101; cross 5 102; live; add 2 "S" 1 105; bulk 1 102 ] in
   assert (buy 3 103 = 4);
+  let _, buy = follow [ add 1 "B" 1 101; cross 5 102; live; add 2 "S" 1 105; bulk 1 101 ] in
+  assert (buy 3 102 = 4);
   (* A bulk execution while already trading interrupts nothing. *)
   let _, buy = follow [ live; add 1 "S" 1 101; add 2 "B" 2 100; bulk 2 100 ] in
   assert (buy 3 101 = marketable)

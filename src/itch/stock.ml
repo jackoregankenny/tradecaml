@@ -11,9 +11,14 @@
    A reopening comes in pieces: some of the auction's executions, its print,
    the trading action, then the other executions, by now with ordinary messages
    among them. Until the last of them the book still shows orders already sold.
-   Those priced through the print must all have been, so [through] counts their
-   shares, and matching resumes with the first ordinary message to find none.
-   An order has a part in the auction of event [print] if [born] by then.
+   Those priced through the print should all have been, so [through] counts
+   their shares, and matching resumes with the first ordinary message to find
+   none. The next halt forgets the print.
+
+   An order was in the auction if the book had it at the print. That is not
+   quite [born <= print]: one can be entered before and shown after. Those that
+   could be confused, at or through the clearing price, are listed in absent,
+   which is searched only for orders that otherwise qualify.
 
    Whatever can refuse an event does so before the book changes: check_room,
    then place, then the book itself. *)
@@ -31,6 +36,8 @@ type t = {
   mutable print : int;  (* the last reopening's event, -1 before any *)
   mutable clearing : int;  (* and its price *)
   mutable through : int;
+  mutable absent : int array;
+  mutable absences : int;
   mutable refs : int array;
   mutable at : int array;
   mutable shown : int;
@@ -42,7 +49,8 @@ let create ?(tick = 1) ?hindsight () =
    | Some h when Hindsight.length h > 0 -> invalid_arg "Itch.Stock.create: hindsight is not empty"
    | _ -> ());
   { book = Orders.create (); hindsight; tick; events = 0; released = false; operating = true; matching = false;
-    print = -1; clearing = 0; through = 0; refs = [||]; at = [||]; shown = 0 }
+    print = -1; clearing = 0; through = 0; absent = [||]; absences = 0;
+    refs = [||]; at = [||]; shown = 0 }
 
 let[@zero_alloc] events t = t.events
 let[@zero_alloc] book t = t.book
@@ -72,6 +80,8 @@ let[@zero_alloc] place t id =
   else
     let i = above t id in
     if i > 0 && t.refs.(i - 1) = id then invalid_arg "Itch.Stock: reference number used before";
+    if t.absences = Array.length t.absent then
+      t.absent <- Colstore.Grow.ints_keep t.absent (Int.max 16 (2 * t.absences)) ~fill:0;
     t.at.(i)
 
 let[@zero_alloc] show t id =
@@ -83,9 +93,16 @@ let[@zero_alloc] show t id =
 
 let[@inline] is_through t side price = match side with Depth.Bid -> price > t.clearing | Ask -> price < t.clearing
 
+let[@zero_alloc] is_absent t id =
+  let i = ref 0 in
+  while !i < t.absences && t.absent.(!i) <> id do incr i done;
+  !i < t.absences
+
+let[@inline] was_there t id born = born <= t.print && not (is_absent t id)
+
 (* How much of [through] goes with [qty] of a live order. *)
 let[@zero_alloc] settling t id qty =
-  if t.through > 0 && Orders.born t.book id <= t.print && is_through t (Orders.side t.book id) (Orders.price t.book id)
+  if t.through > 0 && is_through t (Orders.side t.book id) (Orders.price t.book id) && was_there t id (Orders.born t.book id)
   then qty
   else 0
 
@@ -95,8 +112,13 @@ let[@zero_alloc] settle t settled = t.through <- t.through - settled
 (* [id] has just joined the book. *)
 let[@zero_alloc] join t id ~born =
   show t id;
-  if born <= t.print && is_through t (Orders.side t.book id) (Orders.price t.book id) then
-    t.through <- t.through + Orders.qty t.book id
+  if born <= t.print then begin
+    let price = Orders.price t.book id in
+    if price = t.clearing || is_through t (Orders.side t.book id) price then begin
+      t.absent.(t.absences) <- id;
+      t.absences <- t.absences + 1
+    end
+  end
 
 let[@zero_alloc] add t m =
   let id = Decoder.order_id m in
@@ -154,11 +176,16 @@ let[@zero_alloc] count_through t side best =
     price := Depth.next d side !price
   done
 
-(* A reopening's print: every order through it has traded. *)
+let[@zero_alloc] forget_print t =
+  t.print <- -1;
+  t.through <- 0;
+  t.absences <- 0
+
+(* A reopening's print: every order through it should have traded. *)
 let[@zero_alloc] reopen t price =
+  forget_print t;
   t.print <- t.events;
   t.clearing <- price;
-  t.through <- 0;
   count_through t Bid (Depth.best_bid (Orders.depth t.book));
   count_through t Ask (Depth.best_ask (Orders.depth t.book))
 
@@ -183,8 +210,8 @@ let[@zero_alloc] close t h m ~adds id =
 
 (* An execution to be printed in bulk is a late piece of the reopening if its
    order was in it. Outside auctions the flag means nothing to us. *)
-let[@inline] is_late t m ~side ~shown ~price ~born =
-  in_bulk m && born <= t.print && price = t.clearing && (shown = price || is_through t side shown)
+let[@inline] is_late t m id ~side ~shown ~price ~born =
+  in_bulk m && price = t.clearing && (shown = price || is_through t side shown) && was_there t id born
 
 let[@zero_alloc] trade t m =
   let id = Decoder.order_id m and qty = Decoder.qty m in
@@ -198,7 +225,7 @@ let[@zero_alloc] trade t m =
   | Some h ->
       ignore (Hindsight.begin_event h : int);
       let maker = side of_book in
-      if is_late t m ~side:of_book ~shown ~price ~born then begin
+      if is_late t m id ~side:of_book ~shown ~price ~born then begin
         if price = shown && price mod t.tick = 0 then Hindsight.allotted h ~side:maker ~price:(price / t.tick) ~born
       end
       else traded t h maker ~price ~born:(if price = shown then born else 0);
@@ -243,8 +270,8 @@ let[@zero_alloc] apply t m =
           | 'U' -> replace t m
           | 'X' -> reduce t m
           | 'D' -> remove t m
-          | 'H' -> t.released <- Decoder.trading_state m = 'T'
-          | 'h' -> t.operating <- Decoder.halt_action m = 'T'
+          | 'H' -> t.released <- Decoder.trading_state m = 'T'; if not t.released then forget_print t
+          | 'h' -> t.operating <- Decoder.halt_action m = 'T'; if not t.operating then forget_print t
           | _ -> ());
          record t m);
     t.events <- t.events + 1;
