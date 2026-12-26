@@ -99,3 +99,6 @@ val clear_measures : measure -> unit
 val measure : measure -> t -> font:int -> string -> float
 (** The width of [s] in the font currently set on [c], which [font]
     names (a {!Paint} font slot). *)
+
+type layer = { surface : Surface.t; ctx : t }
+(** A widget surface and its 2D context. *)

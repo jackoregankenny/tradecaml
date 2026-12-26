@@ -1,0 +1,169 @@
+const assert = require("node:assert/strict");
+let next, drawing = false, observers = 0;
+globalThis.devicePixelRatio = 2;
+globalThis.requestAnimationFrame = f => { assert(!next); next = f };
+function frame(ms) {
+  const f = next;
+  next = null;
+  drawing = true;
+  try { f(ms) } finally { drawing = false }
+}
+
+class Recording {
+  calls = [];
+  stack = [];
+  fillRect(...args) { assert(drawing); this.calls.push(["rect", ...args, this.fillStyle]) }
+  save() { this.stack.push(this.bounds) }
+  restore() { this.bounds = this.stack.pop() }
+  beginPath() {}
+  rect(...bounds) { this.path = bounds }
+  clip() { this.bounds = this.path }
+  measureText(s) { return {width: [...s].length * 14} }
+  fillText(s, x, y) {
+    assert(drawing);
+    const [left, top, width, height] = this.bounds;
+    const w = this.measureText(s).width;
+    const start = x - (this.textAlign === "left" ? 0 : this.textAlign === "right" ? w : w / 2);
+    assert(start >= left && start + w <= left + width && y >= top && y < top + height);
+    this.calls.push(["text", s, x, y, this.fillStyle])
+  }
+  texts() { return this.calls.filter(c => c[0] === "text").map(c => c[1]) }
+  rows() { return [...new Set(this.calls.filter(c => c[0] === "rect" && c[4] > 1).map(c => c[2]))] }
+  reset() { assert.equal(this.stack.length, 0); this.calls.length = 0 }
+}
+
+class Element {
+  style = {};
+  attrs = {};
+  listeners = {};
+  children = Object.assign([], {item(i) { return this[i] }});
+  clientWidth = 350;
+  clientHeight = 105;
+  value = "";
+  constructor(tag) { this.tag = tag }
+  appendChild(node) { node.parent = this; this.children.push(node) }
+  remove() { this.parent.children.splice(this.parent.children.indexOf(this), 1) }
+  set textContent(s) { this.content = s; this.children.length = 0 }
+  get textContent() { return (this.content || "") + this.children.map(c => c.textContent).join("") }
+  setAttribute(k,v) { this.attrs[k] = v }
+  removeAttribute(k) { delete this.attrs[k] }
+  getContext() { return this.ctx = new Recording() }
+  getBoundingClientRect() { return {left:0, top:0} }
+  addEventListener(k,f) { this.listeners[k] = f }
+  removeEventListener(k,f) { assert.equal(f, this.listeners[k]); delete this.listeners[k] }
+  setPointerCapture() {}
+  scrollIntoView() {}
+  focus() { document.activeElement = this; this.fire("focus") }
+  fire(k, props) {
+    const e = {button:0, clientX:0, clientY:0, deltaX:0, deltaY:0, preventDefault(){}, ...props};
+    e.offsetX = e.clientX; e.offsetY = e.clientY;
+    (this.listeners[k] || this["on" + k])?.(e)
+  }
+  key(key, props) { this.fire("keydown", {key, ...props}) }
+}
+globalThis.ResizeObserver = class {
+  constructor(callback) { this.callback = callback }
+  observe(root) { this.root = root; root.resize = () => this.callback([{}]); observers++ }
+  disconnect() { delete this.root.resize; observers-- }
+};
+globalThis.document = Object.assign(new Element(), {body:new Element("body"), createElement: tag => new Element(tag)});
+// Exercise the real demo entry point in a fresh process for each theme.
+if (process.argv[2]) {
+  const theme = process.argv[2], nodes = {};
+  globalThis.location = {search: "?theme=" + theme};
+  document.documentElement = {dataset:{}};
+  document.getElementById = id => nodes[id] ??= new Element("div");
+  require("../../demo/widgets.bc.js");
+  for (const ms of [0,250,266,500,516]) frame(ms);
+  assert.equal(document.documentElement.dataset.theme, theme);
+  for (const id of ["depth","watch","tape"]) {
+    assert(nodes[id].children[0].children[0].ctx.texts().length > 0);
+  }
+  assert.match(nodes.time.textContent, /ms \/ frame/);
+  nodes.commands.fire("click"); frame(532);
+  assert.equal(document.activeElement.attrs.role, "combobox");
+  console.log("widgets: demo frames passed in", theme);
+  return;
+}
+require("./widgets_js.bc.js");
+const [ladder, table, palette] = document.body.children;
+const a = ladder.children[0].ctx, b = table.children[0].ctx;
+frame(0);
+assert.equal(ladder.children[0].width, 700);
+assert(b.texts().includes("Long…"));
+assert(b.texts().includes("60"));
+a.reset(); b.reset();
+idle(); frame(10);
+assert.deepEqual(a.calls, []); assert.deepEqual(b.calls, []);
+own(); edit(); frame(20);
+assert.deepEqual(a.rows(), [84]);
+assert.deepEqual(b.rows(), [84,168]);
+assert(b.texts().includes("61"));
+a.reset(); b.reset();
+frame(100); assert.deepEqual(b.calls, []);
+frame(321); assert.deepEqual(b.rows(), [84]); assert(!next);
+scaleBook(); frame(330);
+assert.deepEqual(a.rows(), [42,84,126,168]);
+a.reset();
+ladder.fire("wheel", {deltaY:21});
+ladder.fire("click", {clientX:70, clientY:70});
+assert.equal(clicked, 100);
+frame(340);
+ladder.fire("click", {clientX:270, clientY:70});
+assert.equal(clicked, -99);
+ladder.fire("dblclick", {clientX:175, clientY:70});
+frame(350);
+ladder.fire("click", {clientX:270, clientY:70});
+assert.equal(clicked, -100);
+a.reset();
+ladder.fire("pointermove", {clientY:30}); frame(351);
+assert.deepEqual(a.rows(), [42]);
+a.reset();
+ladder.fire("pointermove", {clientY:50}); frame(352);
+assert.deepEqual(a.rows(), [42,84]);
+a.reset(); b.reset(); light(); frame(353);
+assert.deepEqual(a.rows(), [0,42,84,126,168]);
+assert.deepEqual(b.rows(), [0,42,84,126,168]);
+follow(); append(); b.reset(); frame(360);
+assert(b.texts().includes("Z"));
+table.fire("wheel", {deltaY:-42}); frame(370);
+function drag(x, to, shiftKey=false) {
+  table.fire("pointerdown", {clientX:x});
+  table.fire("pointermove", {clientX:to});
+  table.fire("pointerup", {clientX:to, shiftKey});
+  table.fire("click", {clientX:to, shiftKey});
+  frame(380)
+}
+drag(70,70); drag(20,20,true); checkSort();
+drag(47,63); drag(20,90); checkMove();
+group(); frame(390);
+b.reset(); table.fire("click", {clientY:30}); frame(400);
+assert(b.texts().some(s => s.includes("▸")));
+table.focus(); table.key("ArrowDown"); frame(410);
+assert.match(table.style.outline, /solid/);
+document.key("k", {ctrlKey:true}); frame(420);
+const [input, list, message] = palette.children;
+assert.equal(document.activeElement, input);
+assert.equal(input.attrs.role, "combobox");
+assert.equal(input.attrs["aria-controls"], list.attrs.id);
+function type(line) { input.value = line; input.fire("input"); frame(430) }
+type("size x"); input.key("Enter"); frame(440);
+assert.match(message.textContent, /integer/);
+type("oo");
+assert.equal(list.attrs.role, "listbox");
+assert.equal(list.children[0].attrs.id, input.attrs["aria-activedescendant"]);
+assert.match(list.textContent, /F4/);
+assert(list.children[0].children[0].children.some(c => c.tag === "mark"));
+input.key("Enter"); frame(450);
+assert(ran); assert.equal(document.activeElement, table);
+document.key("k", {metaKey:true}); frame(460); input.key("Escape"); frame(470);
+assert.equal(document.activeElement, table);
+globalThis.devicePixelRatio = 1.25;
+ladder.resize(); table.resize(); frame(475);
+assert.equal(ladder.children[0].width, 438);
+assert.equal(table.children[0].height, 131);
+a.reset(); b.reset(); idle(); destroy(); frame(480);
+assert.equal(document.body.children.length, 0);
+assert.equal(observers, 0);
+assert(!document.listeners.keydown && !next && !a.calls.length && !b.calls.length);
+console.log("widgets: recording canvas and palette checks passed");

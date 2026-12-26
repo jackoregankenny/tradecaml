@@ -79,3 +79,13 @@ Each case measured 0.00010 words per frame including counter overhead.
 | 50 | 1,403.5 | 4,500.1 |
 | 100 | 1,646.1 | 5,039.5 |
 | 200 | 2,255.9 | 5,793.1 |
+
+## Grid geometry
+
+[Grid](grid.mli) shares the drawing and hit-test boundaries of the ladder
+and table. Rounded cumulative edges avoid drift at fractional scales.
+Keep one stamp per visible slot and update it with the entry, version and
+highlight flags. The caller handles changes that affect the whole grid,
+including the ladder bar scale. [Native properties](../../test/ui/test_grid.ml)
+compare picking with a linear scan, stamps with the last input, and UTF-8
+truncation with enumerating the prefixes.
