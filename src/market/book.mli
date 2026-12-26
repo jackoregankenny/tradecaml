@@ -22,7 +22,8 @@ val sync : t -> Bars.t -> unit
     tick redoes the last one, history in front costs its own columns. A price
     leaving the grid or at least {!cap} new bars rebuilds everything
     ({!epoch} changes). Smaller appends retire expired columns from the
-    visible range without releasing their backing storage. *)
+    visible range without releasing their backing storage. Missing closes
+    use the grid centre for depth and outlying closes use the nearest edge. *)
 
 val epoch : t -> int
 val changed : t -> int

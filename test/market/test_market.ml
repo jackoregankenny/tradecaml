@@ -332,3 +332,18 @@ let () =
     for i = 1 to 7 do peak := Float.max !peak (Book.depth book i r) done;
     assert (float_of_int (Char.code (Bytes.get bytes (off + r))) /. 255. = !peak)
   done
+
+let () =
+  let t = Book.create () and b = Bars.create () in
+  append b 0. 1.;
+  Book.sync t b;
+  Bars.tick b ~price:max_float ~volume:1.;
+  Bars.tick b ~price:(-.max_float) ~volume:1.;
+  Book.sync t b;
+  assert (Float.is_finite (Book.tick t) && Book.rows t > 1);
+  assert (Float.is_finite (Book.trade_price t 0 0));
+  let missing = Bars.create () in
+  append missing 0. nan;
+  Book.sync t missing;
+  assert (Book.rows t > 0);
+  ignore (Book.depth t 0 0 : float)
