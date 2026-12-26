@@ -4,4 +4,9 @@
  (name tradecaml_js)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web))
+ (libraries tradecaml tradecaml-web))
+
+(install
+ (package tradecaml-web)
+ (section share)
+ (files (tradecaml_js.bc.js as tradecaml.js)))

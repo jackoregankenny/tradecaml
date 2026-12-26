@@ -3,7 +3,9 @@
    (Neumaier): field k holds the sum and k + 1 the rounding error so far, so
    adding and then removing a large value gives back the small ones. A row's
    cached contribution sits at [r * slots + s] in [v] (its value) and [w]
-   (its weight), [nan] if none.
+   (its weight), [nan] if none. Rows and groups are reserved before
+   placement, slot arrays rebuilt together on configuration. All flat
+   offsets fit because the full products are checked before growth.
 
    The min or max a slot shows keeps how many rows hold it. When that falls to
    zero the extreme is vacated: still a bound, but maybe not attained. A
@@ -61,12 +63,17 @@ let[@inline always] resize a n =
   let n = Int.max 1 n in
   Grow.floats_keep a (Int.min n (Float.Array.length a)) n
 
+let[@inline always] check_size rows slots width =
+  if slots > 0 && rows > Sys.max_floatarray_length / width / slots then invalid_arg "Aggs: too many cells"
+
 let[@zero_alloc] size_rows t rows =
+  check_size rows t.slots 1;
   t.v <- resize t.v (rows * t.slots);
   t.w <- resize t.w (rows * t.slots);
   t.rows <- rows
 
 let[@zero_alloc] size_groups t groups =
+  check_size groups t.slots fields;
   t.acc <- resize t.acc (groups * t.slots * fields);
   t.last <- Grow.ints_keep t.last groups ~fill:(-1);
   t.churn <- Grow.ints_keep t.churn groups ~fill:0;
@@ -86,6 +93,9 @@ let extreme_of t c = match t.aggs.(c) with Some Min -> min | Some Max -> max | _
 let configure t aggs =
   let fits c = function None -> true | Some a -> Schema.agg_fits t.cols c a in
   Array.iteri (fun c a -> if not (fits c a) then invalid_arg ("Aggs.configure: " ^ t.cols.(c).name)) aggs;
+  let slots = Array.fold_left (fun n a -> if Option.is_some a then n + 1 else n) 0 aggs in
+  check_size t.rows slots 1;
+  check_size t.groups slots fields;
   Array.blit aggs 0 t.aggs 0 (Array.length aggs);
   let cs = Array.of_list (columns t) in
   Array.fill t.slot_of 0 (Array.length t.slot_of) (-1);
@@ -116,7 +126,7 @@ let[@zero_alloc] clear t g =
   Array.unsafe_set t.last g (-1);
   Array.unsafe_set t.churn g 0
 
-let[@inline always] read src f r = if f >= 0 then Source.num src f r else Float.nan
+let[@inline always] read src f r = if f >= 0 then Source.unsafe_num src f r else Float.nan
 
 let[@zero_alloc] [@inline] take t src r =
   for s = 0 to t.slots - 1 do
@@ -164,7 +174,11 @@ let[@zero_alloc] [@inline] remove t r g =
     let x = value_of t t.v r s and w = value_of t t.w r s and i = at t g s 0 in
     if x = x then begin
       sums t i x w (-1.);
-      if not (finite x) || (w = w && not (finite (w *. x))) then churn := poisoned;
+      (* A finite input can also leave an overflowed accumulator behind.
+         Subtraction cannot recover it. Rebuild on the next read. *)
+      if not (finite (get t (i + sum)))
+         || (w = w && (not (finite (get t (i + wsum))) || not (finite (get t (i + wv)))))
+      then churn := poisoned;
       let k = Array.unsafe_get t.extreme s in
       if k >= 0 && x = get t (i + k) then bump t (i + k + 1) (-1.)
     end

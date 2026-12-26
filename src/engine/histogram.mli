@@ -13,6 +13,8 @@ val out : unit -> out
 
 val compute : Series.t -> View.t -> View.rect -> group:int -> origin:int -> out -> unit
 
+(** @raise Invalid_argument unless [group] is a positive power of two. *)
+
 val rects : out -> Float.Array.t
 val length : out -> int
 (** Number of rectangles in {!rects}. *)

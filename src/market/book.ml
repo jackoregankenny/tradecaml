@@ -127,8 +127,11 @@ let level t k =
   end;
   t.levels.(k)
 
+(* reserve allocates a complete chunk of rows per entry. generate writes
+   [first,n) and reserves six trade fields per physical bar. Merges clamp
+   both children to the prepared level below. Public reads check both axes. *)
 (* Bytes and offset of entry [j] (a group number) of level [k]. *)
-let slot t k j =
+let[@inline always] slot t k j =
   let lv = t.levels.(k) in
   let e = j - lv.jbase in
   (lv.chunks.(e / chunk), (e mod chunk) * t.rows)
@@ -154,7 +157,13 @@ let reserve t lv j =
 
 (* ---- One column ---- *)
 
-let[@inline] row_of t p = int_of_float (Float.floor (p /. t.tick)) - t.row0
+(* Bound the midpoint before forming the scratch interval. All scratch
+   indices are then in [0,rows), and falloff distances in [0,band].
+   Missing closes use the centre, out-of-range ones the nearest edge. *)
+let[@inline] row_of t p =
+  let r = Float.floor (p /. t.tick) -. float_of_int t.row0 in
+  if Float.is_nan r then t.rows / 2
+  else if r < 0. then 0 else if r >= float_of_int t.rows then t.rows - 1 else int_of_float r
 
 let log_top = log1p 40.
 let band = 140
@@ -257,7 +266,9 @@ let generate t bars i =
   Column.reserve_raw t.trades base (base + (trades_per * 3));
   for m = 0 to trades_per - 1 do
     let u = rand w in
-    let p = cur.lo +. ((cur.hi -. cur.lo) *. rand w) in
+    let f = rand w in
+    let p = if cur.lo < 0. && cur.hi > 0. then ((1. -. f) *. cur.lo) +. (f *. cur.hi)
+      else cur.lo +. ((cur.hi -. cur.lo) *. f) in
     let size = if vol = vol then vol *. (0.03 +. (0.35 *. (u ** 4.))) else 0. in
     let buy = if rand w < 0.7 then up else not up in
     Column.raw_set t.trades (base + (3 * m)) p;
@@ -276,13 +287,22 @@ let rebuild t bars =
   t.n <- t.first;
   t.epoch <- t.epoch + 1;
   t.changed <- 0;
-  if n > 0 then begin
+  if n = 0 then t.rows <- 0
+  else begin
     Bars.price_range bars t.first n range;
-    let span = Float.max (range.hi -. range.lo) (Float.abs range.hi *. 0.01) in
-    t.tick <- Ticks.nice_step (span *. 1.6 /. float_of_int target_rows);
+    if not (Float.is_finite range.lo && Float.is_finite range.hi) then begin
+      range.lo <- 0.;
+      range.hi <- 0.
+    end;
+    (* Scale first so opposite finite extremes cannot overflow the span. *)
+    let size = float_of_int target_rows in
+    let span = Float.max ((range.hi /. size) -. (range.lo /. size)) (Float.abs range.hi *. 0.01 /. size) in
+    let tick = Ticks.nice_step (span *. 1.6) in
+    t.tick <- (if tick > 0. && Float.is_finite tick then tick else 1.);
     (* Room either side, so history loaded later usually still fits. *)
-    t.row0 <- int_of_float (Float.floor ((range.lo -. (0.75 *. span)) /. t.tick));
-    t.rows <- int_of_float (Float.ceil ((range.hi +. (0.75 *. span)) /. t.tick)) - t.row0 + 1;
+    let margin = 0.75 *. (span /. t.tick) *. size in
+    t.row0 <- int_of_float (Float.floor ((range.lo /. t.tick) -. margin));
+    t.rows <- int_of_float (Float.ceil ((range.hi /. t.tick) +. margin)) - t.row0 + 1;
     if Float.Array.length t.scratch < t.rows then t.scratch <- Float.Array.make (t.rows + 64) 0.
   end;
   t.levels <- [| new_level () |];
@@ -296,7 +316,8 @@ let fits t bars i j =
   i >= j
   || begin
        Bars.price_range bars i j range;
-       row_of t range.lo >= 0 && row_of t range.hi < t.rows
+       range.lo /. t.tick >= float_of_int t.row0
+       && range.hi /. t.tick < float_of_int (t.row0 + t.rows)
      end
 
 (* [k] older bars arrived in front: generate just their columns, from a
@@ -331,8 +352,12 @@ let sync t bars =
   if same && k > 0 && t.rows > 0 && e >= t.n + k - 1 && t.first = 0 && t.n + k <= cap && fits t bars 0 k
   then extend_front t bars k;
   (* Rows the new bars need: rebuild if they'd leave the grid. *)
-  let outside = t.n < n && t.rows > 0 && not (fits t bars (Int.max t.first (t.n - 1)) n) in
-  if (not same) || Bars.origin bars <> t.org || outside || t.rows = 0 || e < t.n - 1 then rebuild t bars
+  let outside =
+    same && t.rows > 0 && (t.n < n || e = t.n - 1)
+    && not (fits t bars (Int.max t.first (t.n - 1)) n)
+  in
+  if (not same) || Bars.origin bars <> t.org || outside || t.rows = 0 || e < t.n - 1 || n - t.n >= cap
+  then rebuild t bars
   else if e = t.n - 1 && t.n > t.first then begin
     (* The last bar changed: redo it from the checkpoint. *)
     t.n <- t.n - 1;
@@ -344,6 +369,16 @@ let sync t bars =
     generate t bars i;
     if i < t.changed then t.changed <- i
   done;
+  if n - t.first > cap then begin
+    (* Drop expired bars from the first partial group at every zoom.
+       Its new left edge also invalidates the renderer's cached column. *)
+    t.first <- n - cap;
+    t.front <- t.first + t.org;
+    Array.iteri
+      (fun k lv ->
+        if k > 0 then lv.va <- Int.max lv.va (((t.front - 1) asr k) + 1))
+      t.levels
+  end;
   t.n <- n;
   t.owner <- bars;
   t.ver <- Bars.version bars;
@@ -386,19 +421,29 @@ let rec ensure t k =
     end
   end
 
-let prepare t k = ensure t k
+let check_level k =
+  if k < 0 || k >= Sys.int_size - 1 then invalid_arg "Book: invalid level"
+
+let prepare t k =
+  check_level k;
+  if t.n = t.first then ignore (level t k : level) else ensure t k
 
 let entries t k =
+  check_level k;
   let lv = t.levels.(k) in
   (lv.va, lv.vb)
 
 let column t ~k ~j =
-  ensure t k;
+  prepare t k;
+  let lv = t.levels.(k) in
+  if j < lv.va || j >= lv.vb then invalid_arg "Book.column";
   slot t k j
 
 (* ---- Trades ---- *)
 
-let[@inline] trade_at t i m = ((i + t.org) * trades_per * 3) + (3 * m)
+let[@inline] trade_at t i m =
+  if i < t.first || i >= t.n || m < 0 || m >= trades_per then invalid_arg "Book: invalid print";
+  ((i + t.org) * trades_per * 3) + (3 * m)
 let trade_price t i m = Column.raw t.trades (trade_at t i m)
 let trade_size t i m = Column.raw t.trades (trade_at t i m + 1)
 let trade_buy t i m = Column.raw t.trades (trade_at t i m + 2) > 0.5

@@ -1,8 +1,8 @@
-# tradecaml.bonsai
+# tradecaml-bonsai
 
 Optional Bonsai component for the tradecaml chart. The core library, the web
-widget and the 72 KB (gzip) JS bundle never depend on Bonsai. This library is
-`(optional)`, so builds without Bonsai skip it.
+widget and the 72 KB (gzip) JS bundle never depend on Bonsai. Install `tradecaml-bonsai`
+to use the component.
 
 ```ocaml
 let component graph =
@@ -45,8 +45,8 @@ Everything is declared, and the chart applies only what changed:
 ## Toolchain
 
 Bonsai v0.18 (preview) on the project's OxCaml switch. `bonsai_web` is
-installed with the rest of the toolchain; see "Build and run" in the main
-README, including the `ppx_css` pin.
+installed with the rest of the toolchain; see the [build instructions](../docs/building.md)
+for the `ppx_css` pin.
 
 ## Build and run the example
 

@@ -111,7 +111,9 @@ type outcome = Fired of string | Pending | Unbound
 val feed : t -> scope:string list -> now:float -> chord -> outcome
 (** Add a key to the keys typed so far (dropped first if older than the
     timeout). [scope] is the active scope stack, innermost first; the
-    global scope is always searched last. The innermost scope with a
+    global scope is always searched last. The stack and modifiers are
+    taken anew for every chord. Repeated events count as separate presses.
+    A gap exactly equal to the timeout keeps the prefix. The innermost scope with a
     binding that equals or extends the typed keys decides: an exact match
     fires, a longer one waits. If no scope has one, the sequence ends as
     {!Unbound}, as in VS Code. Allocates the typed keys, a few words. *)
@@ -125,7 +127,8 @@ val cancel : t -> unit
 
 val bindings : t -> scope:string list -> binding list
 (** What is reachable with this scope stack active, inner scopes first: a
-    cheat sheet, or the keys to show beside a command. *)
+    cheat sheet, or the keys to show beside a command. Within a scope
+    the first exact binding wins and hides its extensions. *)
 
 val all : t -> binding list
 (** Every binding in every scope, with its {!origin}: for a settings
@@ -175,7 +178,9 @@ v}
     keys to an action that has no default ones. *)
 
 val override : t -> ?scope:string -> string -> seq list -> unit
-(** @raise Invalid_argument for a name or scope with whitespace. *)
+(** Pass an empty list to unbind.
+    @raise Invalid_argument for an empty name or sequence, whitespace
+    or [*] as a name or scope, or a scope beginning with [#] (a comment). *)
 
 val save : t -> string
 

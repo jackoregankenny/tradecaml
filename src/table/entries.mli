@@ -64,9 +64,15 @@ val iter_after : t -> int -> (int -> bool) -> unit
 
 val to_array : t -> int array
 
+val init_rows : t -> newest:bool -> int -> unit
+(** Populate a fresh table with all rows visible, in forward or reverse order. *)
+
 val load : t -> int array -> unit
 (** Replace the order with this one (the same or new entries); each entry
     keeps the visibility it last had. *)
+
+val recount_rows : t -> int array -> unit
+(** For entries consisting of rows [0..n-1] only, copy their visibility flags by row id. *)
 
 val recount : t -> (int -> bool) -> unit
 (** Re-mark every entry's visibility. *)

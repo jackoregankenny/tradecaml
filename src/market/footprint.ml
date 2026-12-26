@@ -34,18 +34,25 @@ let create () =
 let tick t = t.tick
 let row0 t = t.r0
 let rows t = t.rows
-let bid t k = Float.Array.get t.bid k
-let ask t k = Float.Array.get t.ask k
+let check t k = if k < 0 || k >= t.rows then invalid_arg "Footprint: invalid row"
+let bid t k = check t k; Float.Array.get t.bid k
+let ask t k = check t k; Float.Array.get t.ask k
 let recorded t = t.nrec
 
-let[@inline] row t x = int_of_float (Float.floor ((x /. t.tick) +. 1e-7))
+let[@inline] row t x =
+  let q = Float.floor ((x /. t.tick) +. 1e-7) in
+  if not (Float.abs q < float_of_int (max_int / 4)) then invalid_arg "Footprint: price outside grid";
+  int_of_float q
 
 let[@inline] hash a b =
   let x = ((a * 374761393) + (b * 668265263)) land 0x3fffffff in
   let x = ((x lxor (x lsr 13)) * 1274126177) land 0x3fffffff in
   float_of_int (x lxor (x lsr 16)) /. 1073741824.
 
-(* Output rows [0, n), cleared. *)
+(* Row differences and doubled capacities fit by the bound in row.
+   clear reserves [0,rows) on both sides. Every walk stays within
+   [rl,rh] by clamping both endpoints. A recorded cell has equal bid
+   and ask lengths and [0,nrec) is the populated prefix of cells. *)
 let[@zero_alloc] clear t n =
   if n > Float.Array.length t.bid then begin
     t.bid <- Grow.floats (2 * n);
@@ -79,10 +86,10 @@ let[@zero_alloc] walk t seed s a b =
 let[@inline] synth t ~seed ~o ~h ~l ~c ~volume =
   let rl = row t l in
   let rh = Int.max rl (row t h) in
-  clear t (rh - rl + 1);
-  t.r0 <- rl;
   let clamp r = Int.min rh (Int.max rl r) in
   let ro = clamp (row t o) and rc = clamp (row t c) in
+  clear t (rh - rl + 1);
+  t.r0 <- rl;
   let rising = c >= o in
   let e1 = if rising then rl else rh and e2 = if rising then rh else rl in
   visit t seed 0 ro rising;
@@ -101,10 +108,11 @@ let[@inline] synth t ~seed ~o ~h ~l ~c ~volume =
 
 (* Fold rows into rows of [m] ticks, in place: row k goes to a row <= k. *)
 let[@zero_alloc] merge_rows t m =
-  let r0 = t.r0 / m in
-  let n = ((t.r0 + t.rows - 1) / m) - r0 + 1 in
+  let group r = if r >= 0 then r / m else ((r + 1) / m) - 1 in
+  let r0 = group t.r0 in
+  let n = group (t.r0 + t.rows - 1) - r0 + 1 in
   for k = 0 to t.rows - 1 do
-    let j = ((t.r0 + k) / m) - r0 in
+    let j = group (t.r0 + k) - r0 in
     if j <> k then begin
       Float.Array.unsafe_set t.bid j (Float.Array.unsafe_get t.bid j +. Float.Array.unsafe_get t.bid k);
       Float.Array.unsafe_set t.ask j (Float.Array.unsafe_get t.ask j +. Float.Array.unsafe_get t.ask k);
@@ -115,9 +123,10 @@ let[@zero_alloc] merge_rows t m =
   t.r0 <- r0;
   t.rows <- n
 
-let[@inline] seed b i = int_of_float (Bars.time b i) land 0x3fffffff
+let[@inline] seed b i = int_of_float (Float.rem (Bars.time b i) 1073741824.) land 0x3fffffff
 
 let[@zero_alloc] fill t b i ~merge =
+  if merge <= 0 || i < 0 || i >= Bars.length b then invalid_arg "Footprint.fill";
   let k = i + Bars.origin b - t.p0 in
   if k >= 0 && k < t.nrec then begin
     let c = Array.unsafe_get t.cells k in
@@ -137,6 +146,7 @@ let[@zero_alloc] fill t b i ~merge =
 
 let reset t b =
   t.owner <- b;
+  t.up <- true;
   t.nrec <- 0;
   t.cells <- [||];
   t.last_p <- min_int;

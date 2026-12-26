@@ -1,0 +1,12 @@
+(executable
+ (name test_ta)
+ (modes exe byte js)
+ (libraries ta market colstore))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:test_ta.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:test_ta.bc.js})))

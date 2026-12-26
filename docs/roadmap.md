@@ -671,7 +671,7 @@ source you own.
 
 ## Phase 5: `feed`, `sim`, `vol`
 
-Unchanged in order from the [README](../README.md#roadmap-beyond-charting).
+In this order, each feeding the next.
 What phases 1 and 2 change is that each one lands with views ready for it.
 
 **`feed`** (native).

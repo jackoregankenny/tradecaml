@@ -1,0 +1,12 @@
+(executable
+ (name check_colstore)
+ (modes exe js byte)
+ (libraries tradecaml.colstore))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:check_colstore.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:check_colstore.bc.js})))

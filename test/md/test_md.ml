@@ -288,7 +288,9 @@ let prepend_matches =
       let newer = List.map (fun x -> x +. last) newer in
       let o = tape_of older and t = tape_of newer in
       let want = contents o @ contents t and v = Trades.version t in
+      assert (Trades.origin t = 0);
       Trades.prepend t o;
+      assert (Trades.origin t = - List.length older);
       same (contents t) want
       && (Trades.length o = 0 || Trades.version t > v)
       && Trades.lower_bound t (Float_u.of_float last) <= List.length older)
@@ -300,7 +302,7 @@ let tape_rejects =
       raises (append t 1.5) && raises (append t Float.nan) && raises (append empty Float.nan)
       && raises (fun () -> Trades.prepend t late)
       && raises (fun () -> Trades.prepend t t)
-      && Trades.length t = 2 && Trades.length empty = 0)
+      && Trades.length t = 2 && Trades.origin t = 0 && Trades.length empty = 0)
 
 (* ---- Instrument ---- *)
 
@@ -338,7 +340,36 @@ let instrument_rejects =
         [ Float.nan; Float.infinity; Float.neg_infinity; 1e300; -1e300 ]
       && raises (fun () -> ignore (Instrument.make ~symbol:"X" ~tick:Float.nan ())))
 
+let check name = QCheck.Test.make ~count:1 ~name QCheck.unit
+
+let depth_limits =
+  check "depth: next from outside the tick range includes the boundary" (fun () ->
+      let d = Depth.create () and p = max_int lsr 2 in
+      Depth.set d ~side:Bid ~price:p ~size:1;
+      Depth.set d ~side:Ask ~price:(-p) ~size:1;
+      Depth.next d Bid max_int = p && Depth.next d Ask min_int = -p)
+
+let depth_sum =
+  check "depth: cum is exact through max_int and rejects overflow" (fun () ->
+      let d = Depth.create () in
+      Depth.set d ~side:Bid ~price:2 ~size:(max_int - 1);
+      Depth.set d ~side:Bid ~price:1 ~size:1;
+      let exact = Depth.cum d Bid 2 = max_int in
+      Depth.set d ~side:Bid ~price:1 ~size:2;
+      exact && raises (fun () -> ignore (Depth.cum d Bid 2)))
+
+let trade_query =
+  check "trades: reject a NaN search key" (fun () ->
+      let t = tape_of [ 1.; 2. ] in
+      raises (fun () -> ignore (Trades.lower_bound t (Float_u.of_float Float.nan))))
+
+let tick_precision =
+  check "instrument: small and large fractional ticks keep their decimals" (fun () ->
+      let decimals tick = (Instrument.make ~symbol:"X" ~tick ()).decimals in
+      decimals 1e-12 = 12 && decimals 1e-9 = 9 && decimals 1_000_000_000.25 = 2)
+
 let () =
   QCheck_base_runner.run_tests_main
-    [ depth_matches; depth_walk; depth_edge; depth_drift; depth_far; depth_rejects; lower_bound_matches; prepend_matches; tape_rejects;
+    [ depth_limits; depth_sum; trade_query; tick_precision; depth_matches; depth_walk; depth_edge; depth_drift; depth_far;
+      depth_rejects; lower_bound_matches; prepend_matches; tape_rejects;
       instrument_round_trip; instrument_decimals; instrument_rejects ]

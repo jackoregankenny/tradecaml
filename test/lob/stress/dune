@@ -1,0 +1,20 @@
+; Compile the source privately, without its .mli, so the checker can inspect links.
+(rule
+ (target checked.ml)
+ (deps checks.inc ../../../src/lob/lob.ml)
+ (action (with-stdout-to %{target} (cat %{deps}))))
+
+(executable
+ (name stress)
+ (libraries colstore))
+
+; Random steps against a model, then hard limits at a small size, then two
+; growths that run out of memory.
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (run %{exe:stress.exe})
+   (run %{exe:stress.exe} capacity)
+   (run %{exe:stress.exe} fault)
+   (run %{exe:stress.exe} bounds))))

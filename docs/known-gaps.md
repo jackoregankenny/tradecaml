@@ -13,8 +13,9 @@ What's missing or approximate, so nothing here oversells itself.
 - Recursive indicators (EMA, RSI, MACD) keep old values once they're within
   1e-10 of what a recompute from the new first bar gives, so after a backfill
   they can differ from a full recompute by about that much.
-- Feeds have no symbol search UI, no error or retry handling, and no
-  exchange-session awareness: a feed's times are taken as they come.
+- Chart feeds have no symbol search UI, no error or retry handling, and no
+  exchange-session awareness. `md` has a reconnecting `Session` and `cal` has
+  exchange calendars, but the chart doesn't use either yet.
 - The baseline level sits at 50% of the pane and can't be dragged yet. Line
   styles have no crosshair dot on the close.
 - Drawings have one style: no colours, widths, text or alerts yet. There is no
@@ -25,9 +26,9 @@ What's missing or approximate, so nothing here oversells itself.
 - Merged candle levels add ~45 MB per million bars, on top of the bars' own ~58 MB.
 - The comparison with Lightweight Charts runs in one browser (Chromium) on one
   machine. There's no Safari or Firefox run, and none on a 60 Hz display.
-- No exchange calendars. The bar axis closes whatever gaps the bar times have,
-  but there's no session shading or holiday knowledge.
-- UTC only. No time zone support yet.
+- The chart has no session shading or holiday knowledge. Its bar axis closes
+  whatever gaps the bar times have.
+- The chart shows UTC only.
 - Multi-chart layouts are fixed grids: the splits between charts can't be
   dragged, and there's no layout or linking toolbar (both are API only). A
   linked crosshair shows the time only, not the hovered chart's price.

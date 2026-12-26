@@ -1,6 +1,6 @@
 (** Columnar OHLCV bars with O(log n) range extrema.
 
-    Times are seconds since the Unix epoch and must strictly increase. They
+    Times are finite seconds since the Unix epoch and must strictly increase. They
     label the bars but don't position them: a candle chart places bar [i] at
     x = [i], so session gaps (nights, weekends, holidays) take no space. *)
 
@@ -25,7 +25,7 @@ val version : t -> int
 val min_edit_since : t -> int -> int
 (** Lowest index appended or edited after version [v], as an index now:
     [max_int] when no existing bar changed, [0] when more than 64 mutations
-    happened. {!prepend} edits no existing bar and isn't reported: compare
+    happened or the version is outside the retained history. {!prepend} edits no existing bar and isn't reported: compare
     {!origin}. *)
 
 val origin : t -> int
@@ -45,7 +45,7 @@ val last_close : t -> float
 
 val append :
   t -> time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
-(** @raise Invalid_argument if [time] isn't after the last bar's. *)
+(** @raise Invalid_argument if [time] isn't finite or isn't after the last bar's. *)
 
 val set :
   t -> int -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
@@ -61,7 +61,8 @@ val tick : t -> price:float -> volume:float -> unit
     extend to it, volume accumulates. *)
 
 val price_range : t -> int -> int -> Pyramid.range -> unit
-(** Lowest low and highest high over indices [\[i, j)]. *)
+(** Lowest low and highest high over indices [\[i, j)], clipped to the bars.
+    Empty ranges give [infinity, neg_infinity], as for [volume_range]. *)
 
 val volume_range : t -> int -> int -> Pyramid.range -> unit
 

@@ -35,7 +35,7 @@
     sorts with [Array.stable_sort]); recomputing a {e stale} group (O(group),
     on its next read: after its min, max or last row leaves with nothing as
     extreme replacing it, after more removals than it has rows, or after
-    an infinite value leaves); text.
+    a removal leaves a non-finite sum); text.
 
     {2 Limits}
 
@@ -51,11 +51,13 @@ type order =
 
 val create : ?order:order -> ?block:int -> Schema.column array -> Source.t -> t
 (** Places the source's rows. [block] (default 64, at least 4) is the
-    entries per block; tests make it small.
+    entries per block. The initial pool of eight blocks must fit in
+    [Sys.max_array_length] entries.
     @raise Invalid_argument for a column that doesn't fit the source
-    ({!Schema.check}) or two columns with one name. *)
+    ({!Schema.check}), two columns with one name or an invalid block size. *)
 
 val columns : t -> Schema.column array
+(** A fresh copy of the schema, O(columns). *)
 
 (** {2 Source changes} *)
 
@@ -65,19 +67,26 @@ val appended : t -> unit
 val changed : t -> int -> unit
 (** A row's values changed: re-place it. Call it after changing one row and
     before changing the next (a moved row not yet re-placed can mislead the
-    search); use {!refresh} for bulk changes. *)
+    search); use {!refresh} for bulk changes. Unplaced rows are ignored. *)
 
 val set_num : t -> row:int -> col:int -> float# -> unit
 (** Write a cell through the table: the source is written and the row is
     re-placed if the column takes part in a filter, the order or an
     aggregate. Writing the value the cell holds does nothing. The float is
     unboxed ([Float_u.of_float]) so the call allocates nothing.
-    @raise Invalid_argument for a text column. *)
+    @raise Invalid_argument for a text column or an unknown source row or column. *)
 
 val set_text : t -> row:int -> col:int -> string -> unit
+(** As {!set_num}, for a text column. *)
 
 val refresh : t -> unit
 (** Rebuild from the source, O(n log n). Groups come back expanded. *)
+
+val sync : t -> first_edit:int -> unit
+(** Catch up with a source whose rows from [first_edit] on are new or
+    changed ([max_int]: no edits), as studies such as [Micro.Sweeps]
+    report. Costs {!changed} and {!appended} when only the last row and
+    what follows it moved, the usual live case, and {!refresh} otherwise. *)
 
 (** {2 The view} *)
 
@@ -93,7 +102,7 @@ val view : t -> view
 
 val set_view : t -> view -> unit
 (** Replace the whole view, with one rebuild. Groups come back expanded.
-    @raise Invalid_argument as the setters below do. *)
+    @raise Invalid_argument as the setters below do, leaving the view unchanged. *)
 
 val set_filter : t -> col:int -> Schema.pred option -> unit
 (** @raise Invalid_argument for a predicate that doesn't fit the column. *)
@@ -103,17 +112,20 @@ val set_search : t -> string -> unit
     the text columns. [""] for none. *)
 
 val set_sort : t -> (int * Schema.dir) list -> unit
-(** Columns by priority. Stable: ties keep source order (reversed
+(** Columns by priority. Unknown columns are skipped. Stable: ties keep source order (reversed
     newest-first). [nan] and [""] sort last either way. *)
 
 val set_group : t -> int list -> unit
 (** Group by these columns, outermost first. Groups are ordered by key,
     ascending unless the sort names the column; a header precedes its rows.
-    Groups come back expanded, with new ids ({!group_epoch}). *)
+    Unknown columns are skipped. Groups come back expanded, with new ids ({!group_epoch}). *)
 
 val set_agg : t -> col:int -> Schema.agg option -> unit
 (** The aggregate shown for a column in headers and the totals, over the
-    rows that pass the filters; [nan] values are skipped.
+    rows that pass the filters. [Count] counts rows, [Last] uses the
+    newest passing row even if missing, other aggregates skip [nan].
+    A weighted mean with zero total weight is [nan]. Sums and products
+    may overflow even for finite values.
     @raise Invalid_argument if it doesn't fit ({!Schema.agg_fits}). *)
 
 (** {2 Visible rows}
@@ -130,10 +142,11 @@ val row : t -> int -> int
 
 val window : t -> top:int -> int array -> int
 (** [window t ~top buf]: the entries from visible position [top] into
-    [buf], as many as fit; returns how many. The renderer's read. *)
+    [buf], as many as fit; returns how many. Returns zero past the end.
+    @raise Invalid_argument for a negative [top]. *)
 
 val find : t -> int -> int
-(** An entry's visible position, -1 if hidden. *)
+(** An entry's visible position, -1 if hidden or unknown. *)
 
 val version_of : t -> int -> int
 (** Changes whenever what an entry shows changes: a row's values, a
@@ -146,7 +159,9 @@ val version_of : t -> int -> int
 
 (** {2 Groups}
 
-    Group 0 is the whole table: its aggregates are the totals. *)
+    Group 0 is the whole table: its aggregates are the totals.
+    Level, parent and key queries raise [Invalid_argument] for unknown
+    groups. The totals have parent -1 and no key (also [Invalid_argument]). *)
 
 val group_level : t -> int -> int
 (** 1 for the outermost level, 0 for the totals. *)
@@ -162,16 +177,20 @@ val agg_value : t -> group:int -> col:int -> float
 
 val collapsed : t -> int -> bool
 val set_collapsed : t -> int -> bool -> unit
+(** The totals and unknown groups are never collapsed. Setting them has no effect. *)
 
 (** {2 Viewport} *)
 
 val set_viewport : t -> top:int -> height:int -> unit
-(** The rows on screen; stops following. *)
+(** The rows on screen. Stops following, clamps [top] to a visible
+    position (0 if empty) and negative [height] to zero. *)
 
 val set_follow : t -> bool -> unit
 (** Keep the newest rows in view as rows arrive. When not following, rows
     arriving or leaving above the screen move {!top}, so the rows on screen
-    stay put. *)
+    stay put. On edits a scrolled viewport tracks its first entry while
+    visible, otherwise it keeps its position clamped to the remaining rows.
+    Disabling follow when already stopped has no effect. *)
 
 val top : t -> int
 
@@ -180,4 +199,5 @@ val top : t -> int
 val cell_text : ?plain:bool -> t -> int -> int -> string
 (** [cell_text t entry col], formatted by the column's kind ([plain]: no
     thousands separators). A header shows its key in its level's column
-    and aggregates in aggregated ones. *)
+    and aggregates in aggregated ones.
+    @raise Invalid_argument for an unknown source row, group or column. *)

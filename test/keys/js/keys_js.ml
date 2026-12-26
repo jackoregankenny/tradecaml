@@ -39,4 +39,18 @@ let () =
   let t0 = Sys.time () in
   String.iteri (fun i _ -> ignore (Command.search r (String.sub "open chart 12" 0 (i + 1)))) "open chart 12";
   print_endline ("search 3k commands, 13 keystrokes: " ^ ms t0 ^ " ms");
-  if !fails > 0 then exit 1 else print_endline "keys in js: all checks passed"
+  if !fails > 0 then exit 1;
+
+  let f = Fuzzy.create () in
+  let same = String.make 65536 'a' in
+  Fuzzy.set_query f same;
+  (* The full matrix would have 2^32 cells. A prefix needs none. *)
+  assert (Fuzzy.score f same = 24 * String.length same + 32);
+  assert ((Fuzzy.positions f).(65535) = 65535);
+  assert (match Fuzzy.score f ("b" ^ same) with
+    | exception Invalid_argument reason -> String.equal reason "Fuzzy.score: matrix too large"
+    | _ -> false);
+  Fuzzy.set_query f "ab";
+  let top = Fuzzy.top f ~k:max_int [| "a-b"; "ab"; "AB"; "x" |] in
+  assert (match top with [| 1; 2; 0 |] -> true | _ -> false);
+  print_endline "keys in js: all checks passed"

@@ -1,0 +1,8 @@
+; Time zones and exchange calendars: zones as transition tables built from
+; rules or supplied lists, calendars as weekly sessions plus holidays.
+(library
+ (name cal)
+ (public_name tradecaml.cal)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70))
+ (private_modules frozen)
+ (libraries stdlib_upstream_compatible))

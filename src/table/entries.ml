@@ -2,7 +2,11 @@
    them) and [vis] (its visible count). [order] lists the live blocks in
    sequence and [bidx] inverts it; [fen] is a 1-based Fenwick tree over
    [vis] in order. [rw]/[gw] give a row's / header's block (-1 absent) and
-   [rv]/[gv] its visibility (0/1). *)
+   [rv]/[gv] its visibility (0/1). Live ids are reserved before insertion.
+   A nonnegative location means the entry occurs exactly once in that
+   block, so index_in stops within cnt. Fenwick descent starts only at a
+   rank below total and ends at a rank below the selected block's vis.
+   Block storage is checked before multiplying, so packed positions fit. *)
 
 type t = {
   cap : int;
@@ -25,7 +29,8 @@ type t = {
 }
 
 let create ~block:cap =
-  if cap < 4 then invalid_arg "Entries.create: blocks of fewer than 4";
+  let initial = Grow.next ~have:0 ~need:1 in
+  if cap < 4 || cap > Sys.max_array_length / initial then invalid_arg "Entries.create: invalid block size";
   { cap; items = [||]; cnt = [||]; vis = [||]; order = [||]; bidx = [||]; fen = [| 0 |]; free = [||]; nb = 0;
     nfree = 0; nids = 0; len = 0; total = 0; rw = [||]; rv = [||]; gw = [||]; gv = [||] }
 
@@ -52,6 +57,7 @@ let[@zero_alloc] [@inline never] grow_ids t rows groups =
 
 let[@zero_alloc] [@inline never] grow_blocks t =
   let n = next t.cnt (t.nids + 1) in
+  if n > Sys.max_array_length / t.cap then invalid_arg "Entries: too many blocks";
   t.items <- keep t.items (n * t.cap) 0;
   t.cnt <- keep t.cnt n 0;
   t.vis <- keep t.vis n 0;
@@ -317,10 +323,10 @@ let forget t =
   t.nids <- 0;
   t.len <- 0
 
-(* Append to the last block, opening one when it is three-quarters full so
-   the first updates after a load rarely split. *)
-let push t e =
-  if t.nb = 0 || block_length t (t.nb - 1) >= t.cap * 3 / 4 then begin
+(* Append in display order. The caller reserves ids and chooses a fill
+   limit in [1,cap], so the last block always has room after opening. *)
+let push t limit e =
+  if t.nb = 0 || block_length t (t.nb - 1) >= limit then begin
     let b = new_block t in
     t.cnt.(b) <- 0;
     link t t.nb b
@@ -331,11 +337,29 @@ let push t e =
   set_where t e b;
   t.len <- t.len + 1
 
+(* A fresh table starts in source order (or its reverse) with every row
+   visible. Pack full blocks as for incremental appends, build the tree once. *)
+let[@zero_alloc] init_rows t ~newest n =
+  reserve t ~rows:n ~groups:0;
+  for i = 0 to n - 1 do
+    let r = if newest then n - 1 - i else i in
+    push t t.cap r;
+    set_vis_of t r 1
+  done;
+  tally t
+
 let load t es =
   let most f = Array.fold_left (fun m e -> Int.max m (f e)) 0 es in
   reserve t ~rows:(most (fun e -> e + 1)) ~groups:(most (fun e -> -e));
   forget t;
-  Array.iter (push t) es;
+  (* Leave slack for updates after sorting. *)
+  Array.iter (push t (t.cap * 3 / 4)) es;
+  tally t
+
+(* Without groups there are no headers or collapsed ancestors. Both
+   arrays are indexed by row id, independent of the current sort order. *)
+let[@zero_alloc] recount_rows t pass =
+  Grow.blit_ints pass 0 t.rv 0 t.len;
   tally t
 
 (* Direct loops, not [iter]: this runs over every row on each filter change. *)
