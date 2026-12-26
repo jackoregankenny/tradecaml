@@ -8,18 +8,13 @@
  (name stress)
  (libraries colstore))
 
+; Random steps against a model, then hard limits at a small size, then two
+; growths that run out of memory.
 (rule
- (alias stress)
- (action (run %{exe:stress.exe})))
-
-(rule
- (alias fault)
- (action (run %{exe:stress.exe} fault)))
-
-(rule
- (alias bounds)
- (action (run %{exe:stress.exe} bounds)))
-
-(rule
- (alias capacity)
- (action (run %{exe:stress.exe} capacity)))
+ (alias runtest)
+ (action
+  (progn
+   (run %{exe:stress.exe})
+   (run %{exe:stress.exe} capacity)
+   (run %{exe:stress.exe} fault)
+   (run %{exe:stress.exe} bounds))))
