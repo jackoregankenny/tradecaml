@@ -49,6 +49,7 @@ let () =
 | `Trades` | Time, price, size and side (`Buy`, `Sell`, `Unknown`) per trade | Four chunked [`Column`](../colstore/column.mli)s, like `Bars`: appending never copies, `prepend` puts history in front at the cost of the new trades only. `origin` falls by the number prepended. Times never decrease, but may repeat; a NaN time is rejected. `lower_bound` is a binary search taking a `float#`. |
 | `Depth` | Size at each price, both sides, in ticks and lots | One power-of-two ring of ints per side, indexed by `price land mask`, written once for both sides with a direction (-1 for bids, +1 for asks). An update is one store; a price drifting within the ring allocates nothing. The best is kept on every change and found by scanning outwards when it empties. `next` walks levels in order. `changed_lo`/`changed_hi ~since:v` give the prices changed after version `v`, from a 64-entry log, so any number of readers each repaint only their own changes. |
 | [`Resync`](resync.mli) | Snapshot and diff sequencing | Apply absolute sizes in place. Buffer a contiguous chain in fixed arrays while waiting for a snapshot. |
+| [`Session`](session.mli) | One instrument over a fallible connection | Own a `Resync`, watch stream activity and supervise snapshot requests and retries. |
 | [`Retry`](retry.mli) | Reconnect policy in seconds | Multiply the base delay by the growth factor for each attempt, cap it, then subtract a random fraction. |
 
 `Depth` bounds its memory with `max_span` (default 65,536 ticks): a side
@@ -95,14 +96,60 @@ documentation in December 2026:
 | [OKX incremental books](https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-order-book-channel) | 1. Start from the channel snapshot (prevSeqId = −1). 2. Verify predecessor equality before every update. Ignore matching empty repeats. Map 10→15 to [11,15] with absolute sizes. 3. Restart on a mismatch. For a linked maintenance decrease such as 15→3, reset and resubscribe or use strictly growing local ordinals throughout. A raw decrease would look late. The documented checksum for books is deprecated. |
 | [Kraken v2 book](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/book) and [checksum guide](https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2) | 1. Take the subscribed image. 2. Stage updates in wire order, including repeated prices, truncate to subscribed depth and preserve decimal precision. 3. Verify the top-ten CRC32 before display, resubscribe on mismatch. No sequence range exists. Synthetic counters cannot detect omissions, and CRC does not certify deeper levels. A separate validator and explicit removals for truncated rows are needed. |
 
-## Reconnecting
+## Keeping one instrument live
 
-The adapter owns the network, clock, timers and retries for lost snapshot
-responses. Start at attempt 0 and check `Retry.give_up` before scheduling.
-Pass a uniform sample in [0, 1] to `Retry.delay` for seconds to wait or
-`Retry.at` for a deadline. The default starts at 0.5 seconds, doubles
-up to 30 seconds and removes up to half the delay as jitter. A limit of
-`max_int` permits unlimited retries.
+[`Session`](session.mli) takes a clock, a venue, a book and a tape.
+Run it on one event loop. In the [example](../../examples/session_example.ml)
+the connection opens synchronously and delivers the image in the stream.
+
+```ocaml
+  let depth = Depth.create () and tape = Trades.create () in
+  let session = Session.create clock { connect; snapshot = None } ~depth ~tape in
+  Session.start session;
+  assert (Session.status session = Live && Depth.best_bid depth = 100);
+  Session.stop session;
+  assert (Session.status session = Stopped && Trades.length tape = 1)
+```
+
+Read the book **only in `Live`**, between messages. The session can write
+in place during a decoder. `on_status` reports transitions. Use the book
+and tape versions for changes within a state. The tape survives retries
+and stops. The adapter owns trade ordering, duplicates and gaps.
+
+- Start goes from `Stopped` or `Failed` to `Connecting`. On open,
+  `Syncing` waits for a complete image and replay. A gap hides the book
+  again. With `snapshot = Some request` one request runs at a time.
+  An image too old to join the buffer is retried with backoff. The
+  **whole** wait for sync has one deadline (10 seconds by default),
+  even with heartbeats or repeated inadequate images. Failure or timeout
+  closes the link. Streamed images have the same deadline.
+- The [spot adapter](../../test/md/binance_spot.ml) saves the buffered
+  ranges to check the initial bridge. The [incremental channel
+  adapter](../../test/md/okx_books.ml) checks predecessor ids even for
+  empty repeats. Both take parsed fields and small ids, as in the
+  [offline fixtures](../../test/md/test_session.ml).
+- Book messages, trades and heartbeats refresh the stream clock. A
+  separate snapshot reply cannot. After `stale_after` (default 15 seconds)
+  of silence, show `Stale`. Another such interval forces a reconnect.
+  This detects a silent transport. It cannot detect a stalled book channel
+  if trades keep arriving on that connection.
+- A close or decoder exception invalidates the link before cleanup.
+  `Waiting` gives the reason and retry time in clock seconds. The default
+  starts at 0.5 seconds, doubles up to 30 seconds and removes up to half
+  the delay as jitter. Only stream activity after a full `stale_after`
+  interval continuously live resets the retry count. A finite retry
+  budget can end in `Failed`.
+- Stop cancels everything. Start again for a new subscription. Nested
+  callbacks run in order after the current event, so even a synchronous
+  close waits for the disconnect handle. Stop disqualifies the old link
+  immediately. A decoder already running finishes before a restart.
+
+Session work per message is O(1) plus decoding, book updates, replay and
+observer work. Dispatch closures, captured decoder arguments and boxed
+clock values can allocate. Only nested events need queue cells. An alarm
+checks the moving silence deadline without installing a timer per message.
+Connections, requests, timers and failure reports allocate separately.
+The allocation guarantees below apply to the underlying data operations.
 
 ## OxCaml here
 
@@ -115,6 +162,7 @@ up to 30 seconds and removes up to half the delay as jitter. A limit of
 ## Tested and measured
 
 - Run `scripts/build.sh @test/md/runtest @test/md/js/js` for native checks and the 32-bit Node run with a bundle guard.
+- [Session tests](../../test/md/test_session.ml) drive 4,000 deterministic schedules in both native code and Node. They compare live books with full venue history, deliver cancelled callbacks, check resource ownership and bound recovery after delivery resumes.
 - [Resync tests](../../test/md/test_resync.ml) compare each published book with persistent venue maps over 500 streams. The channel drops, duplicates, reorders and truncates messages and disconnects. One clean diff followed by a requested current snapshot must recover the latest book.
 - [Retry tests](../../test/md/test_retry.ml) compare random policies with repeated multiplication and probe non-finite inputs, tiny bases and extreme attempts.
 - [Depth, Trades and Instrument tests](../../test/md/test_md.ml)
