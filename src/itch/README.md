@@ -95,11 +95,11 @@ by checking `Hindsight` against real orders:
   quote on another exchange, though the feed gives no reason.
 - **A halted stock's book can be crossed.** Orders rest without trading, and
   nothing placed then is marketable. A reopening comes as some of the auction's
-  executions, its print, the trading action, and then the other executions, up
-  to a millisecond later with new orders among them. Until they are in, the
-  book shows orders already sold. Every order priced through the print must
-  have been, so trading resumes with the first ordinary message to find none
-  left. Late reports fill nothing placed after the print.
+  executions, its print, the trading action, and then the other executions, a
+  millisecond or so later with new orders among them. Until they are in, the
+  book shows orders already sold. Those priced through the print should all go,
+  so trading resumes with the first ordinary message to find none of them left.
+  Late reports fill nothing placed after the print.
 
 Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA through 30 December 2019.
 
@@ -115,9 +115,10 @@ What it cannot know:
 - **Orders at exactly the auction's price.** Some trade in it and some don't.
   If trading resumes before one is reported taken, it looks available. That
   happened to no order in the reopenings checked below.
-- **The instant of resuming.** An order waiting through a halt meets the book
-  at the first ordinary message, not at the trading action, and misses what
-  that message removes.
+- **When trading is back.** An order waiting through a halt meets the book at
+  the first ordinary message, not at the trading action, and misses what that
+  message removes. An order priced through the print that the auction left over
+  holds trading up until it goes. Part of an MBOT order did, for three messages.
 - **Hidden trades (P)** name no side, so they are left out. A fill inside the
   spread can be missed.
 - **Reused numbers.** Nasdaq promises a new number for every order each day.
@@ -138,11 +139,13 @@ levels against summed live orders. The sample ends before regular hours.
 halts and reopenings, and on the real sample. Both compare `Hindsight` with
 [a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
 library's books. It does share the rules above, so reopenings are also checked
-[without them](../../test/itch/auction.ml), knowing the whole day. Wherever in
-the halt it was placed, an order better than the printed price must fill by the
-print and a worse one must not. From then to the last late report, no order may
-fill without an ordinary trade, or an opposite order the auction did not take,
-to account for it. All 24 reopenings on 30 December 2019, in 12 stocks, pass.
+[against the outcome](../../test/itch/auction.ml), knowing the whole day.
+Wherever in the halt it was placed, an order better than the printed price must
+fill by the print and a worse one must not. From then to the last late report,
+no order may fill without an ordinary trade, or an opposite order the auction
+did not take, to account for it. After that an order must be marketable exactly
+when one opposite would meet it. All 24 reopenings on 30 December 2019, in 12
+stocks, pass.
 
 To repeat the whole-day checks, download the day (3.5 GB) and cut out some
 stocks:

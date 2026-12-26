@@ -180,7 +180,13 @@ let epoch () =
       H.touch h ~bid ~ask:102;
       M.append t ~time ~bid ~ask:102) [ 0., 100; 32768., 98 ];
   M.by_distance t ~start:0. ~stop:1e-12 ~side:Buy ~patience:32768. ~dst:s;
-  assert (M.share s.(0) = 1. && M.mean_wait s.(0) = 32768.)
+  assert (M.share s.(0) = 1. && M.mean_wait s.(0) = 32768.);
+  (* The first placement patient enough is u, far below the spacing of floats
+     at the fill. *)
+  let u = 2. ** -38. in
+  List.iter (fun (a, b, want) ->
+      M.by_distance t ~start:(a *. u) ~stop:(b *. u) ~side:Buy ~patience:(32768. -. u) ~dst:s;
+      assert (M.share s.(0) = want)) [ 0.5, 0.75, 0.; 0.25, 1.25, 0.25; 0.5, 1.5, 0.5; 1., 2., 1. ]
 
 let () =
   edges ();

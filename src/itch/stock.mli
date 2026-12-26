@@ -53,7 +53,9 @@ val apply : t -> Decoder.t -> bool [@@zero_alloc]
     a displayed order is unknown.
 
     Costs what {!Md.Orders} and {!Hindsight} cost, plus O(log orders) for an
-    order shown late. Buffer growth aside, allocates nothing.
+    order shown late, O(k log levels) for a reopening's print with k levels
+    priced through it, and a scan of the orders shown late since that print, at
+    or through its price, for a message that may settle it. Buffer growth aside, allocates nothing.
     @raise Invalid_argument before changing anything if the message contradicts
     the book, as when the stream has a gap, if it gives a new order the number
     of an earlier one that was the highest when shown, or if [hindsight] is
