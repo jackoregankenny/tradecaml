@@ -91,16 +91,21 @@ if (process.argv[2]) {
     frame(0);
     const prices = nodes.map.children[0].children[0].ctx.texts().filter(s => !s.includes(":")).map(Number);
     assert(prices.length > 0 && prices.every(p => p > 9950 && p < 10050), "axis is not around the bids: " + prices);
-    console.log("hindsight: a map with no offers shows its bids");
+    mountEmpty(); frame(16);
+    const empty = nodes.empty.children[0], at = {clientX:38, clientY:40};
+    empty.fire("pointermove", at); empty.fire("click", at); frame(32);
+    for (const key of ["ArrowRight", "Enter", "ArrowUp", "+", "Home"]) { empty.key(key); if (next) frame(48) }
+    assert.equal(empty.children[2].textContent, "");
+    console.log("hindsight: a map with no offers shows its bids, an empty one takes input");
     return;
   }
   if (process.argv[3] === "hindsight") {
-    let images = 0, buffers = 0;
+    let images = 0, buffers = 0, inView = true;
     Recording.prototype.createImageData = (w, h) => (buffers++, {data:new Uint8ClampedArray(4 * w * h)});
     Recording.prototype.putImageData = function (image) {
       images++;
       const colours = new Set(new Uint32Array(image.data.buffer));
-      assert(colours.size > 10);
+      assert(!inView || colours.size > 10);
     };
     Recording.prototype.drawImage = function () { assert.equal(this.imageSmoothingEnabled, false) };
     const start = performance.now();
@@ -175,6 +180,17 @@ if (process.argv[2]) {
     assert(!next);
     nodes.pause.fire("click"); frame(548); frame(1050); frame(1066);
     assert.equal(images, 9);
+    // With the market panned out of sight, Enter still picks a visible price
+    // and moving it in time leaves the price alone.
+    inView = false;
+    map.fire("pointerleave");
+    for (let i = 0; i < 60; i++) map.key("ArrowUp");
+    frame(1067); map.key("Enter"); frame(1068);
+    const [, , far] = order();
+    map.key("ArrowRight"); frame(1069);
+    assert.equal(order()[2], far);
+    map.key("ArrowDown"); frame(1070);
+    assert.equal(Math.round(100 * (far - order()[2])), 1);
     assert(buffers < images, "pixels are not reused");
     console.log("hindsight: demo frames passed in", theme);
     return;

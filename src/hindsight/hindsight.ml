@@ -122,12 +122,20 @@ let[@inline] check_report t price =
 
 let[@inline] reach s p = s.pending <- Int.min s.pending p
 
+let[@inline] check_birth t born =
+  if born < 0 || born > t.count then invalid_arg "Hindsight: invalid birth"
+
 let[@zero_alloc] executed t ~side ~price ~born =
   check_report t price;
-  if born < 0 || born > t.count then invalid_arg "Hindsight.executed: invalid birth";
+  check_birth t born;
   let s = own t side and p = priority side price in
   execution s p born t.count;
   reach s p
+
+let[@zero_alloc] allotted t ~side ~price ~born =
+  check_report t price;
+  check_birth t born;
+  execution (own t side) (priority side price) born t.count
 
 let[@zero_alloc] rested t ~side ~price =
   check_report t price;

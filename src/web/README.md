@@ -82,8 +82,8 @@ horizon. The sample follows the simulation clock independently of zoom.
 
 Mount `Hindsight_view.create ~parent map` and call `Hindsight_view.changed`
 after appending events or changing the horizon. Each column samples one
-placement time, each row a price tick. Favourable moves tint the background
-green, adverse moves red. Blue means filled with no mid at the horizon, as
+placement time, each row a price tick. A mid at the horizon better than the
+fill price tints the background green, a worse one red. Blue means filled with no mid at the horizon, as
 yet or because a side was missing, and blank means no observed fill or no mid
 at placement. Wait mode shades longer
 waits more strongly on a log scale. These moves ignore fees, size and

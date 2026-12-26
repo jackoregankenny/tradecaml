@@ -94,10 +94,12 @@ by checking `Hindsight` against real orders:
   displayed a tick back from where they can trade, to comply with a better
   quote on another exchange, though the feed gives no reason.
 - **A halted stock's book can be crossed.** Orders rest without trading, and
-  nothing placed then is marketable. The reopening comes as some of the
-  auction's executions, the auction print, the trading action, and then the
-  rest of the executions. Trading resumes with the first ordinary message
-  after those, since what is left in the book before then may already be sold.
+  nothing placed then is marketable. A reopening comes as some of the auction's
+  executions, its print, the trading action, and then the other executions, up
+  to a millisecond later with new orders among them. Until they are in, the
+  book shows orders already sold. Every order priced through the print must
+  have been, so trading resumes with the first ordinary message to find none
+  left. Late reports fill nothing placed after the print.
 
 Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA through 30 December 2019.
 
@@ -106,9 +108,16 @@ What it cannot know:
 - **Orders entered but not yet shown.** One entered before a hypothetical order
   and shown after it should be ahead. If its number is above every one shown
   for the stock so far, nothing gives it away and it is placed behind, so
-  `Hindsight` can report a fill too early. `unseen.exe` counts them using other
-  stocks' numbers: 0.15% of SPY's orders and 0.26% of TSLA's. It cannot say for
-  most stocks, whose numbers come from a different sequence.
+  `Hindsight` can report a fill too early. `unseen.exe` estimates how many from
+  other stocks' numbers, taking those to be in entry order too: 0.15% of SPY's
+  orders and 0.26% of TSLA's. It cannot say for most stocks, whose numbers come
+  from a different sequence.
+- **Orders at exactly the auction's price.** Some trade in it and some don't.
+  If trading resumes before one is reported taken, it looks available. That
+  happened to no order in the reopenings checked below.
+- **The instant of resuming.** An order waiting through a halt meets the book
+  at the first ordinary message, not at the trading action, and misses what
+  that message removes.
 - **Hidden trades (P)** name no side, so they are left out. A fill inside the
   spread can be missed.
 - **Reused numbers.** Nasdaq promises a new number for every order each day.
@@ -128,22 +137,25 @@ levels against summed live orders. The sample ends before regular hours.
 `Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
 halts and reopenings, and on the real sample. Both compare `Hindsight` with
 [a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
-library's books. It does share the rules above, so real reopenings are also
-checked against the one price the auction prints: wherever in the halt it was
-placed, an order better than that price must fill in the auction and a worse
-one must not. All 11 in five stocks that halted that day pass. None of them
-depends on the exact message that resumes trading, which only the hand-written
-cases check. To repeat the whole-day checks, download the day (3.5 GB) and cut
-out some stocks:
+library's books. It does share the rules above, so reopenings are also checked
+[without them](../../test/itch/auction.ml), knowing the whole day. Wherever in
+the halt it was placed, an order better than the printed price must fill by the
+print and a worse one must not. From then to the last late report, no order may
+fill without an ordinary trade, or an opposite order the auction did not take,
+to account for it. All 24 reopenings on 30 December 2019, in 12 stocks, pass.
+
+To repeat the whole-day checks, download the day (3.5 GB) and cut out some
+stocks:
 
 ```sh
 scripts/fetch-data.sh itch-day
 scripts/build.sh test/itch/slice.exe test/itch/unseen.exe test/itch/real_hindsight.exe
 day=data/itch/12302019.NASDAQ_ITCH50.gz bin=_build/default/test/itch
 gunzip -c $day | $bin/slice.exe data/itch/busy.itch TSLA AAPL MSFT SPY AMD INTC
-gunzip -c $day | $bin/slice.exe data/itch/halts.itch SLGL CETXP ZWZZT ZJZZT MKD
+gunzip -c $day | $bin/slice.exe data/itch/halts.itch \
+  ARDS CETXP FVEVV MBOT MKD QUIK SLGL WKEY WRLS YI ZJZZT ZWZZT
 $bin/real_hindsight.exe data/itch/busy.itch 6 20000
-$bin/real_hindsight.exe data/itch/halts.itch 5 20000
+$bin/real_hindsight.exe data/itch/halts.itch 12 20000
 gunzip -c $day | $bin/unseen.exe SPY TSLA
 ```
 
@@ -153,10 +165,10 @@ the books:
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 16.96 | 0.0000 |
-| and keep `Md.Orders` | 97.35 | 0.5976 |
-| and follow with `Itch.Stock` instead | 115.45 | 3.0176 |
-| and record `Hindsight` too | 196.29 | 8.5612 |
+| Decode, check and read the header | 16.17 | 0.0000 |
+| and keep `Md.Orders` | 96.52 | 0.5976 |
+| and follow with `Itch.Stock` instead | 117.41 | 3.0292 |
+| and record `Hindsight` too | 198.42 | 8.5728 |
 
 The words are buffer growth. File mapping and the table of stocks are outside
 the timing. With no file, or with `--generated`, it makes adds, partial fills

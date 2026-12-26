@@ -196,8 +196,8 @@ let[@zero_alloc] rec integrate t s side price patience left right lo hi first la
     if first <> H.never && first <> H.marketable then begin
       let fill = Column.get t.times first in
       (* Work in waits: absolute seconds may be too coarse for [patience]. *)
-      let shortest = fill -. b in
-      let weight = Float.min (b -. a) (Float_u.to_float patience -. shortest) in
+      let shortest = fill -. b and patience = Float_u.to_float patience in
+      let weight = if fill -. a <= patience then b -. a else patience -. shortest in
       if weight > 0. then begin
         let x = move t side price first in
         s.filled <- s.filled +. weight;

@@ -78,8 +78,9 @@ let day rng =
   let arrive o = if !halted then show o else meet o in
   (* Reopen at [p]: every order through it trades, all of one side's at it and
      the oldest few of the other's. As Nasdaq does, report some of them, print
-     the cross, start trading and only then report the rest. *)
-  let reopen p =
+     the cross, start trading and only then report the rest, with [meanwhile]
+     happening in between. *)
+  let reopen p ~meanwhile =
     let all = if draw 2 = 0 then Hindsight.Buy else Sell in
     let takes side =
       let mine = List.filter (fun o -> o.side = side) !shown in
@@ -94,7 +95,7 @@ let day rng =
     List.iteri (fun i o -> if i < early then report o) through;
     say (cross 10 p);
     say !resume;
-    List.iteri (fun i o -> if i >= early then report o) through
+    List.iteri (fun i o -> if i >= early then (if draw 3 = 0 then meanwhile (); report o)) through
   in
   if not !halted then say !resume;
   for _ = 1 to 60 do
@@ -122,7 +123,7 @@ let day rng =
         shown := o' :: List.filter (fun x -> x != o) !shown;
         say (replace o.n o'.n o'.left o'.at)
     | 9 ->
-        if !halted then (halted := false; reopen (100 + draw 9))
+        if !halted then (halted := false; reopen (100 + draw 9) ~meanwhile:(fun () -> meet (enter ())))
         else begin
           let stop, go = if draw 2 = 0 then action "H", action "T" else operational "H", operational "T" in
           say stop;
@@ -133,17 +134,24 @@ let day rng =
   done;
   List.rev !log
 
+let reopenings = ref 0 and met = ref 0
+
 let check seed =
   let log = day (Random.State.make [| seed |]) in
   let h = Hindsight.create () and tick = 1 + (seed mod 3) in
   let stock = Itch.Stock.create ~tick ~hindsight:h () and plain = Itch.Stock.create () and slow = Ghost.create () in
+  let raw = Array.of_list (List.map (fun s -> Auction.read (decode s)) log) in
   let events = Array.of_list (List.map (fun s ->
       let m = decode s in
       assert (Itch.Stock.apply stock m && Itch.Stock.apply plain m);
       Ghost.step slow m) log)
   in
+  let n, early = Auction.check h ~tick raw in
+  reopenings := !reopenings + n;
+  met := !met + early;
   assert (Itch.Stock.events stock = Array.length events);
-  Array.iter (fun (e : Ghost.event) -> assert (not e.jumped)) events;
+  (* An order the auction took may be passed before that is reported. *)
+  if n = 0 then Array.iter (fun (e : Ghost.event) -> assert (not e.jumped)) events;
   Array.iteri (fun at _ ->
       List.iter (fun side ->
           for price = 98 / tick to 111 / tick do
@@ -202,6 +210,33 @@ let () =
       let _, buy = sold rest in
       assert (buy 3 102 = never && buy 3 103 = 4))
     [ [ cross 1 102; live; bulk 1 102 ]; [ live; bulk 1 102; cross 1 102 ]; [ live; cross 1 102; bulk 1 102 ]; [ bulk 1 102; cross 1 102; live ] ];
+  (* Orders arriving among the late reports don't start trading while an offer
+     the auction must have taken is still in the book, and a late report has
+     nothing for a bid placed after the print. *)
+  let _, buy =
+    follow [ live; action "H"; add 1 "S" 1 101; add 2 "B" 1 103; bulk 2 102; cross 1 102; live; add 3 "B" 1 99;
+             bulk 1 102; add 4 "B" 1 98; add 5 "S" 1 102 ] in
+  assert (List.for_all (fun at -> buy at 101 = never && buy at 102 = 10) [ 3; 4; 5; 6; 7; 8; 9 ]);
+  let _, buy = follow [ add 1 "B" 1 105; add 2 "S" 1 101; bulk 2 102; cross 1 102; live; add 3 "S" 1 110; bulk 1 102 ] in
+  assert (buy 1 103 = 3 && buy 3 103 = never && buy 5 103 = never);
+  (* At the price itself a late report still says who was first. *)
+  let _, buy =
+    follow [ add 1 "B" 1 102; add 2 "S" 2 101; add 3 "B" 1 102; add 4 "B" 1 102; bulk 2 102; cross 2 102; live; bulk 3 102; bulk 1 102 ] in
+  assert (buy 0 102 = 7 && buy 2 102 = never && buy 5 102 = never);
+  (* If the venue cancels, replaces or trims what the auction should have
+     taken, that settles it too. *)
+  List.iter (fun gone ->
+      let _, buy = follow [ add 1 "S" 2 101; cross 9 102; live; gone; add 9 "S" 1 104 ] in
+      assert (buy 4 104 = marketable))
+    [ remove 1; replace 1 5 1 103; reduce 1 2; trade 1 2 ];
+  (* The flag means nothing outside an auction. *)
+  let _, buy = follow [ live; add 1 "B" 1 100; add 2 "S" 1 105; bulk 1 99 ] in
+  assert (buy 2 100 = 3);
+  let _, buy = follow [ live; add 1 "B" 1 100; cross 5 100; add 2 "S" 1 105; bulk 1 100 ] in
+  assert (buy 3 101 = 4);
+  (* Nor for an order shown short of the auction's price, so not in it. *)
+  let _, buy = follow [ add 1 "B" 1 101; cross 5 102; live; add 2 "S" 1 105; bulk 1 102 ] in
+  assert (buy 3 103 = 4);
   (* A bulk execution while already trading interrupts nothing. *)
   let _, buy = follow [ live; add 1 "S" 1 101; add 2 "B" 2 100; bulk 2 100 ] in
   assert (buy 3 101 = marketable)
@@ -227,4 +262,5 @@ let () =
   assert (invalid (fun () -> Itch.Stock.create ~hindsight:used ()))
 
 let () =
-  for seed = 1 to 400 do check seed done
+  for seed = 1 to 400 do check seed done;
+  Printf.printf "stock: %d reopenings checked, %d early meetings\n" !reopenings !met

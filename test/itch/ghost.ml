@@ -6,7 +6,12 @@
    ahead too. Nothing in the messages gives it away. *)
 
 type order = { side : Hindsight.side; price : int; qty : int }
-type trade = { id : int; maker : order; at : int }  (* [at]: the price traded *)
+type trade = {
+  id : int;
+  maker : order;
+  at : int;  (* the price traded *)
+  late : bool;  (* part of a reopening already printed *)
+}
 
 type event = {
   trade : trade option;
@@ -15,8 +20,8 @@ type event = {
   ask : int;
   newest : int;  (* the highest order number so far *)
   jumped : bool;
-    (* a trade at the maker's own limit passed over an earlier order. An auction's
-       bulk executions happen at once and are reported in any order. *)
+    (* a trade at the maker's own limit passed over an earlier order. A reopening's
+       executions happen at once and are reported in any order. *)
 }
 
 module Ints = Map.Make (Int)
@@ -28,10 +33,11 @@ type t = {
   mutable action : bool;  (* the last H said trading *)
   mutable stopped : bool;  (* the last h for Nasdaq said halted *)
   mutable matching : bool;
+  mutable print : (int * int) option;  (* the last reopening: its price, and the newest order by then *)
   mutable newest : int;
 }
 
-let create () = { live = Ints.empty; bids = Ints.empty; asks = Ints.empty; action = false; stopped = false; matching = false; newest = min_int }
+let create () = { live = Ints.empty; bids = Ints.empty; asks = Ints.empty; action = false; stopped = false; matching = false; print = None; newest = min_int }
 let better side a b = match side with Hindsight.Buy -> a > b | Sell -> a < b
 let half t = function Hindsight.Buy -> t.bids | Sell -> t.asks
 let queue t side price = Option.value ~default:Ints.empty (Ints.find_opt price (half t side))
@@ -58,6 +64,19 @@ let take t id qty =
     set_queue t o.side o.price (Ints.add id (o.qty - qty) q)
   end
 
+let in_print t id =
+  match t.print with Some (price, newest) when id <= newest -> Some price | _ -> None
+
+(* Orders the reopening must have taken but has not yet reported. *)
+let unsettled t =
+  match t.print with
+  | None -> false
+  | Some (price, _) ->
+      let of_side side =
+        Ints.exists (fun p ids -> better side p price && Ints.exists (fun id _ -> in_print t id <> None) ids) (half t side)
+      in
+      of_side Buy || of_side Sell
+
 let step t m =
   let open Itch in
   let trade = ref None and cross = ref None and jumped = ref false in
@@ -69,8 +88,9 @@ let step t m =
        let id = order_id m in
        let maker = Ints.find id t.live in
        let at = if kind m = 'C' then price m else maker.price in
-       jumped := (not bulk) && at = maker.price && fst (Ints.min_binding (queue t maker.side at)) < id;
-       trade := Some { id; maker; at };
+       let late = bulk && in_print t id = Some at && not (better maker.side at maker.price) in
+       trade := Some { id; maker; at; late };
+       jumped := (not (bulk && (late || not t.matching))) && at = maker.price && fst (Ints.min_binding (queue t maker.side at)) < id;
        take t id (qty m)
    | 'X' -> take t (order_id m) (qty m)
    | 'D' -> take t (order_id m) (Ints.find (order_id m) t.live).qty
@@ -78,14 +98,18 @@ let step t m =
        let old = Ints.find (order_id m) t.live in
        take t (order_id m) old.qty;
        add t (new_id m) (order old.side)
-   | 'Q' -> if qty m > 0 then cross := Some (price m)
+   | 'Q' ->
+       if qty m > 0 then begin
+         cross := Some (price m);
+         if not t.matching then t.print <- Some (price m, t.newest)
+       end
    | 'H' -> t.action <- trading_state m = 'T'
    | 'h' -> assert (halt_market m = 'Q'); t.stopped <- halt_action m = 'H'
    | _ -> assert false);
   let bid = match Ints.max_binding_opt t.bids with Some (p, _) -> p | None -> min_int in
   let ask = match Ints.min_binding_opt t.asks with Some (p, _) -> p | None -> max_int in
   if t.stopped || (not t.action) || bid >= ask then t.matching <- false
-  else if not (bulk || String.contains "QHh" (kind m)) then t.matching <- true;
+  else if not (t.matching || bulk || String.contains "QHh" (kind m) || unsettled t) then t.matching <- true;
   let bid, ask = if t.matching then bid, ask else min_int, max_int in
   { trade = !trade; cross = !cross; bid; ask; newest = t.newest; jumped = !jumped }
 
@@ -96,8 +120,8 @@ let meets newest side price e =
   || (match e.cross with Some p -> better side price p | None -> false)
   ||
   match e.trade with
-  | Some { id; maker; at } ->
-      maker.side = side && (better side price at || (price = at && at = maker.price && id > newest))
+  | Some { id; maker; at; late } ->
+      maker.side = side && ((better side price at && not late) || (price = at && at = maker.price && id > newest))
   | None -> false
 
 (* The answer Hindsight.fill owes. *)
