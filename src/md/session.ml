@@ -32,7 +32,7 @@ type venue = {
 type job = { mutable valid : bool; mutable cancel : unit -> unit }
 type slot = job ref
 
-let idle = { valid = false; cancel = ignore }
+let empty () = ref { valid = false; cancel = ignore }
 
 type t = {
   clock : clock;
@@ -61,7 +61,7 @@ let create ?(retry = Retry.default) ?(stale_after = 15.) ?(snapshot_timeout = 10
   if not (duration stale_after && duration snapshot_timeout) then
     invalid_arg "Session.create: expected finite positive durations";
   { clock; venue; feed = Resync.create depth; tape; retry; stale_after; snapshot_timeout;
-    connection = ref idle; silence = ref idle; deadline = ref idle; request = ref idle; reconnect = ref idle;
+    connection = empty (); silence = empty (); deadline = empty (); request = empty (); reconnect = empty ();
     attempt = 0; last_heard = 0.; live_since = 0.; state = Stopped; observer = ignore;
     busy = false; events = Queue.create () }
 
@@ -76,9 +76,10 @@ let dispatch t f =
 
 let cancel slot =
   let job = !slot in
-  slot := idle;
   job.valid <- false;
-  job.cancel ()
+  let cleanup = job.cancel in
+  job.cancel <- ignore;
+  cleanup ()
 
 let install slot register =
   cancel slot;
@@ -128,7 +129,7 @@ let stop t =
 
 let reason = function
   | Failure s | Invalid_argument s -> s
-  | exn -> Printexc.exn_slot_name exn
+  | exn -> Obj.Extension_constructor.(name (of_val exn))
 
 let delay t attempt = Retry.delay t.retry ~attempt ~rand:(t.clock.random ())
 let successor n = if n < max_int then n + 1 else n
