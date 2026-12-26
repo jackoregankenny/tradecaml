@@ -1,0 +1,17 @@
+(copy_files ../test_ladder.ml)
+(copy_files ../../micro/test_at_price.ml)
+
+(executable
+ (name ui_js)
+ (modes js byte)
+ (libraries tradecaml.ui tradecaml.micro tradecaml.md))
+
+(rule
+ (alias js)
+ (deps ui_js.bc-for-jsoo ui_js.bc.js)
+ (action
+  (progn
+   (run js_of_ocaml --pretty --opt 3 -o ui_js.pretty.js ui_js.bc-for-jsoo)
+   (system
+    "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' ui_js.pretty.js")
+   (run node ui_js.bc.js))))
