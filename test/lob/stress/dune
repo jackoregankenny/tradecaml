@@ -1,0 +1,25 @@
+; Compile the source privately, without its .mli, so the checker can inspect links.
+(rule
+ (target checked.ml)
+ (deps checks.inc ../../../src/lob/lob.ml)
+ (action (with-stdout-to %{target} (cat %{deps}))))
+
+(executable
+ (name stress)
+ (libraries colstore))
+
+(rule
+ (alias stress)
+ (action (run %{exe:stress.exe})))
+
+(rule
+ (alias fault)
+ (action (run %{exe:stress.exe} fault)))
+
+(rule
+ (alias bounds)
+ (action (run %{exe:stress.exe} bounds)))
+
+(rule
+ (alias capacity)
+ (action (run %{exe:stress.exe} capacity)))
