@@ -3,6 +3,18 @@ open Pure
 let no_bid = min_int
 let no_ask = max_int
 
+(* Money overflows [int] after 2^31 ticks in JavaScript. A wrong sign there
+   would look like a profit. *)
+let too_much () = invalid_arg "Blind: more money than an int holds"
+
+let[@inline] add a b =
+  let sum = a + b in
+  if (a lxor sum) land (b lxor sum) < 0 then too_much () else sum
+
+let[@inline] multiply a b =
+  let product = a * b in
+  if a <> 0 && (product / a <> b || (a = -1 && b = min_int)) then too_much () else product
+
 (* What each of a Hindsight record's events looked like when it happened, in
    the first [n] entries. *)
 module Recorder = struct
@@ -98,6 +110,7 @@ type working = {
   mutable prices : int array;
   mutable head : int;
   mutable tail : int;
+  mutable live : int;  (* chains, each one order that could still trade *)
 }
 
 module Past = struct
@@ -126,6 +139,8 @@ module Past = struct
   let[@zero_alloc] cash (p @ local) = p.cash
   let[@zero_alloc] bid (p @ local) = p.buy.wanted
   let[@zero_alloc] ask (p @ local) = p.sell.wanted
+  let[@zero_alloc] buying (p @ local) = p.buy.live
+  let[@zero_alloc] selling (p @ local) = p.sell.live
 end
 
 type ('e : immutable_data) strategy =
@@ -140,7 +155,7 @@ module Result = struct
   type t = { bought : int; sold : int; taken : int; refused : int; sent : int; cash : int; mark : int }
 
   let position r = r.bought - r.sold
-  let worth r = r.cash + (position r * r.mark)
+  let worth r = add r.cash (multiply (position r) r.mark)
 end
 
 module Log = struct
@@ -175,7 +190,7 @@ end
 
 let working side none =
   { side; none; resting = none; fills = Hindsight.never; wanted = none;
-    sent_at = Array.make 8 0; prices = Array.make 8 0; head = 0; tail = 0 }
+    sent_at = Array.make 8 0; prices = Array.make 8 0; head = 0; tail = 0; live = 0 }
 
 let[@inline] slot w i = i land (Array.length w.sent_at - 1)
 
@@ -193,12 +208,14 @@ let[@zero_alloc] send w ~event price =
   w.sent_at.(slot w w.tail) <- event;
   w.prices.(slot w w.tail) <- price;
   w.tail <- w.tail + 1;
+  if w.wanted = w.none then w.live <- w.live + 1;
   w.wanted <- price
 
 (* The order at the head of the chain has traded or been refused. *)
 let[@zero_alloc] gone w =
   w.resting <- w.none;
   w.fills <- Hindsight.never;
+  w.live <- w.live - 1;
   let cancelled = ref false in
   while w.head < w.tail && not !cancelled do
     cancelled := w.prices.(slot w w.head) = w.none;
@@ -220,11 +237,11 @@ let[@zero_alloc] trade tally log (p : _ Past.t) w event price ~taken =
    | Buy ->
        tally.bought <- tally.bought + 1;
        p.position <- p.position + 1;
-       p.cash <- p.cash - price
+       p.cash <- add p.cash (-price)
    | Sell ->
        tally.sold <- tally.sold + 1;
        p.position <- p.position - 1;
-       p.cash <- p.cash + price);
+       p.cash <- add p.cash price);
   if taken then tally.taken <- tally.taken + 1;
   tally.last <- price;
   (match log with None -> () | Some log -> Log.add log event w.side price ~taken);
@@ -240,7 +257,8 @@ let[@zero_alloc] deliver tally log (p : _ Past.t) w i ~post_only =
   let price = w.prices.(slot w w.head) and h = p.day.hindsight in
   w.head <- w.head + 1;
   w.resting <- price;
-  w.fills <- (if price = w.none then Hindsight.never else Hindsight.fill h ~at:i ~side:w.side ~price);
+  if price = w.none then (w.live <- w.live - 1; w.fills <- Hindsight.never)
+  else w.fills <- Hindsight.fill h ~at:i ~side:w.side ~price;
   if w.fills = Hindsight.marketable then
     if post_only then (tally.refused <- tally.refused + 1; gone w)
     else trade tally log p w i (Hindsight.best h ~at:i ~side:(opposite w.side)) ~taken:true

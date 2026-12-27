@@ -31,4 +31,22 @@ let () =
   check times 4 None;
   check times max_int None;
   check [| min_int; -1; 0; max_int |] max_int (Some 1);
+  (* 50,000 bought at 50,000 comes to more than a 32-bit int holds. *)
+  let h = Hindsight.create () in
+  let r = Recorder.create h in
+  for time = 1 to 50_000 do
+    ignore (Hindsight.begin_event h : int);
+    Hindsight.touch h ~bid:1 ~ask:50_000;
+    Recorder.see r ~time ()
+  done;
+  let buyer =
+    let open Pure in
+    strategy ~start:(fun () -> ()) (fun () p ->
+        if Past.cash p > 0 then failwith "a wrong sign";
+        #(50_000, no_ask))
+  in
+  let too_much f = match f () with exception Invalid_argument _ -> true | _ -> false in
+  assert (too_much (fun () -> run (finish r) ~delay:0 ~post_only:false buyer));
+  let r : Result.t = { bought = 50_000; sold = 0; taken = 0; refused = 0; sent = 0; cash = 0; mark = 50_000 } in
+  assert (too_much (fun () -> Result.worth r));
   print_endline "blind in js: all checks passed"

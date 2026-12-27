@@ -134,6 +134,19 @@ module Past : sig @@ stateless
       case {!no_bid}. It may not have reached the exchange yet. *)
 
   val ask : 'e t @ local -> int [@@zero_alloc]
+
+  val buying : 'e t @ local -> int [@@zero_alloc]
+  (** Bids that could still trade: at the exchange or on their way, with no
+      cancel having reached them. Usually 0 or 1. It is more after cancelling
+      one and sending another before the cancel arrives, because then both can
+      trade. So the position could reach [position p + buying p] before
+      anything new is sent. To hold it at most [limit], bid only if
+      {[
+        position p + buying p + (if bid p = no_bid then 1 else 0) <= limit
+      ]}
+      Changing the price of the bid already there adds nothing. *)
+
+  val selling : 'e t @ local -> int [@@zero_alloc]
 end
 
 type ('e : immutable_data) strategy : value mod portable contended
@@ -170,6 +183,9 @@ val strategy :
     then at the best price, or with [post_only] is refused. Either is seen at
     the next event.
 
+    If one event fills both sides, the bid traded first. A Hindsight record
+    doesn't keep the order.
+
     The strategy's own orders change nothing for anyone else, and its bid
     never meets its own ask. *)
 
@@ -183,14 +199,15 @@ module Result : sig
     cash : int;  (** Ticks received less ticks paid. *)
     mark : int;
         (** The best price to close the position at after the last event, or if
-            nobody was quoting, the price of the last trade. 0 if flat. *)
+            nobody was quoting, the strategy's own last trade. 0 if flat. *)
   }
 
   val position : t -> int
 
   val worth : t -> int
   (** Cash, and the position closed at [mark]: the profit in ticks before
-      fees. *)
+      fees.
+      @raise Invalid_argument if that doesn't fit an [int]. *)
 end
 
 (** The trades of one run, in order. *)
@@ -218,8 +235,9 @@ val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -
     happens, so if the strategy raises it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
-    @raise Invalid_argument if [delay < 0] or the strategy returns a bid at or
-    above its ask.
+    @raise Invalid_argument if [delay < 0], before clearing [log], or if the
+    strategy returns a bid at or above its ask, or if [cash] no longer fits an
+    [int], which in JavaScript is at 2{^31} ticks.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:

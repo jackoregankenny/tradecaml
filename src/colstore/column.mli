@@ -36,7 +36,7 @@ val offset : t -> int -> int
 val chunk_size : t -> int
 
 val reserve : t -> int -> unit
-(** Make logical indices [\[0, n)] writable. Negative [n] raises [Invalid_argument]. *)
+(** Make logical indices [\[0, n)] writable. Those never written read as 0. Negative [n] raises [Invalid_argument]. *)
 
 val reserve_raw : t -> int -> int -> unit
 (** Make physical positions [\[a, b)] writable. The directory spans
