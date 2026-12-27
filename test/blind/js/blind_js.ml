@@ -14,16 +14,21 @@ let check times delay expected =
   in
   let log = Log.create () in
   let result = run ~log (finish r) ~delay ~post_only:false s in
-  assert (result.sent = 1 && result.taken = 1 && result.cash = -(10 + expected));
-  assert (Log.length log = 1 && Log.event log 0 = expected && Log.price log 0 = 10 + expected)
+  assert (result.sent = 1);
+  match expected with
+  | None -> assert (result.taken = 0 && Log.length log = 0)
+  | Some e ->
+      assert (result.taken = 1 && result.cash = -(10 + e));
+      assert (Log.length log = 1 && Log.event log 0 = e && Log.price log 0 = 10 + e)
 
 let () =
   assert (max_int = 2_147_483_647);
   let times = [| max_int - 3; max_int - 1; max_int - 1; max_int |] in
-  check times 1 0;
-  check times 2 2;
-  check times 3 3;
-  check times 4 3;
-  check times max_int 3;
-  check [| min_int; -1; 0; max_int |] max_int 1;
+  check times 1 (Some 0);
+  check times 2 (Some 2);
+  check times 3 (Some 3);
+  (* Past max_int, so after the last event. *)
+  check times 4 None;
+  check times max_int None;
+  check [| min_int; -1; 0; max_int |] max_int (Some 1);
   print_endline "blind in js: all checks passed"

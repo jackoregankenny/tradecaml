@@ -124,11 +124,11 @@ let cuts () =
 
 (* The sale arrives at 3 and the purchase at 4, both after event 1. *)
 let arrival_order () =
-  let r, _ = replay [| 0, Add (Buy, 5, 1); 1, Add (Sell, 6, 1) |] in
+  let r, _ = replay [| 0, Add (Buy, 5, 1); 1, Add (Sell, 6, 1); 5, Add (Buy, 1, 1) |] in
   let s =
     let open Pure in
     Blind.strategy ~start:(fun () -> ()) (fun () p ->
-        if Past.event p = 0 then #(no_bid, 5) else #(6, no_ask))
+        match Past.event p with 0 -> #(no_bid, 5) | 1 -> #(6, no_ask) | _ -> #(Past.bid p, Past.ask p))
   in
   let log = Log.create () in
   let day = finish r in
@@ -156,9 +156,7 @@ let allocation () =
     assert (result.taken = 100_000 && Log.length log = 100_000);
     words
   in
-  (* Warm both log buffers. *)
-  ignore (measure ());
-  ignore (measure ());
+  ignore (measure ());  (* grows the log *)
   let words = measure () in
   if words > 256. then Printf.ksprintf failwith "Blind.run allocated %.0f words" words
 

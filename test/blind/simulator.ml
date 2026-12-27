@@ -97,8 +97,9 @@ let run events data ~first ~stop ~post_only ~delay decide =
       send time Buy b min_int;
       send time Sell a max_int;
       while not (Queue.is_empty flight) &&
-            (event + 1 = stop ||
-             (Queue.peek flight).arrival < Int64.of_int (fst events.(event + 1))) do
+            (let { arrival; _ } = Queue.peek flight in
+             if event + 1 = stop then arrival <= Int64.of_int time
+             else arrival < Int64.of_int (fst events.(event + 1))) do
         deliver event (Queue.take flight)
       done
     end
