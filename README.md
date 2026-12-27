@@ -133,7 +133,7 @@ Working.update orders ~limit:10;             (* move it, before any answer *)
 Between sending and hearing back, an order can be anything it was or was asked to
 become, and fills keep arriving. `working` counts the worst case, so your position
 can't pass its limit however the messages cross. With that done, [an order
-ticket](examples/ticket_example.ml) that checks every limit is 45 lines, and
+ticket](examples/ticket_example.ml) that checks every limit is 44 lines, and
 [an adapter for Nasdaq's order protocol](examples/ouch_example.ml) is 98.
 
 <a id="libraries"></a>
