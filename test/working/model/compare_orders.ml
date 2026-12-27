@@ -262,7 +262,11 @@ let trial seed =
         let price = random_price () and lots = random_lots () in
         let old = N.lookup n i in
         let current = match old with None -> 0 | Some o -> o.price in
-        match draw 30 with
+        match draw 31 with
+        | 30 ->
+            let s = if draw 2 = 0 then Buy else Sell in
+            call (Printf.sprintf "adjust %s %d %d" (side s) current lots)
+              (fun n -> N.adjust n s ~price:current ~lots) (fun t -> adjust t.w s ~price:current ~lots)
         | k when k < 7 || orders = [] && k < 20 ->
             if ladder then quote ()
             else place (if draw 2 = 0 then Buy else Sell) price lots

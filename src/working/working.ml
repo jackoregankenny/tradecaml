@@ -51,7 +51,7 @@ type t = {
   mutable ids : int array; mutable issued : int; mutable turn : int;
   mutable messages : pending array; mutable spare : int;
   mutable queue : int array; mutable head : int; mutable tail : int; mutable unsent : int;
-  mutable bought : int; mutable sold : int; mutable cash : int;
+  mutable bought : int; mutable sold : int; mutable cash : float#;
 }
 
 let level () = { tick = 0; lots = 0; target = 0; oldest = 0; youngest = 0 }
@@ -70,12 +70,19 @@ let create () =
   { bids = book Buy min_int; asks = book Sell max_int;
     orders = [|order (level ()) 0|]; free = 0; count = 0; ids = [|0|]; issued = 1; turn = 0;
     messages = [|pending 0|]; spare = 0; queue = [||]; head = 0; tail = 0; unsent = 0;
-    bought = 0; sold = 0; cash = 0 }
+    bought = 0; sold = 0; cash = #0. }
 
 let[@zero_alloc] position t = t.bought - t.sold
 let[@zero_alloc] bought t = t.bought
 let[@zero_alloc] sold t = t.sold
-let[@zero_alloc] cash t = t.cash
+
+(* A float holds every whole number up to 2^53, and an int in JavaScript only
+   up to 2^31. After more than that [cash] is nan, which fails here. *)
+let[@zero_alloc] cash t =
+  let cash = Float_u.to_float t.cash in
+  if Float.(abs cash <= of_int max_int) then int_of_float cash
+  else invalid_arg "Working.cash: exceeds int range"
+
 let[@zero_alloc] could_buy t = t.bids.exposure
 let[@zero_alloc] could_sell t = t.asks.exposure
 let[@zero_alloc] count t = t.count
@@ -459,13 +466,21 @@ let[@zero_alloc] closed t id =
   let i = known t id "Working.closed: unknown id" in
   if i <> 0 then retire t (on t (side id)) i
 
+(* Whether a change already sent, from [j] on, could give it more. *)
+let rec revivable t o j =
+  j <> 0 && j <> o.outgoing
+  && (let m = t.messages.(j) in m.total > o.traded || revivable t o m.after)
+
 let refresh t b i price rank =
   let o = t.orders.(i) in
-  let lots = if o.first = 0 then o.left else Int.max 0 (t.messages.(o.last).total - o.traded) in
-  expose b o (Int.max o.left (o.largest - o.traded));
-  let l = if lots = 0 || (o.lots > 0 && o.level.tick = price) then o.level else ensure b price in
-  if l != o.level || lots > o.lots then b.same <- false else if lots < o.lots then b.short <- true;
-  set t b i l rank lots ~prune:true
+  if o.left = 0 && not (revivable t o o.first) then retire t b i
+  else begin
+    let lots = if o.first = 0 then o.left else Int.max 0 (t.messages.(o.last).total - o.traded) in
+    expose b o (Int.max o.left (o.largest - o.traded));
+    let l = if lots = 0 || (o.lots > 0 && o.level.tick = price) then o.level else ensure b price in
+    if l != o.level || lots > o.lots then b.same <- false else if lots < o.lots then b.short <- true;
+    set t b i l rank lots ~prune:true
+  end
 
 let[@zero_alloc] found t id ~price ~left =
   if left < 0 || not (valid price) then invalid_arg "Working.found: invalid price or lots";
@@ -516,10 +531,11 @@ let[@zero_alloc] accepted t id ~price ~left =
   if i <> 0 then begin
     let o = t.orders.(i) and b = on t (side id) in
     check b o left "Working.accepted: too many lots";
-    if left = 0 then retire t b i
+    let m = t.messages.(o.first) in
+    if left = 0 && m.action = Cancel then retire t b i
     else begin
-      let m = t.messages.(o.first) in
-      if m.action = Move || price <> o.price then o.turn <- m.turn;
+      (* After a refusal even a [Reduce] can add lots, and lose its place. *)
+      if m.action = Move || price <> o.price || left > o.left then o.turn <- m.turn;
       o.price <- price;
       o.left <- left;
       answered t b i
@@ -537,35 +553,34 @@ let[@zero_alloc] rejected t id =
    so unlike a fill a drop needn't reduce what a later move can leave. *)
 let remove t i lots ~trade =
   let o = t.orders.(i) in
-  let b = on t (side o.id) in
-  if o.left = 0 then begin
+  if o.left = 0 && t.messages.(o.first).action = New then begin
     o.left <- t.messages.(o.first).total;
     pop t o
   end;
-  if lots >= o.left then retire t b i
-  else begin
-    o.left <- o.left - lots;
-    if trade then o.traded <- o.traded + lots;
-    refresh t b i o.level.tick o.rank
-  end
+  o.left <- Int.max 0 (o.left - lots);
+  if trade then o.traded <- o.traded + lots;
+  refresh t (on t (side o.id)) i o.level.tick o.rank
 
 let[@zero_alloc] dropped t id ~lots =
   if lots <= 0 then invalid_arg "Working.dropped: non-positive lots";
   let i = reported t id ~answer:false "Working.dropped: unknown id" "Working.dropped: order not sent" in
   if i <> 0 then remove t i lots ~trade:false
 
+let count_trade t side price lots error =
+  let volume = match side with Buy -> t.bought | Sell -> t.sold in
+  if lots > max_int - volume then invalid_arg error;
+  let amount = float_of_int price *. float_of_int lots in
+  let cash = Float_u.to_float t.cash +. (match side with Buy -> -.amount | Sell -> amount) in
+  let[@inline] exact x = Float.(abs x < 9007199254740992.) in
+  t.cash <- Float_u.of_float (if exact amount && exact cash then cash else nan);
+  match side with Buy -> t.bought <- volume + lots | Sell -> t.sold <- volume + lots
+
 let[@zero_alloc] filled t id ~price ~lots =
   if lots <= 0 then invalid_arg "Working.filled: non-positive lots";
   let i = reported t id ~answer:false "Working.filled: unknown id" "Working.filled: order not sent" in
-  let buy = side id = Buy in
-  let volume = if buy then t.bought else t.sold in
-  if lots > max_int - volume then invalid_arg "Working.filled: too many lots";
-  if buy && price = min_int then invalid_arg "Working.filled: amount exceeds int range";
-  let tick = if buy then -price else price in
-  let amount = tick * lots in
-  if lots > 1 && amount / lots <> tick then invalid_arg "Working.filled: amount exceeds int range";
-  let cash = t.cash + amount in
-  if (t.cash lxor cash) land (amount lxor cash) < 0 then invalid_arg "Working.filled: cash exceeds int range";
-  t.cash <- cash;
-  if buy then t.bought <- volume + lots else t.sold <- volume + lots;
+  count_trade t (side id) price lots "Working.filled: too many lots";
   if i <> 0 then remove t i lots ~trade:true
+
+let[@zero_alloc] adjust t side ~price ~lots =
+  if lots <= 0 then invalid_arg "Working.adjust: non-positive lots";
+  count_trade t side price lots "Working.adjust: too many lots"
