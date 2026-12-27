@@ -18,7 +18,7 @@ type t = {
      (max_int: none), slot = version mod edit_ring, so caches can invalidate
      only what changed. *)
   edits : int array;
-  shared_x : bool;  (* xs is the shared index column (see [indexed]) *)
+  index_len : int ref or_null;  (* filled length of xs, shared only by indexed series *)
 }
 
 type range = Pyramid.range = { mutable lo : float; mutable hi : float }
@@ -33,15 +33,10 @@ let create () =
     pyr = Pyramid.create ();
     version = 0;
     edits = Array.make edit_ring 0;
-    shared_x = false;
+    index_len = Null;
   }
 
-(* One read-only column 0, 1, 2, ... shared by every indexed series, filled
-   a chunk at a time on demand. *)
-let iota = Column.create ()
-let iota_len = ref 0
-
-let ensure_iota n =
+let ensure_iota iota iota_len n =
   if !iota_len < n then begin
     let m = if n > max_int - 4095 then n else (n + 4095) land lnot 4095 in
     Column.reserve iota m;
@@ -51,9 +46,14 @@ let ensure_iota n =
     iota_len := m
   end
 
+(* One read-only column 0, 1, 2, ... shared by every indexed series, filled
+   a chunk at a time on demand. *)
+let iota = Column.create ()
+let iota_len = ref 0
+
 let indexed () =
   { xs = iota; ys = Column.create (); len = 0; reserved = 0; pyr = Pyramid.create (); version = 0;
-    edits = Array.make edit_ring 0; shared_x = true }
+    edits = Array.make edit_ring 0; index_len = This iota_len }
 
 let length t = t.len
 let version t = t.version
@@ -93,15 +93,14 @@ let touched t a b =
 let[@zero_alloc] append t x y =
   let n = t.len in
   if n = max_int then invalid_arg "Series.append: length";
-  if t.shared_x then begin
+  (match t.index_len with
+  | This len ->
     if x <> float_of_int n then invalid_arg "Series.append: an indexed series takes x = length";
-    ensure_iota (n + 1)
-  end
-  else begin
+    ensure_iota t.xs len (n + 1)
+  | Null ->
     if Float.is_nan x || (n > 0 && x < Column.get t.xs (n - 1)) then invalid_arg "Series.append: x must be non-decreasing";
     Column.reserve t.xs (n + 1);
-    Column.set t.xs n x
-  end;
+    Column.set t.xs n x);
   Column.reserve t.ys (n + 1);
   Column.set t.ys n y;
   t.len <- n + 1;
@@ -117,22 +116,22 @@ let[@zero_alloc] set_last t y = set_y t (t.len - 1) y
 (* Bulk writes for indexed series: [reserve], write [unsafe_ys] directly,
    then [commit] once. *)
 let reserve t n =
-  if not t.shared_x then invalid_arg "Series.reserve: indexed series only";
-  ensure_iota n;
+  let len = match t.index_len with This len -> len | Null -> invalid_arg "Series.reserve: indexed series only" in
+  ensure_iota t.xs len n;
   Column.reserve t.ys n;
   t.reserved <- Int.max t.reserved n
 
 let commit t ~from ~len =
-  if not t.shared_x || from < 0 || from > t.len || len < t.len || len > Int.max t.reserved t.len then
+  if t.index_len == Null || from < 0 || from > t.len || len < t.len || len > Int.max t.reserved t.len then
     invalid_arg "Series.commit";
   t.len <- len;
   if from < len then touched t from len
 
 let front t k =
-  if not t.shared_x then invalid_arg "Series.front: indexed series only";
+  let len = match t.index_len with This len -> len | Null -> invalid_arg "Series.front: indexed series only" in
   if k < 0 || k > max_int - t.len then invalid_arg "Series.front: length";
   let reserved = Int.min t.reserved (max_int - k) + k in
-  ensure_iota (Int.max reserved (t.len + k));
+  ensure_iota t.xs len (Int.max reserved (t.len + k));
   Column.prepend t.ys k;
   t.reserved <- reserved;
   t.len <- t.len + k;
@@ -206,7 +205,7 @@ let nearest t v =
 
 (* Bytes held, for memory reporting. *)
 let footprint t =
-  (if t.shared_x then 0 else Column.footprint t.xs)
+  (if t.index_len == Null then Column.footprint t.xs else 0)
   + Column.footprint t.ys + Pyramid.footprint t.pyr
 
 let unsafe_xs t = t.xs

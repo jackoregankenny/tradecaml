@@ -1,4 +1,4 @@
-@@ portable
+@@ stateless
 
 (** Buffer growth for functions checked with [[@zero_alloc]].
 

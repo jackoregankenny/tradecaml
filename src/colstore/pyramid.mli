@@ -1,3 +1,5 @@
+@@ portable
+
 (** Min/max pyramid over a {!Column}, pinned to its physical positions, so
     it can be extended from either end at the cost of the new values. *)
 
