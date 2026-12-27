@@ -4,6 +4,8 @@
 
 Run trading strategies against a recorded day, and have the compiler refuse
 the ones that could see the future.
+[Try to cheat](https://jackoregankenny.github.io/tradecaml/blind.html) in the
+browser, or read [that page's market maker](../../demo/blind_market.ml).
 
 Link `(libraries tradecaml.blind)` and open nothing but
 [`Pure`](../pure/pure.ml). A strategy is a function from the past to a quote:

@@ -24,6 +24,7 @@
 <p align="center">
   <a href="https://jackoregankenny.github.io/tradecaml/terminal.html"><b>Open the live terminal</b></a> ·
   <a href="https://jackoregankenny.github.io/tradecaml/hindsight.html"><b>Hindsight</b></a> ·
+  <a href="https://jackoregankenny.github.io/tradecaml/blind.html"><b>Blind</b></a> ·
   <a href="https://jackoregankenny.github.io/tradecaml/gallery.html">Live BTC gallery</a> ·
   <a href="https://jackoregankenny.github.io/tradecaml/index.html">A million bars</a> ·
   <a href="#the-kit">The kit</a> ·
@@ -97,6 +98,21 @@ The checks cost nothing at run time, so [270 market makers](examples/sweep.ml)
 get through a real morning in SPY, 1.35 million events, in about a second. In five
 of six stocks the best of them made money that morning. In four of those five
 it lost money the same afternoon.
+
+<p align="center">
+  <a href="https://jackoregankenny.github.io/tradecaml/blind.html">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/img/blind-light.png">
+      <img src="docs/img/blind-dark.png" alt="A heatmap of the morning profits of 80 market makers with the best one selected, its profit falling once the afternoon starts, and 51 days of the same choice: the mornings add up to 3271 ticks and the afternoons to a loss of 494" width="100%">
+    </picture>
+  </a>
+</p>
+
+That is luck, and it is the part no compiler can catch. The picture is a
+simulated market: each morning the best of 80 rules wins, and in the afternoon
+it is worth about nothing.
+[Try it live](https://jackoregankenny.github.io/tradecaml/blind.html), and try
+to cheat.
 
 <a id="libraries"></a>
 
