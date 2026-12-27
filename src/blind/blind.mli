@@ -11,8 +11,8 @@
     A backtest lies when the strategy knows something it could not have
     known. Types close the usual ways in:
 
-    - Strategies are [stateless]. They cannot read a price array, a book or
-      a day they captured, keep anything from one run to the next, or
+    - Strategies are [stateless]. They cannot read prices from an array,
+      book or day they captured, keep anything from one run to the next, or
       consult a clock or random numbers. A run is a function of the
       strategy's parameters and the past.
     - What is recorded for each event must be immutable data. Recording a
@@ -23,7 +23,8 @@
     What types can't see is where a number came from. A parameter tuned on a
     day has seen that day, which is why to keep another sealed. Nor do they
     stop a strategy capturing data that can never change, such as a list or a
-    string of prices. Keep data in arrays, or better, only in a day.
+    string of prices. Even the length of an array is fixed and can be
+    read. Keep prices in arrays, or better, only in a day.
 
     {[
       open Pure
@@ -48,7 +49,12 @@ val no_bid : int
 val no_ask : int
 (** [max_int]. *)
 
-(** {2 Recording} *)
+(** {2 Recording}
+
+    Use the recorder and its Hindsight record on one domain until
+    finished. For floating-point data use a record such as
+    [type tick = { price : float }]. A bare [float] does not have
+    kind [immutable_data]. *)
 
 module Recorder : sig
   type ('e : immutable_data) t
@@ -67,7 +73,7 @@ end
 
 (** A stretch of recorded events to run strategies against as often as you
     like. It never changes, so any number of domains can use one at once. A
-    strategy can't use one at all, as nothing here is [stateless]. *)
+    strategy can't call [length] or {!run}, as neither is [stateless]. *)
 module Day : sig
   type ('e : immutable_data) t : immutable_data
 
@@ -84,7 +90,7 @@ val finish : 'e Recorder.t -> 'e Day.t
     takes any more events, after this or {!split}.
     @raise Invalid_argument if already finished or split. *)
 
-val split : 'e Recorder.t -> from:int -> #('e Day.t * 'e Sealed.t) @ unique
+val split : 'e Recorder.t -> from:int -> #('e Day.t * 'e Sealed.t) @ unique once
 (** Events before time [from] to study, and the rest sealed. O(log n). With
     [from:min_int] everything is sealed.
 
@@ -222,6 +228,6 @@ val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -
       Cores.map ~cores:8 (fun s -> Blind.run day ~delay ~post_only:true s) strategies
     ]} *)
 
-val test : ?log:Log.t -> 'e Sealed.t @ unique -> delay:int -> post_only:bool -> 'e strategy -> Result.t
+val test : ?log:Log.t -> 'e Sealed.t @ unique once -> delay:int -> post_only:bool -> 'e strategy -> Result.t
 (** {!run} on the sealed stretch, which this uses up. The strategy can look
     back to before it began. *)

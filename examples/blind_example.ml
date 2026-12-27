@@ -16,7 +16,11 @@ let joiner ~limit =
 let patient ~calm =
   Blind.strategy ~start:(fun () -> ref 0) (fun still past ->
     let { bid; ask } = Blind.Past.seen past in
-    let moved = Blind.Past.event past = 0 || Blind.Past.ago past 1 <> { bid; ask } in
+    let moved =
+      Blind.Past.event past = 0 ||
+      let prev = Blind.Past.ago past 1 in
+      prev.bid <> bid || prev.ask <> ask
+    in
     if moved then still := 0 else incr still;
     if !still >= calm then #(bid, ask) else #(Blind.no_bid, Blind.no_ask))
 

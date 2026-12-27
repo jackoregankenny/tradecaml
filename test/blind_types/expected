@@ -1,0 +1,125 @@
+File "ahead.ml", line 5, characters 6-12:
+5 |     #(prices.(Blind.Past.event past + 1), Blind.no_ask))
+          ^^^^^^
+Error: This value is "immutable"
+         because it is used inside the function at file "ahead.ml", lines 4-5, characters 39-56
+         which is expected to be "stateless".
+       However, the highlighted expression is expected to be "read_write".
+File "atomic.ml", line 5, characters 6-16:
+5 |     #(Atomic.get latest, Blind.no_ask))
+          ^^^^^^^^^^
+Error: The value "Atomic.get" is "stateful"
+       but is expected to be "stateless"
+         because it is used inside the function at file "atomic.ml", lines 4-5, characters 39-39
+         which is expected to be "stateless".
+File "clock.ml", line 4, characters 35-43:
+4 |   Blind.strategy ~start:(fun () -> Sys.time ()) (fun time _ ->
+                                       ^^^^^^^^
+Error: The value "Sys.time" is "stateful"
+       but is expected to be "stateless"
+         because it is used inside the function at file "clock.ml", line 4, characters 24-47
+         which is expected to be "stateless".
+File "compare_exception.ml", line 10, characters 10-16:
+10 |     #((if latest = target then 101 else 100), Blind.no_ask))
+               ^^^^^^
+Error: This expression has type "exn" but an expression was expected of type
+         "('a : immediate)"
+       The layout of exn is value non_float
+         because it is the primitive type exn.
+       But the layout of exn must be a sublayout of value non_pointer.
+       Note: The layout of immediate is value non_pointer.
+       Note: The kinds mutable_data, immutable_data, and sync_data have
+       the layout value non_float.
+File "compare_past.ml", line 6, characters 10-14:
+6 |     #((if past <> past then 100 else Blind.no_bid), Blind.no_ask))
+              ^^^^
+Error: This expression has type "'a Blind.Past.t"
+       but an expression was expected of type "('b : immediate)"
+       The layout of 'a Blind.Past.t is value.
+       But the layout of 'a Blind.Past.t must be a sublayout of
+           value non_pointer.
+       Note: The layout of immediate is value non_pointer.
+File "helper.ml", line 9, characters 42-47:
+9 | let strategy : int Blind.strategy = quote price
+                                              ^^^^^
+Error: This value is "stateful"
+         because it contains a usage (of the value "latest" at file "helper.ml", line 8, characters 15-21)
+         which is expected to be "read_write".
+       However, the highlighted expression is expected to be "stateless".
+File "history.ml", line 4, characters 6-20:
+4 |     #(Hindsight.fill h ~at ~side:Buy ~price:100, Blind.no_ask))
+          ^^^^^^^^^^^^^^
+Error: The value "Hindsight.fill" is "stateful"
+       but is expected to be "stateless"
+         because it is used inside the function at file "history.ml", lines 2-4, characters 39-63
+         which is expected to be "stateless".
+File "live_book.ml", line 2, characters 31-35:
+2 |   Blind.Recorder.see r ~time:0 book
+                                   ^^^^
+Error: This expression has type "Md.Depth.t"
+       but an expression was expected of type "('a : immutable_data)"
+       The kind of Md.Depth.t is mutable_data.
+       But the kind of Md.Depth.t must be a subkind of immutable_data.
+File "loop.ml", line 4, characters 23-26:
+4 |     ignore (Blind.test day ~delay ~post_only:true strategy)
+                           ^^^
+Error: The value "day" is "once"
+         because it is an element of the tuple at file "loop.ml", line 2, characters 18-39
+         which is "once".
+       However, the value "day" highlighted is expected to be "many"
+         because it is used in a loop (at file "loop.ml", lines 3-5, characters 2-6).
+File "mutable_quote.ml", line 4, characters 31-32:
+4 |   Blind.Recorder.see r ~time:0 q
+                                   ^
+Error: This expression has type "quote" but an expression was expected of type
+         "('a : immutable_data)"
+       The kind of quote is mutable_data
+         because of the definition of quote at file "mutable_quote.ml", line 1, characters 0-45.
+       But the kind of quote must be a subkind of immutable_data.
+File "nested_run.ml", line 3, characters 17-26:
+3 |     let result = Blind.run day ~delay:0 ~post_only:true other in
+                     ^^^^^^^^^
+Error: The value "Blind.run" is "stateful"
+       but is expected to be "stateless"
+         because it is used inside the function at file "nested_run.ml", lines 2-4, characters 39-33
+         which is expected to be "stateless".
+File "optional_day.ml", line 3, characters 18-27:
+3 |   let run ?(day = afternoon) delay = Blind.test day ~delay ~post_only:true strategy in
+                      ^^^^^^^^^
+Error: This value is "once" but is expected to be "many".
+File "random_bid.ml", line 3, characters 6-16:
+3 |     #(Random.int 100, Blind.no_ask))
+          ^^^^^^^^^^
+Error: The value "Random.int" is "stateful"
+       but is expected to be "stateless"
+         because it is used inside the function at file "random_bid.ml", lines 2-3, characters 39-36
+         which is expected to be "stateless".
+File "remembered.ml", line 7, characters 4-9:
+7 |     total := !total + Blind.Past.seen past;
+        ^^^^^
+Error: This value is "immutable"
+         because it is used inside the function at file "remembered.ml", lines 6-8, characters 39-28
+         which is expected to be "stateless".
+       However, the highlighted expression is expected to be "read_write".
+File "save_past.ml", line 5, characters 21-25:
+5 |     previous := Some past;
+                         ^^^^
+Error: This value is "local" to the parent region
+       but is expected to be "global"
+         because it is contained (via constructor "Some") in the value at file "save_past.ml", line 5, characters 16-25
+         which is expected to be "global".
+File "shared_start.ml", line 5, characters 35-39:
+5 |   Blind.strategy ~start:(fun () -> last) (fun state _ ->
+                                       ^^^^
+Error: This value is "immutable"
+         because it is used inside the function at file "shared_start.ml", line 5, characters 24-40
+         which is expected to be "stateless".
+       However, the highlighted expression is expected to be "read_write".
+File "twice.ml", line 4, characters 24-27:
+4 |   let slow = Blind.test day ~delay:1 ~post_only:true strategy in
+                            ^^^
+Error: This value is used here,
+       but it is defined as once and has already been used at:
+File "twice.ml", line 3, characters 24-27:
+3 |   let fast = Blind.test day ~delay:0 ~post_only:true strategy in
+                            ^^^
