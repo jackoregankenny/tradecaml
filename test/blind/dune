@@ -1,3 +1,7 @@
 (test
  (name test_blind)
  (libraries tradecaml.blind))
+
+(rule
+ (alias model)
+ (action (run %{exe:test_blind.exe} --model)))
