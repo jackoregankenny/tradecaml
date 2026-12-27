@@ -1,7 +1,7 @@
 (* Choose a market maker on the morning of a real day, then test the one chosen
    on the afternoon, once.
 
-     scripts/build.sh examples/sweep.exe
+     scripts/build.sh ./examples/sweep.exe
      _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY
 
    src/itch/README.md says how to get the file. Money is in cents, before fees. *)

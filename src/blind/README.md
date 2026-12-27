@@ -37,32 +37,57 @@ let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~limit:3) in
 ## What does not compile
 
 A backtest that knows something it shouldn't have looks brilliant, and nothing
-crashes. These are the usual ways it happens. Each is a file in
-[the tests](../../test/blind_types), with the compiler's own message beside it.
+crashes. These are the usual ways it happens. Each is a program in
+[the tests](../../test/blind_types), checked against
+[the compiler's full message](../../test/blind_types/expected).
 
 | The mistake | What the compiler says |
 |---|---|
 | Reading ahead in an array of prices | *This value is "immutable" […] However, the highlighted expression is expected to be "read_write".* |
-| Asking the day, or another run, for the answer | *The value "Blind.run" is "stateful" but is expected to be "stateless".* |
+| Asking the record, or another run, for the answer | *The value "Hindsight.fill" is "stateful" but is expected to be "stateless".* |
 | Remembering something from the last run | as for the array |
 | Using random numbers or the clock | *The value "Random.int" is "stateful" but is expected to be "stateless".* |
 | Recording the live book, which at replay shows the closing book at every event | *The kind of Md.Depth.t must be a subkind of immutable_data.* |
 | Keeping the view of the past, which moves on without you | *This value is "local" to the parent region but is expected to be "global".* |
-| Testing on the sealed afternoon twice | *This value is used here, but it has already been used as unique.* |
+| Testing on the sealed afternoon twice | *This value is used here, but it is defined as once and has already been used.* |
 
-Nothing here is checked at run time, so it costs nothing. A strategy is a
+None of this is checked at run time, so it costs nothing. A strategy is a
 `stateless` function: OxCaml then gives it no way to reach mutable data it
 wasn't handed. The day is not something it is handed.
 
 ## Why the afternoon is sealed
 
-Types can't see where a number came from. Try enough settings on one morning and
-the best will look good by luck. On 30 December 2019 we ran 270 variations of
-one market maker on each of three stocks until 12:45, and then on the
-afternoon. In SPY and in INTC, the eight best of the morning all lost money in
-the afternoon. In SPY the three worst made money.
+Types can't see where a number came from. Try enough settings on one morning
+and the best will look good by luck.
 
-`Blind.test` uses up the sealed day. The compiler won't let you ask again.
+[`sweep`](../../examples/sweep.ml) tries 270 variations of one market maker on
+the morning of a real Nasdaq day, 30 December 2019. It keeps the best of those
+with at least 50 trades, and tests that one on the afternoon:
+
+| | Chosen for its morning | Its afternoon |
+|---|---:|---:|
+| AAPL | +1,020 | −254 |
+| SPY | +1,142 | −217 |
+| INTC | +329 | −211 |
+| MSFT | +148 | +20 |
+| AMD | −36 | +52 |
+| TSLA | +1,320 | −1,992 |
+
+Those are cents before fees, trading one share at a time and reacting in 100
+microseconds. Four of the five that made money in the morning lost money in the
+afternoon. `Blind.test` uses up the sealed day, so you find that out once and
+can't go back for a luckier setting.
+
+To repeat it, [cut out the stocks](../itch/README.md#tests-and-measurement) and
+run:
+
+```sh
+scripts/build.sh ./examples/sweep.exe
+_build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSLA
+```
+
+On an M4 Pro's 12 cores the 270 runs over SPY's 1.35 million morning events
+take 1.4 seconds.
 
 ## How orders trade
 
@@ -77,6 +102,8 @@ the strategy.
   nothing.
 - **Too late is too late.** If your order trades before your cancel gets
   there, you own it.
+- **The day ends with its last event.** An order that would arrive after it
+  never does. What is still held is priced at the best price to close it at.
 - **`post_only`** orders are refused if they would trade on arrival. Others
   take the price that is showing.
 
@@ -97,3 +124,11 @@ A finished day never changes, so many strategies can use it at once:
   the clock.
 - Everything a strategy calls must be marked `stateless`. The standard library
   isn't yet, so [`Pure`](../pure/pure.ml) redeclares the parts that qualify.
+  Its `=` and `<` compare ints and other immediate values only, because
+  comparing whole structures can look inside things a strategy shouldn't.
+  Write `Float.(x < y)` and `String.equal`. Of this kit, the
+  [`stats`](../stats/README.md) averages, the [`micro`](../micro/README.md)
+  measures and the [`ta`](../ta/README.md) kernels can be used inside a
+  strategy as they are.
+- `Obj.magic`, `unsafe_` functions and your own `external`s can break any
+  promise a type makes, including these.
