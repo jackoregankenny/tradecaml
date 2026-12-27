@@ -195,3 +195,188 @@ let () =
   let day = day [ [ show Sell 10 100 ], no_bid, 10; [ show Sell 10 (-100); show Buy 100 1 ], 100, no_ask ] in
   let result, _ = play day [ 10, 100; no_bid, 0 ] in
   assert (result.cash = -1000 && result.closing = 10_000 && result.unclosed = 99)
+
+let layers ?(delay = 0) events step =
+  let log = Log.create () in
+  let result = run ~log (day events) ~delay ~post_only:false (ladder ~start:(fun () -> ()) step) in
+  result, List.init (Log.length log) (fun i -> Log.(event log i, price log i, lots log i, taken log i))
+
+(* Bid once. Repeating the original sizes would top up after every fill. *)
+let pair =
+  let open Pure in
+  fun () p (q @ local) ->
+    let lots price = if Past.event p = 0 then 2 else Past.bid_at p ~price in
+    Quotes.bid q ~price:99 ~lots:(lots 99);
+    Quotes.bid q ~price:100 ~lots:(lots 100)
+
+(* The sell of four reaches both prices. Reporting each execution on
+   its own must not give us another lot at 99. *)
+let () =
+  let start = [ quiet no_bid no_ask; [ show Buy 100 1; show Buy 99 3 ], 100, no_ask ] in
+  let a = trade Buy 100 ~born:1 1 and b = trade Buy 99 ~born:1 3 in
+  let _, together = layers (start @ [ [ a; b ], no_bid, no_ask ]) pair in
+  let _, apart = layers (start @ [ [ a ], 99, no_ask; [ b ], no_bid, no_ask ]) pair in
+  assert (together = [ 2, 100, 2, false; 2, 99, 1, false ]);
+  assert (apart = [ 2, 100, 1, false; 3, 100, 1, false; 3, 99, 1, false ])
+
+(* The offer at 100 displaced nobody. Making the 99s wait for two lots
+   would cost them the whole of the next offer. *)
+let () =
+  let _, trades = layers [ quiet no_bid no_ask; [ join Sell 100 2 ], no_bid, 100;
+                           [ join Sell 99 2 ], no_bid, 99 ] pair in
+  assert (trades = [ 1, 100, 2, false; 2, 99, 2, false ])
+
+(* The allotment misses the best bid. Scheduling only that bid loses it. *)
+let () =
+  let auction h = crossed h ~price:99 in
+  let allot h = allotted h ~side:Buy ~price:99 ~born:2 ~lots:1 in
+  let _, trades = layers [ [ auction ], no_bid, no_ask; quiet no_bid no_ask;
+                           [ show Buy 99 1 ], 99, no_ask; [ allot; show Buy 99 (-1) ], no_bid, no_ask ] pair in
+  assert (trades = [ 3, 99, 1, false ])
+
+(* Only the 100 moves, to 97. Replacing the order at 99 would put it
+   behind the maker born at event 1. *)
+let () =
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      let top = if Past.event p = 0 then 100 else 99 in
+      for price = top - 2 to top do
+        if Past.event p < 2 || price <> 99 then Quotes.bid q ~price ~lots:1
+      done
+  in
+  let r, trades = layers [ quiet no_bid no_ask; [ show Buy 99 1 ], 99, no_ask;
+                           [ trade Buy 99 ~born:1 1 ], no_bid, no_ask ] step in
+  assert (r.sent = 4 && trades = [ 2, 99, 1, false ])
+
+(* The old bids can all trade before their reductions arrive. No part of
+   a reduction or a cancel can fund another order in the meantime. *)
+let () =
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      if abs (Past.position p) > 5 then failwith "over the limit";
+      Quotes.limit q 5;
+      if Past.event p = 1 then begin
+        if Past.bid_size p <> 5 || Past.bid p <> 10 || Past.bid_at p ~price:9 <> 1 then failwith "limit";
+        Quotes.bid q ~price:10 ~lots:1
+      end else begin
+        let price = 10 + Past.event p mod 3 in
+        Quotes.bid q ~price:(price - 1) ~lots:4;
+        Quotes.bid q ~price ~lots:2;
+        Quotes.bid q ~price ~lots:2
+      end
+  in
+  let quiets n = List.init n (fun _ -> quiet no_bid no_ask) in
+  let events = quiets 21 @ [ [ join Sell 8 100 ], no_bid, 8 ] @ List.init 25 (fun _ -> quiet no_bid 8) in
+  let r, _ = layers ~delay:20 events step in
+  assert (r.bought = 5 && r.taken = 0)
+
+(* At either extreme the room on the closing side can exceed max_int.
+   Zero still lets us close, but not go through flat. *)
+let () =
+  List.iter (fun (side : Hindsight.side) ->
+      let step =
+        let open Pure in
+        fun () p (q @ local) ->
+          let long = side = Sell in
+          let close (q @ local) lots = if long then Quotes.ask q ~price:0 ~lots else Quotes.bid q ~price:0 ~lots in
+          match Past.event p with
+          | 0 ->
+              Quotes.limit q max_int;
+              if long then Quotes.bid q ~price:0 ~lots:max_int else Quotes.ask q ~price:0 ~lots:max_int
+          | 1 -> Quotes.limit q (max_int - 1); close q max_int
+          | 2 ->
+              let left = if long then Past.ask_at p ~price:0 else Past.bid_at p ~price:0 in
+              if left <> max_int then failwith "room overflowed";
+              Quotes.limit q 0;
+              close q max_int
+          | _ ->
+              Quotes.limit q 0;
+              close q 2
+      in
+      let start = [ show side 0 max_int ], (if side = Buy then 0 else no_bid), (if side = Sell then 0 else no_ask) in
+      let r, _ = layers [ start; [ show side 0 (-max_int) ], no_bid, no_ask; quiet no_bid no_ask;
+                          [ join (if side = Buy then Sell else Buy) 0 max_int ], (if side = Sell then 0 else no_bid),
+                          (if side = Buy then 0 else no_ask) ] step in
+      assert (r.sent = 2 && Result.position r = 0)) [ Buy; Sell ]
+
+(* Neither a rest nor an auction clear is a maker. A maker born at event
+   zero counts just as much as a late allotment. *)
+let () =
+  let h = Hindsight.create () in
+  let event () = ignore (begin_event h : int) in
+  let close () = touch h ~bid:no_bid ~ask:no_ask in
+  let worst event side = worst_traded h ~event ~side in
+  event ();
+  rested h ~side:Sell ~price:2 ~lots:1;
+  crossed h ~price:3;
+  close ();
+  assert (worst 0 Buy = no_bid && worst 0 Sell = no_ask);
+  event ();
+  executed h ~side:Buy ~price:8 ~born:0 ~lots:max_int;
+  executed h ~side:Buy ~price:10 ~born:0 ~lots:1;
+  allotted h ~side:Sell ~price:12 ~born:0 ~lots:1;
+  executed h ~side:Sell ~price:11 ~born:0 ~lots:1;
+  close ();
+  assert (worst 1 Buy = 8 && worst 1 Sell = 12)
+
+(* A zero limit must not hide a crossed ladder. Overflow is across all
+   prices on a side, even if not one lot would be sent. *)
+let () =
+  let invalid step =
+    match layers [ quiet no_bid no_ask ] step with
+    | exception Invalid_argument _ -> ()
+    | _ -> failwith "bad ladder accepted"
+  in
+  invalid (fun () _ q -> Quotes.limit q (-1));
+  invalid (fun () _ q ->
+      Quotes.limit q 0;
+      Quotes.bid q ~price:4 ~lots:1;
+      Quotes.bid q ~price:5 ~lots:1;
+      Quotes.ask q ~price:5 ~lots:1);
+  invalid (fun () _ q ->
+      Quotes.limit q 0;
+      Quotes.ask q ~price:1 ~lots:max_int;
+      Quotes.ask q ~price:2 ~lots:1)
+
+(* We bid 10 and get the sale recorded at 9. The displaced bid is at
+   9, so emptying 10 cannot free our new bid at 9. A new bid at 8
+   must wait too, even though no one has traded at 8. *)
+let () =
+  let start = [ quiet no_bid no_ask; [ show Buy 9 2 ], 9, no_ask; [ trade Buy 9 ~born:1 1 ], 9, no_ask ] in
+  let sell = [ trade Buy 7 ~born:4 1 ], 7, no_ask in
+  let events = start @ [ [ show Buy 9 (-1) ], no_bid, no_ask; [ show Buy 7 3 ], 7, no_ask; sell; sell ] in
+  List.iter (fun price ->
+      let _, trades = play (day events) [ 10, 1; 10, 1; price, 1 ] in
+      assert (trades = [ 2, 10, 1, false; 6, price, 1, false ])) [ 9; 8 ]
+
+(* Conversely, the maker we displaced at 9 is behind a fresh 10.
+   Counting that maker at our own price would cost us the second sale. *)
+let () =
+  let events =
+    [ [ show Buy 9 3 ], 9, no_ask;
+      [ trade Buy 9 ~born:0 1; show Buy 10 1 ], 10, no_ask;
+      [ trade Buy 10 ~born:1 1; trade Buy 9 ~born:0 1 ], 9, no_ask ]
+  in
+  let _, trades = play (day events) [ 10, 1; 10, 1 ] in
+  assert (trades = [ 1, 10, 1, false; 2, 10, 1, false ])
+
+(* A clipped request may be repeated verbatim. It needs another look
+   after the old ask's cancel arrives, even if nothing has traded. *)
+let () =
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      Quotes.limit q 0;
+      Quotes.limit q 3;
+      if Past.event p = 0 then Quotes.ask q ~price:4 ~lots:3
+      else if Past.event p >= 2 then begin
+        Quotes.ask q ~price:6 ~lots:3;
+        Quotes.ask q ~price:5 ~lots:1;
+        if Past.event p = 4 && Past.ask_size p <> 0 then failwith "cancel still in flight";
+        if Past.event p = 5 && (Past.ask p <> 5 || Past.ask_at p ~price:6 <> 2) then failwith "room freed"
+      end
+  in
+  let r, _ = layers ~delay:2 (List.init 7 (fun _ -> quiet no_bid no_ask)) step in
+  assert (r.sent = 4)
