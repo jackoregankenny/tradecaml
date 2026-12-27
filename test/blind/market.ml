@@ -127,7 +127,7 @@ let replay events =
   in
   r, data
 
-let generate seed =
+let generate ?length seed =
   let rng = Random.State.make [| seed |] and book = create_book () and time = ref (-10) in
   let draw n = Random.State.int rng n in
   let allot = ref None in
@@ -163,7 +163,8 @@ let generate seed =
     | 11 | 12 | 13 | 14 -> Add (side, (match side with Buy -> -abs p | Sell -> abs p), qty)
     | _ -> Add (side, p, qty)
   in
-  Array.init (30 + draw 50) (fun e ->
+  let short = 30 + draw 50 in
+  Array.init (Option.value length ~default:short) (fun e ->
       let event = match !allot with Some a -> allot := None; a | None -> next () in
       step book e event;
       time := !time + draw 4;

@@ -2,7 +2,25 @@ open Naive
 
 let strategy params =
   let open Pure in
-  Blind.strategy ~start:(fun () -> ()) (fun () p ->
+  if params.depth > 1 then
+    Blind.ladder ~start:(fun () -> ref ([], [])) (fun previous p quotes ->
+        Blind.Quotes.limit quotes params.limit;
+        let open Blind.Past in
+        let changed = match layers params (event p) (seen p) with
+          | None -> false
+          | Some prices -> previous := prices; true
+        in
+        let rec emit buy = function
+          | [] -> ()
+          | (price, n) :: rest ->
+              if buy then Blind.Quotes.bid quotes ~price ~lots:(if changed then n else bid_at p ~price)
+              else Blind.Quotes.ask quotes ~price ~lots:(if changed then n else ask_at p ~price);
+              emit buy rest
+        in
+        let bids, asks = !previous in
+        emit true bids;
+        emit false asks; ())
+  else Blind.strategy ~start:(fun () -> ()) (fun () p ->
       let open Blind.Past in
       let limit = params.limit in
       let bid, bid_size, ask, ask_size =
@@ -33,8 +51,8 @@ let describe = function
         n p (if t then "take" else "make")
 
 let check name book day r =
-  let { seed; delay; post_only; limit } = r.params in
-  let context = Printf.sprintf "%s seed %d delay %d post_only %b limit %d" name seed delay post_only limit in
+  let { seed; delay; post_only; limit; depth } = r.params in
+  let context = Printf.sprintf "%s seed %d delay %d post_only %b limit %d depth %d" name seed delay post_only limit depth in
   let log = Blind.Log.create () and want = expected book r in
   let got =
     try Blind.run ~log day ~delay ~post_only (strategy r.params)
@@ -77,7 +95,7 @@ let stock data ~until locate name =
   let book = Ghost.create () and event = ref 0 and time = ref 0 in
   let trials = Array.init 6 (fun i ->
       let delay = [|0; 5_000; 3_000_000|].(i / 2) in
-      create { seed = locate * 6 + i; delay; post_only = i mod 2 = 1; limit = 3000 + 500 * i }) in
+      create { depth = [|1; 2; 3; 1; 4; 5|].(i); seed = locate * 6 + i; delay; post_only = i mod 2 = 1; limit = 3000 + 500 * i }) in
   messages data (fun m ->
       if Itch.locate m = locate && Itch.timestamp m < until then begin
         if Itch.Stock.apply stock m then begin

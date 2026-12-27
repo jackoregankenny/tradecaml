@@ -161,6 +161,12 @@ val rest_lots : t -> event:int -> side:side -> price:int -> int [@@zero_alloc]
 (** The part of {!fill_lots} that came to rest, for an order on [side] at
     [price] waiting there at the time. O(log N + r). *)
 
+val worst_traded : t -> event:int -> side:side -> int [@@zero_alloc]
+(** The worst price at which anybody on [side] traded in an event, the last its
+    lots got to: that of an order {!executed} or {!allotted}, or the price an
+    auction {!crossed} at. The empty value of {!best} if nobody did.
+    O(log N + r). *)
+
 val raster : t -> side:side -> ats:int array -> low:int -> height:int -> dst:int array -> unit [@@zero_alloc]
 (** For [W = Array.length ats], write {!fill} at [ats.(x)] and tick
     [low + y] to [dst.(y * W + x)] for [0 <= y < height]. Events must
