@@ -269,7 +269,11 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
           List.iter (fun (t, _, _, fresh, debt) ->
               t.behind <- max 0 (debt - max 0 (consumed - fresh))) !snapshots;
           Option.iter (fun r ->
-              remember_people side r ~least:(ahead_at r) (max 0 (!used - consumed))) !worst
+              remember_people side r ~least:(ahead_at r) (max 0 (!used - consumed))) !worst;
+          (* Only our own trades make people wait. *)
+          let traded = if side = Buy then !bought else !sold in
+          List.iter (fun (t, _, _, _, _) -> assert (t.behind <= traded)) !snapshots;
+          Hashtbl.iter (fun (s, _) n -> assert (s <> side || n <= traded)) waiting
       | _ -> ()
     in
     sweep Buy;
