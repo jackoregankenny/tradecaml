@@ -21,9 +21,9 @@ let decide =
 
 exception Difference of view * view
 
-let strategy (seed : int) (expected : view list) =
+let observer (seed : int) (expected : view list) (prefix : seen list) =
   let open Pure in
-  Blind.strategy ~start:(fun () -> ref seed, ref expected, ref []) (fun (state, rest, history) p ->
+  Blind.strategy ~start:(fun () -> ref seed, ref expected, ref prefix) (fun (state, rest, history) p ->
       let open Past in
       let v = { event = event p; time = time p; seen = seen p; position = position p;
                 cash = cash p; bid = bid p; ask = ask p } in
@@ -32,12 +32,30 @@ let strategy (seed : int) (expected : view list) =
        | want :: tail ->
            if v <> want then raise (Difference (want, v));
            rest := tail);
-      history := v :: !history;
+      history := v.seen :: !history;
+      let rec check n (items : seen list) =
+        match items with
+        | [] -> ()
+        | head :: tail ->
+            if ago p n <> head then failwith "ago";
+            check (n + 1) tail
+      in
+      check 0 !history;
+      let rec lookup time (items : seen list) =
+        match items with
+        | [] -> failwith "empty history"
+        | [first] -> first
+        | head :: tail -> if head.time <= time then head else lookup time tail
+      in
+      let verify time =
+        if as_of p ~time <> lookup time !history then failwith "as_of"
+      in
+      verify v.time;
+      verify min_int;
+      if v.time > min_int then verify (v.time - 1);
       decide state v)
 
-let entries log =
-  List.init (Log.length log) (fun i ->
-      Log.event log i, Log.side log i, Log.price log i, Log.taken log i)
+let entries = Boundaries.contents
 
 let show v =
   Printf.sprintf "event %d time %d position %d cash %d bid %d ask %d"
@@ -47,27 +65,62 @@ let summary (r : Result.t) =
   Printf.sprintf "bought %d sold %d taken %d refused %d sent %d cash %d mark %d"
     r.bought r.sold r.taken r.refused r.sent r.cash r.mark
 
-let check seed events delay post_only =
-  let r, data = replay events in
-  let day = finish r and log = Log.create () in
+let describe trades =
+  String.concat " " (List.map (fun (e, side, p, taken) ->
+      Printf.sprintf "%d/%s/%d/%b" e (if side = Hindsight.Buy then "B" else "S") p taken) trades)
+
+let expect seed events data ~first ~stop ~delay ~post_only log =
   let want, trades, views =
-    Simulator.run events data ~first:0 ~stop:(Array.length events) ~delay ~post_only (decide (ref seed))
+    Simulator.run events data ~first ~stop ~delay ~post_only (decide (ref seed))
   in
-  let fail a b =
-    Printf.ksprintf failwith "seed %d delay %d post_only %b: expected %s, got %s"
-      seed delay post_only a b
+  let prefix = List.init first (fun i -> data.(first - i - 1)) in
+  let verify got =
+    let fail a b =
+      Printf.ksprintf failwith "seed %d [%d,%d) delay %d post_only %b: expected %s, got %s"
+        seed first stop delay post_only a b
+    in
+    if got <> want then fail (summary want) (summary got);
+    let pos = want.bought - want.sold in
+    assert (Result.position got = pos && Result.worth got = want.cash + pos * want.mark);
+    if entries log <> trades then fail (describe trades) (describe (entries log))
   in
-  match run ~log day ~delay ~post_only (strategy seed views) with
-  | exception Difference (a, b) -> fail (show a) (show b)
-  | got ->
-      if got <> want then fail (summary want) (summary got);
-      let pos = want.bought - want.sold in
-      assert (Result.position got = pos && Result.worth got = want.cash + pos * want.mark);
-      let describe trades =
-        String.concat " " (List.map (fun (e, side, p, taken) ->
-            Printf.sprintf "%d/%s/%d/%b" e (if side = Hindsight.Buy then "B" else "S") p taken) trades)
-      in
-      if entries log <> trades then fail (describe trades) (describe (entries log))
+  observer seed views prefix, verify
+
+let whole seed events =
+  let r, data = replay events in
+  let day = finish r and log = Log.create () and stop = Array.length events in
+  assert (Day.length day = stop);
+  List.iter (fun delay ->
+      List.iter (fun post_only ->
+          let s, verify = expect seed events data ~first:0 ~stop ~delay ~post_only log in
+          verify (run ~log day ~delay ~post_only s)) [true; false])
+    [0; 1; seed mod 9; max_int]
+
+let parts seed events from =
+  let r, data = replay events in
+  let #(day, sealed) = split r ~from in
+  let cut = Array.fold_left (fun i (time, _) -> if time < from then i + 1 else i) 0 events in
+  assert (Day.length day = cut);
+  let delay = seed mod 5 and post_only = seed mod 2 = 0 and log = Log.create () in
+  let part = expect seed events data ~delay ~post_only in
+  let s, verify = part ~first:0 ~stop:cut log in
+  verify (run ~log day ~delay ~post_only s);
+  let s, verify = part ~first:cut ~stop:(Array.length events) log in
+  verify (test ~log sealed ~delay ~post_only s)
+
+let properties seed events =
+  try
+    whole seed events;
+    parts seed events (fst events.(Array.length events / 2))
+  with Difference (a, b) ->
+    Printf.ksprintf failwith "seed %d: expected %s, got %s" seed (show a) (show b)
+
+let cuts () =
+  let add = Add (Sell, 1, 1) in
+  List.iter (fun events ->
+      whole 7 events;
+      List.iter (parts 7 events) [min_int; 0; max_int])
+    [[||]; [| 0, add |]; [| min_int, add; 0, add; 0, add; max_int, add |]]
 
 (* The sale arrives at 3 and the purchase at 4, both after event 1. *)
 let arrival_order () =
@@ -78,15 +131,40 @@ let arrival_order () =
         if Past.event p = 0 then #(no_bid, 5) else #(6, no_ask))
   in
   let log = Log.create () in
-  let _ = run ~log (finish r) ~delay:3 ~post_only:false s in
+  let day = finish r in
+  let result = run ~log day ~delay:3 ~post_only:false s in
+  assert (run day ~delay:3 ~post_only:false s = result);
   assert (entries log = [1, Hindsight.Sell, 5, true; 1, Hindsight.Buy, 6, true])
+
+let allocation () =
+  let h = Hindsight.create () in
+  let r = Recorder.create h in
+  for time = 0 to 99_999 do
+    Boundaries.close h;
+    Recorder.see r ~time ()
+  done;
+  let day = finish r and log = Log.create () in
+  let s =
+    let open Pure in
+    strategy ~start:(fun () -> ()) (fun () p ->
+        if Past.event p mod 2 = 0 then #(2, no_ask) else #(no_bid, 1))
+  in
+  let measure () =
+    let before = Gc.allocated_bytes () in
+    let result = run day ~log ~delay:0 ~post_only:false s in
+    let words = (Gc.allocated_bytes () -. before) /. float (Sys.word_size / 8) in
+    assert (result.taken = 100_000 && Log.length log = 100_000);
+    words
+  in
+  (* Warm both log buffers. *)
+  ignore (measure ());
+  ignore (measure ());
+  let words = measure () in
+  if words > 256. then Printf.ksprintf failwith "Blind.run allocated %.0f words" words
 
 let () =
   Boundaries.check ();
   arrival_order ();
-  for seed = 1 to 500 do
-    let events = generate seed in
-    List.iter (fun delay ->
-        check seed events delay true;
-        check seed events delay false) [0; 1; seed mod 9; max_int]
-  done
+  cuts ();
+  for seed = 1 to 500 do properties seed (generate seed) done;
+  allocation ()

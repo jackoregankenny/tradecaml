@@ -90,6 +90,16 @@ let check () =
   let reject delay s =
     invalid (fun () -> run day delay s);
     assert (contents log = trades);
+    invalid (fun () ->
+        let h = Hindsight.create () in
+        let r = Recorder.create h in
+        for time = 1 to 2 do
+          close h;
+          Recorder.see r ~time time
+        done;
+        let #(_, sealed) = split r ~from:min_int in
+        test ~log sealed ~delay ~post_only:false s);
+    assert (contents log = trades);
     assert (run day 0 good = result && contents log = trades)
   in
   reject (-1) good;
