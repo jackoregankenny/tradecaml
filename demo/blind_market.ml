@@ -23,14 +23,20 @@ let noon = 5400
 let record seed =
   let market = Hindsight_market.create ~seed () in
   let recorder = Blind.Recorder.create market.history and book = market.book in
-  let quotes = Array.init (2 * noon) (fun time ->
+  let quotes = Array.make (2 * noon) { bid = 0; ask = 0; bids = 0; asks = 0 } in
+  let next = ref 0 in
+  (* Let the page yield between batches of events. *)
+  fun () ->
+    let stop = min (Array.length quotes) (!next + 256) in
+    for time = !next to stop - 1 do
       Hindsight_market.step market;
       let bid = Lob.best_bid book and ask = Lob.best_ask book in
       let quote = { bid; ask; bids = Lob.depth book Buy bid; asks = Lob.depth book Sell ask } in
       Blind.Recorder.see recorder ~time quote;
-      quote)
-  in
-  recorder, quotes
+      quotes.(time) <- quote
+    done;
+    next := stop;
+    if stop = Array.length quotes then Some (recorder, quotes) else None
 
 (* Mark each position at the price to close it, just as Result.worth does.
    Log.event still counts from the open when we test the afternoon. *)
@@ -66,8 +72,7 @@ let dishonest (quotes : quote array) =
         #( (if held < 3 && next.bid >= q.bid then q.bid else Blind.no_bid),
            if held > -3 && next.ask <= q.ask then q.ask else Blind.no_ask ))
 
-let comparison seed =
-  let recorder, quotes = record seed in
+let comparison (recorder, quotes) =
   let day = Blind.finish recorder in
   let replay strategy =
     let log = Blind.Log.create () in
@@ -97,8 +102,7 @@ type day = {
   afternoon : quote Blind.Sealed.t Once.t;
 }
 
-let create seed =
-  let recorder, quotes = record seed in
+let create (recorder, quotes) =
   let #(morning, afternoon) = Blind.split recorder ~from:noon in
   { quotes; morning; afternoon = Once.create afternoon }
 

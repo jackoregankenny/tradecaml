@@ -8,7 +8,8 @@
 
 (rule
  (alias demo)
- (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js)
+ (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js
+       blind.html blind.bc.js)
  (action (progn)))
 
 (library
@@ -47,3 +48,10 @@
  (name blind_market)
  (modules blind_market)
  (libraries tradecaml hindsight_market))
+
+(executable
+ (name blind)
+ (modules blind blind_cases blind_plot)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web blind_market))
