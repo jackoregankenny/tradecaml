@@ -1,3 +1,5 @@
+@@ portable
+
 (** Level-of-detail polyline extraction (M4).
 
     Reduces the visible part of a series to at most four vertices per group
