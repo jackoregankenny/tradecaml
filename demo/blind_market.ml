@@ -4,7 +4,8 @@ type quote = { bid : int; ask : int; bids : int; asks : int }
 type rule = { limit : int; thin : int; lean : int }
 
 (* As in examples/sweep.ml, join a queue only if it is at least [thin] %
-   of the opposite queue. Raise that bar for each lot already held. *)
+   of the opposite queue. Raise that bar for each lot already held. With no
+   delay a cancel can't be too late, so the position alone keeps the limit. *)
 let maker { limit; thin; lean } =
   let open Pure in
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
@@ -57,20 +58,22 @@ let line quotes log ~first ~length =
       let mark = if mark = Blind.no_bid || mark = Blind.no_ask then !last else mark in
       !cash + !held * mark)
 
-(* The rejected array read never runs. Blind cannot tell where an immutable
-   list came from. Deliberately capture the next quote, one event
-   ahead, and pull a quote just before that side moves against us. *)
+(* The rejected array read never runs, but Blind can't tell where an immutable
+   list came from. So capture the quotes from one minute on, and join a side
+   only if its price won't have moved against us by then. *)
+let minute = 30
+
 let dishonest (quotes : quote array) =
-  let future = List.tl (Array.to_list quotes) in
+  let later = Array.(to_list (sub quotes minute (length quotes - minute))) in
   let open Pure in
-  Blind.strategy ~start:(fun () -> ref future) (fun remaining past ->
-    let q = Blind.Past.seen past and held = Blind.Past.position past in
-    match !remaining with
+  Blind.strategy ~start:(fun () -> ref later) (fun later past ->
+    let now = Blind.Past.seen past and held = Blind.Past.position past in
+    match !later with
     | [] -> #(Blind.no_bid, Blind.no_ask)
-    | next :: rest ->
-        remaining := rest;
-        #( (if held < 3 && next.bid >= q.bid then q.bid else Blind.no_bid),
-           if held > -3 && next.ask <= q.ask then q.ask else Blind.no_ask ))
+    | soon :: rest ->
+        later := rest;
+        #( (if held < 3 && soon.bid >= now.bid then now.bid else Blind.no_bid),
+           if held > -3 && soon.ask <= now.ask then now.ask else Blind.no_ask ))
 
 let comparison (recorder, quotes) =
   let day = Blind.finish recorder in
@@ -121,3 +124,22 @@ let test day rule =
       let log = Blind.Log.create () in
       let result = Blind.test ~log afternoon ~delay:0 ~post_only:true (maker rule) in
       Some (result, line day.quotes log ~first:noon ~length:noon)
+
+(* One more day, a step at a time so the page can yield: find the best of
+   [rules] that morning, then test it that afternoon. *)
+let trial seed rules =
+  let batch = record seed in
+  let day = ref None and tried = ref 0 and best = ref 0 and most = ref min_int in
+  fun () ->
+    match !day with
+    | None -> day := Option.map create (batch ()); None
+    | Some day when !tried < Array.length rules ->
+        let profit = Blind.Result.worth (run day rules.(!tried)) in
+        if profit > !most then begin
+          most := profit;
+          best := !tried
+        end;
+        incr tried;
+        None
+    | Some day ->
+        test day rules.(!best) |> Option.map (fun (result, _) -> !most, Blind.Result.worth result)

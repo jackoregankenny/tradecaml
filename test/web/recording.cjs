@@ -106,6 +106,8 @@ if (process.argv[2]) {
       assert(html.includes('id="' + id + '"'), "missing #" + id);
       return nodes[id] ??= new Element("div");
     };
+    let seed = 1;
+    Math.random = () => (seed = seed * 48271 % 2147483647) / 2147483647;
     const lines = [];
     Recording.prototype.lineTo = function (x, y) {
       assert(drawing && Number.isFinite(x) && Number.isFinite(y));
@@ -144,6 +146,7 @@ if (process.argv[2]) {
     const ctx = nodes.profit.children[0].children[0].ctx;
     assert(ctx.texts().includes("Sealed"));
     for (const id of ["honest", "ahead"]) assert.match(nodes[id].textContent, /^[+-]?\d+$/);
+    assert(+nodes.ahead.textContent > +nodes.honest.textContent, "seeing ahead didn't pay");
     const buttons = nodes.mistakes.children;
     assert.equal(buttons.length, 7);
     for (const button of buttons) {
@@ -183,7 +186,7 @@ if (process.argv[2]) {
     assert(lines.some(([x]) => x > 600), "line stops before the close");
     assert.equal(nodes.test.disabled, true);
     assert.match(nodes.test.textContent, /used up.*second test.*compile/);
-    assert.equal(nodes.days.textContent, "1");
+    assert.equal(nodes.days.textContent, "1 day");
     const am = nodes.am.textContent, pm = nodes.pm.textContent;
     assert.equal(nodes.mornings.textContent, am);
     assert.equal(nodes.afternoons.textContent, pm);
@@ -191,7 +194,7 @@ if (process.argv[2]) {
     cells[0].fire("click");
     nodes.test.fire("click");
     assert.equal(cells[11].attrs["aria-pressed"], "true");
-    assert.equal(nodes.days.textContent, "1");
+    assert.equal(nodes.days.textContent, "1 day");
     assert(!next);
     nodes.new.fire("click");
     assert.equal(filled(), 0);
@@ -203,9 +206,20 @@ if (process.argv[2]) {
     finish();
     nodes.test.fire("click");
     frame(0);
-    assert.equal(nodes.days.textContent, "2");
+    assert.equal(nodes.days.textContent, "2 days");
     assert.equal(+nodes.mornings.textContent, +am + +nodes.am.textContent);
     assert.equal(+nodes.afternoons.textContent, +pm + +nodes.pm.textContent);
+
+    if (theme === "light") return;
+    const began = performance.now();
+    let turns = 0;
+    nodes.repeat.fire("click");
+    while (next && turns < 5000) frame(++turns * 16);
+    console.log("blind: 50 days", Math.round(performance.now() - began), "ms in", turns, "frames, mornings",
+                nodes.mornings.textContent, "afternoons", nodes.afternoons.textContent);
+    assert.equal(nodes.days.textContent, "52 days");
+    assert.equal(nodes.repeat.disabled, false);
+    assert(+nodes.mornings.textContent > 4 * Math.abs(+nodes.afternoons.textContent), "the morning's luck lasted");
     return;
   }
   if (process.argv[3] === "hindsight") {

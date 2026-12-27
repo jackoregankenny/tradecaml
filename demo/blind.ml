@@ -27,17 +27,19 @@ let seed () =
 
 let signed x = (if x > 0 then "+" else "") ^ string_of_int x
 
-let record frame finish =
-  let batch = Market.record (seed ()) in
+(* Call [step] until it has a result, for a few milliseconds a frame. *)
+let drive frame ~ms step finish =
   Frame.set_draw frame (fun _ _ ->
-      let deadline = Jsx.now () +. 5. in
+      let deadline = Jsx.now () +. ms in
       let rec advance () =
-        match batch () with
-        | Some data -> finish data; false
+        match step () with
+        | Some result -> finish result; false
         | None -> if Jsx.now () < deadline then advance () else true
       in
       advance ());
   Frame.request frame
+
+let record frame finish = drive frame ~ms:5. (Market.record (seed ())) finish
 
 let mistakes =
   let open Blind_cases in
@@ -114,15 +116,35 @@ let colour scale profit =
   let base = if profit < 0 then theme.down else theme.up in
   Theme.css (Theme.with_alpha base (0.08 +. 0.92 *. intensity))
 
-let tally () =
-  let days = ref 0 and mornings = ref 0 and afternoons = ref 0 in
-  fun am pm ->
-    incr days;
-    mornings := !mornings + am;
-    afternoons := !afternoons + pm;
-    text "days" (string_of_int !days);
-    text "mornings" (signed !mornings);
-    text "afternoons" (signed !afternoons)
+(* Running totals of each day's chosen morning and the afternoon it led to,
+   whether picked by hand above or by the button here. *)
+let totals () =
+  let plot = Blind_plot.create ~theme (element "totals") in
+  let mornings = ref [| 0 |] and afternoons = ref [| 0 |] in
+  let extend sums profit = sums := Array.append !sums [| Blind_plot.last !sums + profit |] in
+  let draw () = plot (Days (!mornings, !afternoons)) in
+  let add am pm =
+    extend mornings am;
+    extend afternoons pm;
+    text "days" (Blind_plot.days (Array.length !mornings - 1));
+    text "mornings" (signed (Blind_plot.last !mornings));
+    text "afternoons" (signed (Blind_plot.last !afternoons));
+    draw ()
+  in
+  let more = 50 and rules = Array.init count (rule 0) in
+  let repeat = element "repeat" and frame = Frame.create () in
+  let rec run day =
+    if day > more then begin
+      content repeat ("Run " ^ string_of_int more ^ " more days");
+      disable repeat false
+    end else begin
+      content repeat ("Day " ^ string_of_int day ^ " of " ^ string_of_int more);
+      drive frame ~ms:10. (Market.trial (seed ()) rules) (fun (am, pm) -> add am pm; run (day + 1))
+    end
+  in
+  click repeat (fun () -> disable repeat true; run 1);
+  draw ();
+  add
 
 (* Starting another sweep replaces the draw callback, including all of
    its counters. At most four runs share a frame, fewer on a slow device. *)
@@ -161,7 +183,7 @@ let fill frame cells labels day adjustment ~finish =
 
 let study first =
   let cells = grid () and labels = Array.make count "" and frame = Frame.create () in
-  let plot = Blind_plot.create ~theme (element "profit") and add = tally () in
+  let plot = Blind_plot.create ~theme (element "profit") and add = totals () in
   let test = element "test" and flat = element "flat" and lean = element "lean" in
   let day = ref (Market.create first) and adjustment = ref 0 in
   let selected = ref None and used = ref false in
