@@ -117,12 +117,17 @@ a run costs little more than calling the strategy.
   count everything that could still trade, so a strategy that never asks for
   more than they say can't break it, whatever the delay.
 - **Taking** goes through the book a price at a time, as far as your own price,
-  and the rest waits there. The recorded market doesn't notice, so `Blind`
-  remembers which lots you have had and won't sell them to you twice. With
-  `post_only` an order that would take is refused instead.
+  and the rest waits there. With `post_only` an order that would take is
+  refused instead.
+- **Nothing trades twice.** The recorded market doesn't know you were there, so
+  each lot you trade is one that somebody in it traded or still shows. Take an
+  offer and it goes on showing, but it is gone for you. Trade ahead of
+  somebody and they are still waiting, so your next order at that price queues
+  behind them too. Forget either and a strategy that keeps asking for more
+  looks better than it is.
 - **The day ends with its last event.** An order that would arrive after it
   never does. What you still hold is closed against the book that is left,
-  best price first.
+  best price first. `Result.unclosed` says how many lots that was too few for.
 - **Fees** differ for lots that rested and lots that took, by the lot or by
   value. `Result.worth` is before them and `Result.profit` after. Closing pays
   to take.
@@ -142,6 +147,10 @@ A finished day never changes, so many strategies can use it at once:
   what the market shows, the less a result means. Hidden orders aren't seen.
 - There is one bid and one ask, not several of each.
 - If one event fills your bid and your ask, the bid counts first.
+- Auctions are rough. You trade at your own price instead of the auction's, which
+  can only have been better. After a halt the exchange reports some of an
+  auction's trades up to a millisecond after its price, and an order cancelled
+  in between escapes them.
 - Money is an `int` of ticks. In JavaScript that stops at 2³¹, and a run that
   gets there raises an exception.
 - Strategies act on events. Between two there is nothing to act on, not even

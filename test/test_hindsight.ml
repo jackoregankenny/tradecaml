@@ -444,15 +444,12 @@ let rest_reports () =
   rested h ~side:Sell ~price:4 ~lots:7;
   resized h ~side:Sell ~price:4 ~by:7;
   touch h ~bid:2 ~ask:4;
-  let reports event side =
-    let out = ref [] in
-    iter_rests h ~event ~side ~f:(fun ~price ~lots -> out := (price, lots) :: !out);
-    List.rev !out
-  in
-  assert (reports at Sell = [] && reports event Buy = [2, 3]);
-  assert (reports event Sell = [4, 7; 5, 2]);
-  assert (reports replacement Sell = [4, 7]);
-  invalid (fun () -> reports (-1) Buy)
+  let rests event side price = rest_lots h ~event ~side ~price in
+  assert (rests at Buy 4 = 0 && rests event Sell 2 = 3 && rests event Sell 3 = 0);
+  assert (rests event Buy 3 = 0 && rests event Buy 4 = 7 && rests event Buy 5 = 9);
+  assert (fill_lots h ~at ~event ~side:Buy ~price:5 = max_int);
+  assert (rests replacement Buy 4 = 7);
+  invalid (fun () -> rests (-1) Buy 4)
 
 let () =
   rest_reports ();
