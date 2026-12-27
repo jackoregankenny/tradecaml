@@ -303,6 +303,7 @@ let[@zero_alloc] slot t id = require t id "Working.slot: not live" - 1
 let[@zero_alloc] price t id = t.orders.(require t id "Working.price: not live").price
 let[@zero_alloc] left t id = t.orders.(require t id "Working.left: not live").left
 let[@zero_alloc] traded t id = t.orders.(require t id "Working.traded: not live").traded
+let[@zero_alloc] could_trade t id = t.orders.(require t id "Working.could_trade: not live").possible
 let[@zero_alloc] unanswered t id = t.orders.(require t id "Working.unanswered: not live").waiting
 
 let iter t (f @ local) =

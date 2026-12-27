@@ -79,9 +79,9 @@ val update : t -> limit:int -> unit [@@zero_alloc]
 (** {1 One order at a time}
 
     For a person or a program that decides order by order. These queue one message
-    each. {!update} manages every order there is, so it would cancel these: use
-    one [t] for each way of working. No limit applies, so compare
-    [position w + could_buy w + lots] with yours first. *)
+    each. {!update} manages every order there is, so on its own it cancels them
+    all. Otherwise use one [t] for each way of working. No limit applies, so
+    compare [position w + could_buy w + lots] with yours first. *)
 
 val place : t -> side -> price:int -> lots:int -> int [@@zero_alloc]
 (** A new order's id. Ids increase, and none is used twice.
@@ -110,8 +110,8 @@ type action =
 type message = #{ id : int; action : action; side : side; price : int; total : int }
 (** [total] counts what has already traded, as FIX's [OrderQty] and OUCH's
     [Quantity] do. So if lots trade while the message is on its way, there are
-    fewer left, not more traded. OUCH also counts any lots it {!dropped}, so
-    there you add those.
+    fewer left, not more traded. In a replace, OUCH also counts lots that
+    self-match prevention took off, so there you add those.
 
     [price] is where the order should then rest. If an exchange turned down an
     earlier move, a [Reduce] may leave the order where it was or put it there. The
@@ -213,7 +213,7 @@ val slot : t -> int -> int [@@zero_alloc]
 (** A small number that no other live order has, to keep facts of your own about
     it in an array. It stays the same until the order finishes, and is then used
     again. Slots stay below the most orders there have been at once. This and the
-    next four raise [Invalid_argument] unless the order is {!live}. *)
+    next five raise [Invalid_argument] unless the order is {!live}. *)
 
 val price : t -> int -> int [@@zero_alloc]
 (** Its price when the exchange last answered, or the price it was sent for
@@ -224,6 +224,11 @@ val left : t -> int -> int [@@zero_alloc]
     have traded since. 0 before the first answer. *)
 
 val traded : t -> int -> int [@@zero_alloc]
+
+val could_trade : t -> int -> int [@@zero_alloc]
+(** The most of it that could still trade: its share of {!could_buy} or
+    {!could_sell}. {!change} replaces it, so you can ask for this many more lots
+    than your limit has room for. *)
 
 val unanswered : t -> int -> int [@@zero_alloc]
 (** How many messages about it have no answer yet, whether taken or not. *)

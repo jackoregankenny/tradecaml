@@ -67,6 +67,7 @@ let iter w (f @ local) =
 let on_side w s = List.filter (fun o -> side o.id = s) w.orders
 let possible o =
   List.fold_left (fun n m -> max n (m.total - o.traded)) o.left o.pending
+let could_trade w id = possible (get w id)
 let could w s = sum possible (on_side w s)
 let could_buy w = could w Buy
 let could_sell w = could w Sell
