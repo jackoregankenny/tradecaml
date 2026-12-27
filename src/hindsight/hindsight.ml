@@ -38,7 +38,7 @@ type index = {
   mutable rows : int;
 }
 
-type t = { buys : index; sells : index; mutable count : int; mutable recording : bool }
+type t = { buys : index; sells : index; mutable count : int; mutable recording : bool; mutable frozen : bool }
 
 let tape () = { price = min_int; keys = [||]; values = [||]; n = 0 }
 
@@ -46,7 +46,7 @@ let index () =
   { queues = Array.init 16 (fun _ -> tape ()); used = 0; touch = tape ();
     pending = max_int; events = [||]; tree = [||]; rows = 0 }
 
-let create () = { buys = index (); sells = index (); count = 0; recording = false }
+let create () = { buys = index (); sells = index (); count = 0; recording = false; frozen = false }
 let[@inline] own t = function Buy -> t.buys | Sell -> t.sells
 let[@inline] opposite t = function Buy -> t.sells | Sell -> t.buys
 let[@inline] priority side price = match side with Buy -> price | Sell -> lnot price
@@ -109,7 +109,7 @@ let[@zero_alloc] execution s price born event =
     else (reserve a; append a born event)
 
 let[@zero_alloc] begin_event t =
-  if t.recording || t.count = capacity then invalid_arg "Hindsight.begin_event";
+  if t.recording || t.frozen || t.count = capacity then invalid_arg "Hindsight.begin_event";
   t.recording <- true;
   t.count
 
@@ -204,6 +204,13 @@ let[@inline] check_closed t =
   if t.recording then invalid_arg "Hindsight: unfinished event"
 
 let[@zero_alloc] length t = check_closed t; t.count
+let[@zero_alloc] freeze t = check_closed t; t.frozen <- true
+
+(* Each index holds the other side's prices, complemented for bids. *)
+let[@zero_alloc] best t ~at ~side =
+  check_closed t;
+  check_at t at;
+  priority (match side with Buy -> Sell | Sell -> Buy) (touch_at (opposite t side) at)
 
 let[@zero_alloc] fill t ~at ~side ~price =
   check_closed t;
