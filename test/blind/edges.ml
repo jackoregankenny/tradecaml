@@ -249,6 +249,20 @@ let () =
                            [ trade Buy 99 ~born:1 1 ], no_bid, no_ask ] step in
   assert (r.sent = 4 && trades = [ 2, 99, 1, false ])
 
+(* The limit leaves one price five short. Cutting the ten that move to fit it
+   would split them, and then the halves, for as long as the market moves. *)
+let () =
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      let i = Past.event p land 3 in
+      let top = 100 + (if i = 3 then 1 else i) in
+      Quotes.limit q 25;
+      for price = top - 2 to top do Quotes.bid q ~price ~lots:10 done
+  in
+  let r, _ = layers (List.init 400 (fun _ -> quiet no_bid no_ask)) step in
+  assert (r.sent = 3 + 399)
+
 (* The old bids can all trade before their reductions arrive. No part of
    a reduction or a cancel can fund another order in the meantime. *)
 let () =

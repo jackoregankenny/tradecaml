@@ -138,9 +138,11 @@ let send r time h prices =
       p, ref (- !extra)) requests in
   List.iter (fun o ->
       if not (List.mem_assoc o.target requests) then
-        match List.find_opt (fun (_, n) -> !n > 0) short with
-        | None -> post o o.target o.wanted
-        | Some (p, n) ->
+        let roomy, tight = List.filter (fun (_, n) -> !n > 0) short
+                           |> List.partition (fun (_, n) -> !n >= o.wanted) in
+        match roomy @ tight with
+        | [] -> post o o.target o.wanted
+        | (p, n) :: _ ->
             let keep = min o.wanted !n in
             n := !n - keep;
             post o p (o.wanted - keep)) orders;

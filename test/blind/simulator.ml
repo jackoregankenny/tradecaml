@@ -101,7 +101,9 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
         p, ref (- !extra)) prices in
     List.iter (fun t ->
         if not (List.mem_assoc t.limit needs) then
-          match List.find_opt (fun (_, n) -> !n > 0) needs with
+          let room_for lots = List.find_opt (fun (_, n) -> !n >= lots) needs in
+          let whole = room_for (wanted t) in
+          match if whole = None then room_for 1 else whole with
           | None -> t.total <- t.filled; post t Withdraw
           | Some (p, n) ->
               let keep = min (wanted t) !n in
