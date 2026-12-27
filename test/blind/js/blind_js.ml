@@ -5,6 +5,8 @@ let check times delay expected =
   let r = Recorder.create h in
   Array.iteri (fun i time ->
       ignore (Hindsight.begin_event h : int);
+      if i > 0 then Hindsight.resized h ~side:Sell ~price:(9 + i) ~by:(-1);
+      Hindsight.resized h ~side:Sell ~price:(10 + i) ~by:1;
       Hindsight.touch h ~bid:min_int ~ask:(10 + i);
       Recorder.see r ~time i) times;
   let s =
@@ -36,6 +38,10 @@ let () =
   let r = Recorder.create h in
   for time = 1 to 50_000 do
     ignore (Hindsight.begin_event h : int);
+    if time = 1 then begin
+      Hindsight.resized h ~side:Buy ~price:1 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:50_000 ~by:50_000
+    end;
     Hindsight.touch h ~bid:1 ~ask:50_000;
     Recorder.see r ~time ()
   done;

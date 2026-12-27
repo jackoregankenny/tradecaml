@@ -4,7 +4,11 @@ let record () =
   let r = Blind.Recorder.create h in
   for time = 0 to 99 do
     let born = Hindsight.begin_event h in
-    if time mod 4 = 3 then Hindsight.executed h ~side:Buy ~price:100 ~born;
+    if time mod 4 = 3 then Hindsight.executed h ~lots:1 ~side:Buy ~price:100 ~born;
+    if time = 0 then begin
+      Hindsight.resized h ~side:Buy ~price:100 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1
+    end;
     Hindsight.touch h ~bid:100 ~ask:101;
     Blind.Recorder.see r ~time 100
   done;

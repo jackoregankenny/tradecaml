@@ -8,7 +8,7 @@ type t = {
   history : Hindsight.t;
   book : Lob.t;
   rng : Gen.rng;
-  quotes : int array;
+  quotes : (int * Hindsight.side * int) array;
   mutable next : int;
   mutable fair : float;
   mutable drift : float;
@@ -19,7 +19,7 @@ type t = {
 let create ?(seed = 708l) () =
   let history = Hindsight.create () in
   { map = Ui.Fill_map.create ~horizon:10. history; history; book = Lob.create ~orders:256 ();
-    rng = Gen.rng seed; quotes = Array.make 96 (-1); next = 0;
+    rng = Gen.rng seed; quotes = Array.make 96 (-1, Hindsight.Buy, 0); next = 0;
     fair = 10000.5; drift = 0.; burst = 0; quiet = false }
 
 let random t n = int_of_float (Gen.next t.rng *. float n)
@@ -43,10 +43,27 @@ let submit t id buy price qty tif =
   let side = if buy then Lob.Buy else Sell in
   ignore (Lob.limit t.book ~id ~side ~price ~qty ~tif);
   for j = 0 to Lob.trades t.book - 1 do
-    Hindsight.executed t.history ~side:(if buy then Sell else Buy)
-      ~price:(Lob.trade_price t.book j) ~born:(Lob.trade_maker t.book j)
+    let side = if buy then Hindsight.Sell else Buy in
+    let price = Lob.trade_price t.book j and lots = Lob.trade_qty t.book j in
+    Hindsight.executed t.history ~side ~price ~born:(Lob.trade_maker t.book j) ~lots;
+    Hindsight.resized t.history ~side ~price ~by:(-lots)
   done;
-  if Lob.resting t.book id > 0 then Hindsight.rested t.history ~side:(if buy then Buy else Sell) ~price
+  let lots = Lob.resting t.book id in
+  if lots > 0 then begin
+    let side = if buy then Hindsight.Buy else Sell in
+    Hindsight.rested t.history ~side ~price ~lots;
+    Hindsight.resized t.history ~side ~price ~by:lots
+  end
+
+let cancel t =
+  let id, side, price = t.quotes.(t.next) in
+  let lots = Lob.resting t.book id in
+  if lots = 0 then false
+  else begin
+    ignore (Lob.cancel t.book ~id);
+    Hindsight.resized t.history ~side ~price ~by:(-lots);
+    true
+  end
 
 let step t =
   let id = Hindsight.begin_event t.history in
@@ -59,12 +76,12 @@ let step t =
     let buy = if informed then impact > 0 else direction t > 0 in
     let price = if buy then bid + 2 else bid - 1 in
     submit t id buy price (1 + random t (if informed then 22 else 12)) Ioc
-  end else if not (Lob.cancel t.book ~id:t.quotes.(t.next)) then begin
+  end else if not (cancel t) then begin
     let buy = if id < 96 then id mod 2 = 0 else direction t > 0 in
     let away = if random t 4 = 0 then 0 else random t 10 in
     let price = if buy then bid - away else bid + 1 + away in
     submit t id buy price (3 + random t 14) Day;
-    t.quotes.(t.next) <- id;
+    t.quotes.(t.next) <- (id, (if buy then Hindsight.Buy else Sell), price);
     t.next <- (t.next + 1) mod Array.length t.quotes
   end;
   let bid = Lob.best_bid t.book and ask = Lob.best_ask t.book in

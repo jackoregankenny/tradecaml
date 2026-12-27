@@ -7,6 +7,8 @@ let invalid f =
 
 let close h =
   ignore (Hindsight.begin_event h : int);
+  Hindsight.resized h ~side:Buy ~price:1 ~by:1;
+  Hindsight.resized h ~side:Sell ~price:2 ~by:1;
   Hindsight.touch h ~bid:1 ~ask:2
 
 let split_at_zero r =
@@ -21,6 +23,8 @@ let recorder split_day =
   ignore (Hindsight.begin_event h : int);
   invalid (fun () -> see 1);
   invalid (fun () -> finish r);
+  Hindsight.resized h ~side:Buy ~price:1 ~by:1;
+  Hindsight.resized h ~side:Sell ~price:2 ~by:1;
   Hindsight.touch h ~bid:1 ~ask:2;
   invalid (fun () -> Recorder.create h);
   invalid (fun () -> finish r);

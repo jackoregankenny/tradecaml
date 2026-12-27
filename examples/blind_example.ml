@@ -31,9 +31,13 @@ let record events =
   for i = 0 to events - 1 do
     let now = Hindsight.begin_event h in
     (match i mod 4 with
-     | 1 -> Hindsight.executed h ~side:Buy ~price:100 ~born:now
-     | 3 -> Hindsight.executed h ~side:Sell ~price:101 ~born:now
+     | 1 -> Hindsight.executed h ~lots:1 ~side:Buy ~price:100 ~born:now
+     | 3 -> Hindsight.executed h ~lots:1 ~side:Sell ~price:101 ~born:now
      | _ -> ());
+    if i = 0 then begin
+      Hindsight.resized h ~side:Buy ~price:100 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1
+    end;
     Hindsight.touch h ~bid:100 ~ask:101;
     Blind.Recorder.see r ~time:(10 * i) { bid = 100; ask = 101 }
   done;
