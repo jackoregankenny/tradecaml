@@ -123,6 +123,38 @@ let () =
   let _, trades = play (day (start @ [ empty; shown 8; sell 4 3 ])) [ 10, 2; 10, 2; no_bid, 0; 10, 2 ] in
   assert (trades = [ 2, 10, 2, false; 5, 10, 2, false ])
 
+(* Ours, somebody's, ours. The first sell trades with us and leaves the price
+   showing nothing. Our second still waits for the other bid, so our third,
+   though sent to an empty price, waits for both. *)
+let () =
+  let start = [ quiet no_bid no_ask; [ show Buy 10 1 ], 10, no_ask; [ trade Buy 10 ~born:1 1 ], no_bid, no_ask ] in
+  let more = [ show Buy 9 9 ], 9, no_ask and sell = [ trade Buy 9 ~born:3 1 ], 9, no_ask in
+  let _, trades = play (day (start @ [ more; sell; sell; sell ])) [ 10, 1; 10, 2; 10, 2 ] in
+  assert (trades = [ 2, 10, 1, false; 5, 10, 1, false; 6, 10, 1, false ])
+
+(* We trade ahead of somebody at 10 and join again behind them. They cancel
+   nothing we can see, so the sell that comes to rest at 9 was theirs and is
+   gone. The next at 10 is ours. Then neither can be taken. *)
+let () =
+  let start =
+    [ quiet no_bid no_ask; [ show Buy 10 2 ], 10, no_ask; [ trade Buy 10 ~born:1 1 ], 10, no_ask;
+      [ show Buy 10 (-1) ], no_bid, no_ask; [ join Sell 9 1 ], no_bid, 9; [ join Sell 10 1 ], no_bid, 9 ] in
+  let bids = [ 10, 1; 10, 1; 10, 1; 10, 1; 10, 1; 10, 5 ] in
+  let _, trades = play (day start) bids in
+  assert (trades = [ 2, 10, 1, false; 5, 10, 1, false ])
+
+(* Short one with a bid for one working, the most we can hold is none. *)
+let () =
+  let day = day [ [ show Buy 1 1 ], 1, no_ask; quiet 1 no_ask; quiet 1 no_ask ] in
+  let seller =
+    let open Pure in
+    strategy ~start:(fun () -> ()) (fun () p ->
+        let first = Past.event p = 0 in
+        if Past.event p = 2 && Past.can_buy p ~limit:min_int <> min_int then failwith "nothing to spare";
+        #{ bid = 0; bid_size = (if first then 0 else 1); ask = 1; ask_size = (if first then 1 else 0) })
+  in
+  assert (Result.position (run day ~delay:0 ~post_only:false seller) = -1)
+
 (* One buyer at 100 is no market for a hundred lots. *)
 let () =
   let day = day [ [ show Sell 10 100 ], no_bid, 10; [ show Sell 10 (-100); show Buy 100 1 ], 100, no_ask ] in
