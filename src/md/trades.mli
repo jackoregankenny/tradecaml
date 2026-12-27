@@ -1,3 +1,5 @@
+@@ stateless
+
 (** A columnar trade tape: time, price, size and aggressor side.
 
     Built on {!Colstore.Column} like [Bars]: appending never copies, and
