@@ -301,8 +301,8 @@ let () =
                           (if side = Buy then 0 else no_ask) ] step in
       assert (r.sent = 2 && Result.position r = 0)) [ Buy; Sell ]
 
-(* Neither a rest nor an auction clear is a maker. A maker born at event
-   zero counts just as much as a late allotment. *)
+(* A rest is nobody's trade. An auction trades as far as its price on both
+   sides, and a maker born at event zero counts as much as a late allotment. *)
 let () =
   let h = Hindsight.create () in
   let event () = ignore (begin_event h : int) in
@@ -310,7 +310,6 @@ let () =
   let worst event side = worst_traded h ~event ~side in
   event ();
   rested h ~side:Sell ~price:2 ~lots:1;
-  crossed h ~price:3;
   close ();
   assert (worst 0 Buy = no_bid && worst 0 Sell = no_ask);
   event ();
@@ -319,7 +318,22 @@ let () =
   allotted h ~side:Sell ~price:12 ~born:0 ~lots:1;
   executed h ~side:Sell ~price:11 ~born:0 ~lots:1;
   close ();
-  assert (worst 1 Buy = 8 && worst 1 Sell = 12)
+  assert (worst 1 Buy = 8 && worst 1 Sell = 12);
+  event ();
+  crossed h ~price:3;
+  executed h ~side:Buy ~price:5 ~born:0 ~lots:1;
+  close ();
+  assert (worst 2 Buy = 3 && worst 2 Sell = 3)
+
+(* An auction clears at 10 with our bid at 11, so somebody at 10 went without.
+   They are ahead of our next bid there. *)
+let () =
+  let auction h = crossed h ~price:10 in
+  let bids = [ 11, 2; 10, 1 ] in
+  let day sale = day [ [ show Buy 10 9 ], 10, no_ask; [ auction ], 10, no_ask;
+                       [ trade Buy 10 ~born:2 sale ], 10, no_ask ] in
+  let lots sale = (fst (play (day sale) bids)).bought in
+  assert (lots 2 = 2 && lots 3 = 3)
 
 (* A zero limit must not hide a crossed ladder. Overflow is across all
    prices on a side, even if not one lot would be sent. *)

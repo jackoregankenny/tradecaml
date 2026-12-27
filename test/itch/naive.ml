@@ -240,9 +240,11 @@ let passive book r event e h =
     let fresh price =
       List.fold_left (fun sum (p, n) -> if better h.side p price then sum else sum + n) 0 !offers
     in
-    let worst = match e.trade with
-      | Some { maker; at; late; _ } when maker.side = h.side && (not late || at = maker.price) -> Some at
-      | _ -> None
+    (* What we trade in an auction is lost by somebody at its price. *)
+    let worst = match e.cross, e.trade with
+      | Some p, _ -> Some p
+      | None, Some { maker; at; late; _ } when maker.side = h.side && (not late || at = maker.price) -> Some at
+      | None, _ -> None
     in
     let used = ref 0 and last = ref 0 and displaced = ref 0 in
     let changes = List.map (fun (o : order) ->
