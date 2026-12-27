@@ -2,4 +2,4 @@
 (library
  (name tradecaml)
  (public_name tradecaml)
- (libraries colstore scale downsample market ta engine lob hindsight pure blind md micro ui cal stats keys table))
+ (libraries colstore scale downsample market ta engine lob hindsight pure blind working md micro ui cal stats keys table))
