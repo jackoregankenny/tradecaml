@@ -68,6 +68,6 @@ and replacements include taking and acknowledging the message.
 
 | Operation | Run 1 (ns/op) | Run 2 (ns/op) | Minor words/op |
 |---|---:|---:|---:|
-| Five bids unchanged | 23.4 | 23.0 | 0.00000 |
-| Five bids move one tick | 217.5 | 218.0 | 0.00000 |
-| Fill and replace one bid | 141.5 | 140.0 | 0.00000 |
+| Five bids unchanged | 24.7 | 25.0 | 0.00000 |
+| Five bids move one tick | 189.0 | 189.3 | 0.00000 |
+| Fill and replace one bid | 135.6 | 135.6 | 0.00000 |
