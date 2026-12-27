@@ -475,3 +475,126 @@ let () =
   change w b ~price:500 ~lots:3;
   assert (expect w Move Sell 500 3 = b);
   assert (unsent w = 0 && could_buy w = 0 && could_sell w = 3)
+
+let () =
+  if Sys.backend_type = Native then begin
+    let before = Gc.allocated_bytes () in
+    let w = Sys.opaque_identity (create ()) in
+    let words = (Gc.allocated_bytes () -. before) /. float (Sys.word_size / 8) in
+    assert (count w = 0 && words < 100.)
+  end
+
+let () =
+  let w = create () in
+  quote w [9, 3] [];
+  want w Buy ~price:9 ~lots:3;
+  discard w;
+  assert (wanted w Buy = 3 && unsent w = 1);
+  update w ~limit:no_limit;
+  let a = expect w New Buy 9 3 in
+  assert (expect w Cancel Buy 9 0 = a && unsent w = 0)
+
+let () =
+  let w = create () in
+  want w Buy ~price:9 ~lots:3;
+  discard w;
+  quote w [9, 3] [10, 4];
+  ignore (expect w New Buy 9 3 : int);
+  ignore (expect w New Sell 10 4 : int);
+  want w Sell ~price:11 ~lots:2;
+  discard w;
+  quote w [9, 3] [10, 4];
+  assert (unsent w = 0 && wanted w Buy = 3 && wanted w Sell = 4)
+
+let () =
+  let w = create () in
+  want w Sell ~price:12 ~lots:max_int;
+  invalid "want" (fun () -> want w Sell ~price:11 ~lots:1);
+  discard w;
+  quote w [] [11, 2];
+  ignore (expect w New Sell 11 2 : int);
+  assert (unsent w = 0 && wanted w Sell = 2)
+
+(* Each of these changes what the same request must send next. *)
+let repeat report action price total =
+  let w = create () in
+  quote w [9, 3] [];
+  let a = expect w New Buy 9 3 in
+  report w a;
+  quote w [9, 3] [];
+  let id = expect w action Buy price total in
+  assert (unsent w = 0 && wanted_at w Buy ~price:9 = 3);
+  if action <> New then assert (id = a)
+
+let () =
+  repeat (fun w a -> filled w a ~price:9 ~lots:1) New 9 1;
+  repeat rejected New 9 3;
+  repeat (fun w a -> found w a ~price:8 ~left:3) Move 9 3;
+  repeat closed New 9 3;
+  repeat (fun w a -> dropped w a ~lots:2) New 9 2;
+  repeat (fun w a -> accepted w a ~price:8 ~left:3) Move 9 3;
+  repeat (fun w a -> accepted w a ~price:9 ~left:4) Reduce 9 3;
+  repeat (fun w a ->
+      change w a ~price:8 ~lots:3;
+      assert (expect w Move Buy 8 3 = a)) Move 9 3
+
+let () =
+  let w = create () in
+  quote w [9, 3] [];
+  ignore (expect w New Buy 9 3 : int);
+  let b = rest w Sell 11 1 in
+  quote w [9, 3] [];
+  assert (expect w Cancel Sell 11 0 = b);
+  discard w;
+  quote w [] [];
+  ignore (expect w Cancel Buy 9 0 : int)
+
+(* An ordinary acknowledgement can free room for a previously cut order. *)
+let () =
+  let w = create () in
+  quote ~limit:3 w [9, 3] [];
+  let a = expect w New Buy 9 3 in
+  accepted w a ~price:9 ~left:3;
+  quote ~limit:3 w [9, 3] [];
+  assert (unsent w = 0);
+  quote ~limit:2 w [9, 3] [];
+  assert (expect w Reduce Buy 9 2 = a);
+  accepted w a ~price:9 ~left:2;
+  quote ~limit:3 w [9, 1; 8, 2] [];
+  assert (expect w Reduce Buy 9 1 = a);
+  ignore (expect w New Buy 8 1 : int);
+  accepted w a ~price:9 ~left:1;
+  quote ~limit:3 w [9, 1; 8, 2] [];
+  ignore (expect w New Buy 8 1 : int);
+  assert (unsent w = 0 && could_buy w = 3)
+
+(* A prefix matches in every call, but leaving off the last price cancels it. *)
+let () =
+  let w = create () in
+  quote w [9, 3; 8, 1] [10, 4; 11, 2];
+  ignore (expect w New Buy 9 3 : int);
+  let b = expect w New Buy 8 1 in
+  ignore (expect w New Sell 10 4 : int);
+  let a = expect w New Sell 11 2 in
+  quote w [9, 3] [10, 4; 11, 2];
+  assert (expect w Cancel Buy 8 0 = b);
+  quote w [9, 3] [10, 4];
+  assert (expect w Cancel Sell 11 0 = a && unsent w = 0)
+
+(* Leave a message at the head while the ring wraps and compacts. *)
+let () =
+  let w = create () in
+  let a = place w Buy ~price:9 ~lots:1 in
+  let b = place w Sell ~price:12 ~lots:3 in
+  for i = 1 to 100 do
+    change w b ~price:13 ~lots:i;
+    found w b ~price:12 ~left:3;
+    let c = place w Buy ~price:8 ~lots:i in
+    closed w c;
+    assert (unsent w = 1)
+  done;
+  let d = place w Buy ~price:7 ~lots:1 in
+  change w b ~price:11 ~lots:3;
+  assert (expect w New Buy 9 1 = a);
+  assert (expect w New Buy 7 1 = d);
+  assert (expect w Move Sell 11 3 = b && unsent w = 0)
