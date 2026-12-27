@@ -61,7 +61,10 @@ let random_ladder seed =
       | (b, _) :: _, (a, _) :: _ when b >= a -> if draw 2 = 0 then [], asks else bids, []
       | _ -> bids, asks
     in
-    let limit = match seed mod 4 with 2 when draw 2 = 0 -> Some (draw 17) | _ -> limit in
+    let limit = match seed mod 4 with
+      | 2 -> (match draw 4 with 0 -> None | 1 -> Some max_int | _ -> Some (draw 17))
+      | _ -> limit
+    in
     { bids; asks; limit }
 
 exception Difference of view * view
@@ -703,7 +706,7 @@ let () =
   limits ();
   cuts ();
   let coverage = [waited; between; blocked; short; held_up; several; better_ahead;
-                  top_to_bottom; Simulator.limited; some_rest] in
+                  top_to_bottom; Simulator.limited; some_rest; tightened; too_dear] in
   windfalls := 0;
   List.iter (fun n -> n := 0) coverage;
   for seed = 1 to 500 do
@@ -718,8 +721,8 @@ let () =
   Printf.printf "%d orders joined behind displaced lots, %d displacements between orders, \
                  %d fills blocked by gone lots, %d runs unclosed\n%!" !waited !between !blocked !short;
   Printf.printf "%d held up, %d reached several prices, %d behind better prices, %d top to bottom, \
-                 %d limited, %d rests reached some prices, %d immediate windfalls\n%!"
-    !held_up !several !better_ahead !top_to_bottom !Simulator.limited !some_rest !windfalls;
+                 %d limited, %d limits tightened, %d rests reached some prices, %d too dear for somebody, %d immediate windfalls\n%!"
+    !held_up !several !better_ahead !top_to_bottom !Simulator.limited !tightened !some_rest !too_dear !windfalls;
   List.iter (fun n -> assert (!n > 0)) coverage;
   if model_only then print_endline "Blind model passed hand cases, 500 short days and 4 long ones."
   else (Boundaries.check (); invalid_ladders (); allocation ())

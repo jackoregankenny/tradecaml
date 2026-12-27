@@ -54,6 +54,7 @@ let sum f = List.fold_left (fun n x -> n + f x) 0
 let waited = ref 0 and between = ref 0 and blocked = ref 0 and short = ref 0
 
 let held_up = ref 0 and several = ref 0 and better_ahead = ref 0
+let tightened = ref 0 and too_dear = ref 0
 let top_to_bottom = ref 0 and limited = ref 0 and some_rest = ref 0 and windfalls = ref 0
 
 let run_ladder events ~first ~stop ~post_only ~delay decide =
@@ -88,6 +89,19 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
       Queue.add { arrival; serial = !sent; ticket; request } flight
     in
     let orders = active side in
+    (* A limit below what could already trade leaves less to want. *)
+    let prices = match cap with
+      | Some l when exposure side > Int64.of_int l ->
+          let held = if side = Buy then !bought - !sold else !sold - !bought in
+          let left = ref (Int64.to_int (max 0L (min (Int64.of_int max_int)
+                                                  (Int64.sub (Int64.of_int l) (Int64.of_int held))))) in
+          incr tightened;
+          List.filter_map (fun (p, n) ->
+              let n = min n !left in
+              left := !left - n;
+              if n = 0 then None else Some (p, n)) prices
+      | _ -> prices
+    in
     let needs = List.map (fun (p, n) ->
         let here = List.filter (fun t -> t.limit = p) orders in
         let extra = ref (sum wanted here - n) in
@@ -210,7 +224,7 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
          Displaced people stand in front of each of our orders. Pay that
          block before us, but don't charge it again at the next order. *)
       let balance = ref (sum (fun m -> m.qty) public) in
-      let snapshots = ref [] and previous = ref (empty side) and better_fills = ref 0 in
+      let snapshots = ref [] and turns = ref [] and previous = ref (empty side) and better_fills = ref 0 in
       let visit m =
         if m.id >= 0 then begin
           balance := !balance - m.qty;
@@ -234,7 +248,8 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
             balance := !balance - n;
             used := !used + n
           end;
-          snapshots := (t, p, before, fresh, max 0 (before - left)) :: !snapshots
+          snapshots := (t, p, before, fresh, max 0 (before - left)) :: !snapshots;
+          turns := (p, before, n) :: !turns
         end
       in
       List.iter visit (List.sort priority (public @ ours));
@@ -252,7 +267,7 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
       Hashtbl.filter_map_inplace (fun (s, p) n ->
           if s = side && showing book s p = 0 then None else Some n) waiting;
       match ours, !reached with
-      | first :: _, (last_reached, last_ahead) :: rest ->
+      | first :: _, (last_reached, _) :: rest ->
           if List.exists (fun (p, _) -> p <> last_reached) rest then incr several;
           if available first.price > 0 && List.exists (fun m -> available m.price = 0) ours then incr some_rest;
           let ahead_at r =
@@ -260,12 +275,21 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
             | None -> 0
             | Some (_, _, before, _, _) -> before
           in
-          let consumed = min (available first.price) (!used + last_ahead) in
-          let left = ref consumed in
-          List.iter (fun (p, n, _) ->
-              let q = min n !left in
-              if q > 0 then remember opposite p q;
-              left := !left - q) offers;
+          (* Hand out what came to rest, cheapest first. People further down
+             the line can't pay more than the order they stand ahead of. *)
+          let resting = List.map (fun (p, n, _) -> p, ref n) offers in
+          let consumed = ref 0 and people = ref 0 in
+          List.iter (fun (limit, ahead, n) ->
+              let wanting = ref (max 0 (ahead - !people) + n) in
+              people := max !people ahead;
+              List.iter (fun (q, lots) ->
+                  let k = if at_least side limit q then min !lots !wanting else 0 in
+                  if k = 0 && !lots > 0 && !wanting > 0 then incr too_dear;
+                  if k > 0 then remember opposite q k;
+                  lots := !lots - k;
+                  wanting := !wanting - k;
+                  consumed := !consumed + k) resting) (List.rev !turns);
+          let consumed = !consumed in
           (* A resting lot used up higher in the line cannot leave a
              displaced maker further down, even beyond its own limit. *)
           List.iter (fun (t, _, _, fresh, debt) ->

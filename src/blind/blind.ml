@@ -317,10 +317,12 @@ module Quotes = struct
     mutable best : int;
   }
 
+  let no_limit = -1
+
   type t = { bids : requests; asks : requests; mutable cap : int }
 
   let requests () = { data = [||]; stop = 0; previous = 0; same = true; sum = 0; best = 0 }
-  let create () = { bids = requests (); asks = requests (); cap = max_int }
+  let create () = { bids = requests (); asks = requests (); cap = no_limit }
 
   let[@inline] clear r none =
     r.previous <- r.stop;
@@ -593,21 +595,35 @@ let[@zero_alloc] one t w event price size =
   if size > 0 then request w price size;
   change t w event max_int
 
+(* Want no more than [room] in all, dropping the worst prices first. *)
+let[@zero_alloc] trim w room =
+  let left = ref room in
+  for i = 0 to w.count - 1 do
+    let l = w.levels.(i) in
+    l.target <- Int.min l.target !left;
+    left := !left - l.target
+  done
+
 let[@zero_alloc] many t w event (r : Quotes.requests) held limit =
-  let same = r.same && r.stop = r.previous in
-  if w.changed || not same then begin
-    (* Combine opposite signs first. Neither a large short position nor
-       exposure that is still in flight should wrap the allowance. *)
+  let same = r.same && r.stop = r.previous and limited = limit <> Quotes.no_limit in
+  (* The limit has come down below what could already trade. *)
+  let over = limited && Past.clamped held w.exposure > limit in
+  if w.changed || over || not same then begin
+    let fits = if limited then Int.max 0 (Past.clamped limit (-held)) else max_int in
+    (* With no position to close, lots in flight count in full. A sum of
+       opposite signs can't wrap, so take them off that. *)
     let room =
-      if limit = max_int then max_int
+      if not limited then max_int
       else if held < 0 then Int.max 0 (Past.clamped limit (-(held + w.exposure)))
-      else Int.max 0 (Int.max 0 (limit - held) - w.exposure)
+      else Int.max 0 (fits - w.exposure)
     in
     (* A repeated request can only need more lots. After a limit cut
        there is nothing to send until some room opens up. *)
-    if not same || room > 0 then begin
+    if over || not same || room > 0 then begin
       for i = 0 to r.stop / 2 - 1 do request w r.data.(2 * i) r.data.(2 * i + 1) done;
-      change t w event room
+      if over then trim w fits;
+      change t w event room;
+      if over then w.changed <- true
     end
   end
 
@@ -695,13 +711,15 @@ let[@zero_alloc] offered h w at price =
 
 (* How many of [lots] an order for [limit] would find from [price] on. With
    [take], they are gone. *)
-let[@zero_alloc] rec find h w at limit price lots ~take =
-  if lots = 0 || not (crosses w limit price) then 0
-  else begin
-    let n = Int.min lots (offered h w at price) in
-    if take then Gone.add w.gone h ~at price n;
-    n + find h w at limit (Hindsight.next h ~at ~side:w.opposite ~price) (lots - n) ~take
-  end
+let[@zero_alloc] find h w at limit price lots ~take =
+  let price = ref price and left = ref lots in
+  while !left > 0 && crosses w limit !price do
+    let n = Int.min !left (offered h w at !price) in
+    if take then Gone.add w.gone h ~at !price n;
+    left := !left - n;
+    price := Hindsight.next h ~at ~side:w.opposite ~price:!price
+  done;
+  lots - !left
 
 (* A rest can reach several of our prices. Count it separately at each,
    but don't mark it gone until everyone has had their turn. *)
@@ -712,22 +730,28 @@ let[@zero_alloc] fresh h (w : working) at price =
     let lots = find h w at price (Hindsight.best h ~at ~side:w.opposite) rests ~take:false in
     #(lots, rests - lots)
 
+(* Our orders in turn, best price first. An event brings the lots its makers
+   traded and those it left resting. [came] is how many of both reached an
+   order, and those that rested go first. Each goes to the people ahead of the
+   order, then to it, as far as its price allows. Returns the lots we trade,
+   how many people were ahead of our last order at [worst] or better, and how
+   many of the lots that came to rest are gone. *)
 let[@zero_alloc] fill t (p : _ Past.t) w worst =
   let h = p.day.hindsight and at = p.at in
   let i = ref w.orders.(0).next and price = ref w.none in
-  let best = ref 0 and available = ref 0 and stale = ref 0 in
-  let used = ref 0 and last = ref 0 and ahead = ref 0 in
+  let available = ref 0 and stale = ref 0 in
+  let used = ref 0 and people = ref 0 and ahead = ref 0 in
+  let served = ref 0 and gone = ref 0 in
   while !i <> 0 do
     let o = w.orders.(!i) in
     if o.price <> !price then begin
-      let #(lots, gone) = fresh h w at o.price in
-      if !price = w.none then best := lots;
+      let #(lots, already) = fresh h w at o.price in
       available := lots;
-      stale := gone;
+      stale := already;
       price := o.price
     end;
     let came = Hindsight.fill_lots h ~at:o.born ~event:at ~side:w.side ~price:o.price in
-    if came > 0 then last := o.behind;
+    people := Int.max !people o.behind;
     if not (better w.side worst o.price) then ahead := o.behind;
     let spare = came - !stale - !used in
     let lots = Int.min o.left (Int.max 0 spare - o.behind) in
@@ -737,9 +761,12 @@ let[@zero_alloc] fill t (p : _ Past.t) w worst =
       trade t p w o o.price lots ~taken:false;
       used := !used + lots
     end;
+    let asked = Past.clamped !used !people in
+    gone := Int.max !gone (Int.min !available (Past.clamped !gone (asked - !served)));
+    served := asked;
     i := o.next
   done;
-  #(!used, !ahead, Int.min !best (Past.clamped !used !last))
+  #(!used, !ahead, !gone)
 
 (* Of what traded ahead, the lots that came to rest displaced nobody.
    In particular, a bid at 99 should not wait because a bid at 100
@@ -897,7 +924,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only strategy =
        replay (fun [@inline always] _ ->
            Quotes.clear q.bids no_bid;
            Quotes.clear q.asks no_ask;
-           q.cap <- max_int;
+           q.cap <- Quotes.no_limit;
            s.step state p q;
            submit t p q));
   let #(closing, unclosed) = closing p t.last in
