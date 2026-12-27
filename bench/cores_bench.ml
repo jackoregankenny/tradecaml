@@ -9,8 +9,12 @@ let record n =
   for i = 0 to n - 1 do
     let born = Hindsight.begin_event h in
     if i mod 16 = 15 then begin
-      if i / 1024 mod 2 = 0 then Hindsight.executed h ~side:Buy ~price:100 ~born
-      else Hindsight.executed h ~side:Sell ~price:101 ~born
+      if i / 1024 mod 2 = 0 then Hindsight.executed h ~lots:1 ~side:Buy ~price:100 ~born
+      else Hindsight.executed h ~lots:1 ~side:Sell ~price:101 ~born
+    end;
+    if i = 0 then begin
+      Hindsight.resized h ~side:Buy ~price:100 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1
     end;
     Hindsight.touch h ~bid:100 ~ask:101;
     Blind.Recorder.see r ~time:i 100
@@ -20,9 +24,9 @@ let record n =
 let join limit =
   let open Pure in
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    let held = Blind.Past.position past and bid = Blind.Past.seen past in
-    #((if held < limit then bid else Blind.no_bid),
-      if held > -limit then bid + 1 else Blind.no_ask))
+    let bid = Blind.Past.seen past in
+    #{ bid; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
+       ask = bid + 1; ask_size = Int.min 1 (Blind.Past.can_sell past ~limit) })
 
 let arithmetic seed =
   let x = ref seed in

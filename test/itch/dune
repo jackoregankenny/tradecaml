@@ -44,3 +44,25 @@
  (modules slice unseen)
  (modes native)
  (libraries itch))
+
+(rule
+ (alias whole_day)
+ (action
+  (progn
+   (run %{exe:real_hindsight.exe} %{env:TRADECAML_DATA=data}/itch/busy.itch 6 20000)
+   (run %{exe:real_hindsight.exe} %{env:TRADECAML_DATA=data}/itch/halts.itch 12 20000))))
+
+(executable
+ (name real_blind)
+ (modules real_blind naive)
+ (modes native)
+ (libraries blind pure ghost hindsight replay itch md))
+
+(rule
+ (alias real_blind)
+ (action
+  (run %{exe:real_blind.exe} %{env:TRADECAML_DATA=data}/itch/halts.itch %{env:TRADECAML_DATA=data}/itch/busy.itch)))
+
+(alias
+ (name whole_day)
+ (deps (alias real_blind)))

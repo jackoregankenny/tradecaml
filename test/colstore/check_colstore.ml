@@ -76,8 +76,29 @@ let unwritten () =
     if round mod 10 = 0 then Gc.full_major ()
   done
 
+(* Against Array.blit, overlapping both ways, in the minor and major heaps. *)
+let ints () =
+  let a = Array.init 5000 (fun i -> i * 7919 lxor min_int) in
+  Gc.full_major ();
+  let check a =
+    let last = Array.length a in
+    List.iter (fun (i, j, n) ->
+        let got = Array.copy a and want = Array.copy a in
+        Grow.blit_ints got i got j n;
+        Array.blit want i want j n;
+        assert (got = want);
+        let grown = Grow.ints_keep a (last + n) ~fill:(-1) in
+        assert (Array.sub grown 0 last = a && Array.for_all (( = ) (-1)) (Array.sub grown last n)))
+      [0, 0, last; 0, 3, last - 3; 3, 0, last - 3; 5, 5, 1; last, last, 0; 1, 6, 2];
+    List.iter (fun (i, j, n) -> invalid (fun () -> Grow.blit_ints a i a j n))
+      [0, 0, -1; -1, 0, 1; 0, -1, 1; 0, 1, last; 1, 0, last; 0, 0, max_int; max_int, 0, 1; 0, min_int, 1]
+  in
+  check a;
+  check (Array.init 9 Fun.id)
+
 let () =
   unwritten ();
+  ints ();
   Random.init 1382;
   List.iter columns [0; 1; 3; 4; 5; 12];
   let c = Column.create ~bits:0 () in

@@ -1,16 +1,16 @@
-File "ahead.ml", line 5, characters 6-12:
-5 |     #(prices.(Blind.Past.event past + 1), Blind.no_ask))
-          ^^^^^^
+File "ahead.ml", line 5, characters 13-19:
+5 |     #{ bid = prices.(Blind.Past.event past + 1); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^
 Error: This value is "immutable"
-         because it is used inside the function at file "ahead.ml", lines 4-5, characters 39-56
+         because it is used inside the function at file "ahead.ml", lines 4-5, characters 39-98
          which is expected to be "stateless".
        However, the highlighted expression is expected to be "read_write".
-File "atomic.ml", line 5, characters 6-16:
-5 |     #(Atomic.get latest, Blind.no_ask))
-          ^^^^^^^^^^
+File "atomic.ml", line 5, characters 13-23:
+5 |     #{ bid = Atomic.get latest; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^^^^^
 Error: The value "Atomic.get" is "stateful"
        but is expected to be "stateless"
-         because it is used inside the function at file "atomic.ml", lines 4-5, characters 39-39
+         because it is used inside the function at file "atomic.ml", lines 4-5, characters 39-81
          which is expected to be "stateless".
 File "clock.ml", line 4, characters 35-43:
 4 |   Blind.strategy ~start:(fun () -> Sys.time ()) (fun time _ ->
@@ -19,9 +19,9 @@ Error: The value "Sys.time" is "stateful"
        but is expected to be "stateless"
          because it is used inside the function at file "clock.ml", line 4, characters 24-47
          which is expected to be "stateless".
-File "compare_exception.ml", line 10, characters 10-16:
-10 |     #((if latest = target then 101 else 100), Blind.no_ask))
-               ^^^^^^
+File "compare_exception.ml", line 10, characters 17-23:
+10 |     #{ bid = (if latest = target then 101 else 100); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                      ^^^^^^
 Error: This expression has type "exn" but an expression was expected of type
          "('a : immediate)"
        The layout of exn is value non_float
@@ -30,9 +30,9 @@ Error: This expression has type "exn" but an expression was expected of type
        Note: The layout of immediate is value non_pointer.
        Note: The kinds mutable_data, immutable_data, and sync_data have
        the layout value non_float.
-File "compare_past.ml", line 6, characters 10-14:
-6 |     #((if past <> past then 100 else Blind.no_bid), Blind.no_ask))
-              ^^^^
+File "compare_past.ml", line 6, characters 17-21:
+6 |     #{ bid = (if past <> past then 100 else Blind.no_bid); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                     ^^^^
 Error: This expression has type "'a Blind.Past.t"
        but an expression was expected of type "('b : immediate)"
        The layout of 'a Blind.Past.t is value.
@@ -46,12 +46,12 @@ Error: This value is "stateful"
          because it contains a usage (of the value "latest" at file "helper.ml", line 8, characters 15-21)
          which is expected to be "read_write".
        However, the highlighted expression is expected to be "stateless".
-File "history.ml", line 4, characters 6-20:
-4 |     #(Hindsight.fill h ~at ~side:Buy ~price:100, Blind.no_ask))
-          ^^^^^^^^^^^^^^
+File "history.ml", line 4, characters 13-27:
+4 |     #{ bid = Hindsight.fill h ~at ~side:Buy ~price:100; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^^^^^^^^^
 Error: The value "Hindsight.fill" is "stateful"
        but is expected to be "stateless"
-         because it is used inside the function at file "history.ml", lines 2-4, characters 39-63
+         because it is used inside the function at file "history.ml", lines 2-4, characters 39-105
          which is expected to be "stateless".
 File "live_book.ml", line 2, characters 31-35:
 2 |   Blind.Recorder.see r ~time:0 book
@@ -81,24 +81,24 @@ File "nested_run.ml", line 3, characters 17-26:
                      ^^^^^^^^^
 Error: The value "Blind.run" is "stateful"
        but is expected to be "stateless"
-         because it is used inside the function at file "nested_run.ml", lines 2-4, characters 39-33
+         because it is used inside the function at file "nested_run.ml", lines 2-4, characters 39-75
          which is expected to be "stateless".
 File "optional_day.ml", line 3, characters 18-27:
 3 |   let run ?(day = afternoon) delay = Blind.test day ~delay ~post_only:true strategy in
                       ^^^^^^^^^
 Error: This value is "once" but is expected to be "many".
-File "random_bid.ml", line 3, characters 6-16:
-3 |     #(Random.int 100, Blind.no_ask))
-          ^^^^^^^^^^
+File "random_bid.ml", line 3, characters 13-23:
+3 |     #{ bid = Random.int 100; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^^^^^
 Error: The value "Random.int" is "stateful"
        but is expected to be "stateless"
-         because it is used inside the function at file "random_bid.ml", lines 2-3, characters 39-36
+         because it is used inside the function at file "random_bid.ml", lines 2-3, characters 39-78
          which is expected to be "stateless".
 File "remembered.ml", line 7, characters 4-9:
 7 |     total := !total + Blind.Past.seen past;
         ^^^^^
 Error: This value is "immutable"
-         because it is used inside the function at file "remembered.ml", lines 6-8, characters 39-28
+         because it is used inside the function at file "remembered.ml", lines 6-8, characters 39-70
          which is expected to be "stateless".
        However, the highlighted expression is expected to be "read_write".
 File "save_past.ml", line 5, characters 21-25:

@@ -56,7 +56,9 @@ let run data name work =
   let elapsed = Unix.gettimeofday () -. start and allocated = Gc.allocated_bytes () -. words in
   Printf.printf "%-28s %d messages  %.2f ns/message  %.4f words/message  checksum %d\n%!"
     name !n (elapsed *. 1e9 /. float !n)
-    (allocated /. 8. /. float !n) !checksum
+    (allocated /. 8. /. float !n) !checksum;
+  let live = (Gc.stat ()).live_words in
+  elapsed, allocated, live, books
 
 let () =
   let data = match Replay.path () with
@@ -65,7 +67,12 @@ let () =
   in
   for i = 0 to Bigarray.Array1.dim data / 4096 - 1 do ignore (Sys.opaque_identity data.{4096 * i}) done;
   let stock b m _ = ignore (Itch.Stock.apply b m : bool) in
-  run data "decode + header" Skip;
-  run data "decode + Orders" (Follow (Orders.create, Replay.apply));
-  run data "decode + Stock" (Follow ((fun () -> Itch.Stock.create ()), stock));
-  run data "decode + Stock + Hindsight" (Follow ((fun () -> Itch.Stock.create ~hindsight:(Hindsight.create ()) ()), stock))
+  ignore (run data "decode + header" Skip);
+  ignore (run data "decode + Orders" (Follow (Orders.create, Replay.apply)));
+  let plain, bytes, live, _ = run data "decode + Stock" (Follow ((fun () -> Itch.Stock.create ()), stock)) in
+  let create () = Itch.Stock.create ~hindsight:(Hindsight.create ()) () in
+  let total, allocated, held, books = run data "decode + Stock + Hindsight" (Follow (create, stock)) in
+  let events = Array.fold_left (fun n -> function None -> n | Some b -> n + Itch.Stock.events b) 0 books in
+  let per_event x = x /. float events in
+  Printf.printf "recording delta: %d events  %.2f ns/event  %.2f bytes allocated/event  %.2f bytes live/event\n%!"
+    events (per_event ((total -. plain) *. 1e9)) (per_event (allocated -. bytes)) (per_event (float (8 * (held - live))))

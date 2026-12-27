@@ -19,10 +19,15 @@ let messages data f =
 let check data ghosts (locate, name) =
   let h = Hindsight.create () in
   let stock = Itch.Stock.create ~tick:100 ~hindsight:h () and slow = Ghost.create () in
+  (* Reservoir sampling keeps only a few past books alive. *)
+  let sample = Array.make 128 None and random = Random.State.make [| locate; 1 |] in
   let events = ref [] and raw = ref [] and away = ref [] and auctions = Hashtbl.create 8 in
   messages data (fun m ->
       if Itch.locate m = locate && Itch.Stock.apply stock m then begin
         let e = Ghost.step slow m and time = Itch.timestamp m in
+        let at = Itch.Stock.events stock - 1 in
+        let i = if at < Array.length sample then at else Random.State.int random (at + 1) in
+        if i < Array.length sample then sample.(i) <- Some (at, slow.live);
         if Itch.kind m = 'Q' then Hashtbl.replace auctions time ();
         (match e.trade with
          | Some { maker = { side; price; _ }; at; _ } when at <> price ->
@@ -35,13 +40,15 @@ let check data ghosts (locate, name) =
   let count f = Array.fold_left (fun n e -> if f e then n + 1 else n) 0 events in
   let n = Array.length events and marketable = ref 0 and never = ref 0 in
   assert (n = Itch.Stock.events stock);
-  for _ = 1 to ghosts do
+  Array.iter (Option.iter (fun (at, live) -> Ghost.check_book h live ~at ~tick:100)) sample;
+  for i = 1 to ghosts do
     let at = Random.State.int rng n and side = if Random.State.bool rng then Hindsight.Buy else Sell in
     let e = events.(at) in
     let touch = match side with Buy -> e.bid | Sell -> e.ask in
     let price = if touch = min_int || touch = max_int then 100 * 100 else (touch / 100 * 100) + (100 * (Random.State.int rng 21 - 10)) in
     let price = Int.max 0 price in
     let want = Ghost.fate events ~at ~side ~price and got = Hindsight.fill h ~at ~side ~price:(price / 100) in
+    Ghost.follow h events ~tick:100 ~at ~side ~price:(price / 100) ~lots:(1 + i mod 500);
     if want = Hindsight.marketable then incr marketable else if want = Hindsight.never then incr never;
     if want <> got then
       failwith (Printf.sprintf "%s: ghost after event %d at %d: followed to %d, Hindsight says %d" name at price want got)
@@ -51,8 +58,8 @@ let check data ghosts (locate, name) =
   let shown = count (fun e -> match e.trade with Some { maker; at; _ } -> at = maker.price | None -> false) in
   let away = List.filter (fun (time, _) -> not (Hashtbl.mem auctions time)) !away in
   let worse by = List.length (List.filter (fun (_, x) -> x = by) away) in
-  Printf.printf "%-8s %8d events %6d trades, %6d at the shown price, %d of them out of turn; %d away outside auctions, %d by a tick, %d by half; %d reopenings, %d met early; %d ghosts: %d marketable, %d never filled\n%!"
-    name n (count (fun e -> Option.is_some e.trade)) shown jumped (List.length away) (worse 100) (worse 50) reopened met ghosts !marketable !never
+  Printf.printf "%-8s %8d events %6d trades, %6d at the shown price, %d of them out of turn; %d away outside auctions, %d by a tick, %d by half; %d reopenings, %d met early; %d books, %d sized ghosts: %d marketable, %d never filled\n%!"
+    name n (count (fun e -> Option.is_some e.trade)) shown jumped (List.length away) (worse 100) (worse 50) reopened met (Int.min n (Array.length sample)) ghosts !marketable !never
 
 let run ?(stocks = 12) ?(ghosts = 2000) path =
   let data = Replay.map path and names = Array.make 65536 "" and trades = Array.make 65536 0 in

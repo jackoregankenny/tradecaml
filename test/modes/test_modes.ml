@@ -45,14 +45,21 @@ let maker () =
     let price = float_of_int (Blind.Past.seen past) in
     Stats.Ewm.add e ~at:(Float_u.of_float at) (Float_u.of_float price);
     let mid = int_of_float (Float_u.to_float (Stats.Ewm.mean e)) in
-    #(mid - 1, mid + 1))
+    #{ bid = mid - 1; bid_size = 1; ask = mid + 1; ask_size = 1 })
 
 let replay () =
   let h = Hindsight.create () in
   let r = Blind.Recorder.create h in
   let see time signal =
     ignore (Hindsight.begin_event h);
-    if time = 2 then Hindsight.rested h ~side:Sell ~price:101;
+    if time = 0 then begin
+      Hindsight.resized h ~side:Buy ~price:95 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:110 ~by:1
+    end;
+    if time = 2 then begin
+      Hindsight.rested h ~side:Sell ~price:101 ~lots:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1
+    end;
     Hindsight.touch h ~bid:95 ~ask:(if time = 2 then 101 else 110);
     Blind.Recorder.see r ~time signal
   in

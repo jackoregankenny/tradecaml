@@ -24,4 +24,5 @@ val strings_keep : string array -> int -> string array [@@zero_alloc]
 (** [strings_keep a n]: length [n], [a] then [""]. *)
 
 val blit_ints : int array -> int -> int array -> int -> int -> unit [@@zero_alloc]
-(** [Array.blit], which doesn't allocate on int arrays. *)
+(** [Array.blit] for ints alone, and faster for it. Ranges may overlap.
+    @raise Invalid_argument if either is out of bounds. *)

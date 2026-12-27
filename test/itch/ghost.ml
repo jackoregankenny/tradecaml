@@ -1,4 +1,4 @@
-(* What would have become of one tiny order, from the messages alone: no
+(* What would have become of one order, from the messages alone: no
    births, no index and none of the library's books. The exchange numbers
    orders as they are entered, so everyone numbered up to the newest order
    shown by the ghost's placement is ahead of it, whenever they are shown. An
@@ -9,11 +9,17 @@ type order = { side : Hindsight.side; price : int; qty : int }
 type trade = {
   id : int;
   maker : order;
+  lots : int;
   at : int;  (* the price traded *)
   late : bool;  (* part of a reopening already printed *)
 }
 
+module Ints = Map.Make (Int)
+
+type offered = Nothing | One of order | Reopened of order Ints.t
+
 type event = {
+  offered : offered;
   trade : trade option;
   cross : int option;
   bid : int;  (* after the event; min_int and max_int while nothing can match *)
@@ -24,7 +30,6 @@ type event = {
        executions happen at once and are reported in any order. *)
 }
 
-module Ints = Map.Make (Int)
 
 type t = {
   mutable live : order Ints.t;
@@ -80,6 +85,7 @@ let unsettled t =
 let step t m =
   let open Itch in
   let trade = ref None and cross = ref None and jumped = ref false in
+  let was = t.matching in
   let bulk = kind m = 'C' && printable m = 'N' in
   let order side = { side; price = price m; qty = qty m } in
   (match kind m with
@@ -89,7 +95,7 @@ let step t m =
        let maker = Ints.find id t.live in
        let at = if kind m = 'C' then price m else maker.price in
        let late = bulk && in_print t id = Some at && not (better maker.side at maker.price) in
-       trade := Some { id; maker; at; late };
+       trade := Some { id; maker; at; late; lots = qty m };
        jumped := (not (bulk && (late || not t.matching))) && at = maker.price && fst (Ints.min_binding (queue t maker.side at)) < id;
        take t id (qty m)
    | 'X' -> take t (order_id m) (qty m)
@@ -112,7 +118,15 @@ let step t m =
   if t.stopped || (not t.action) || bid >= ask then t.matching <- false
   else if not (t.matching || bulk || String.contains "QHh" (kind m) || unsettled t) then t.matching <- true;
   let bid, ask = if t.matching then bid, ask else min_int, max_int in
-  { trade = !trade; cross = !cross; bid; ask; newest = t.newest; jumped = !jumped }
+  let offered =
+    if not t.matching then Nothing
+    else if not was then Reopened t.live
+    else match kind m with
+      | 'A' | 'F' -> One (Ints.find (order_id m) t.live)
+      | 'U' -> One (Ints.find (new_id m) t.live)
+      | _ -> Nothing
+  in
+  { offered; trade = !trade; cross = !cross; bid; ask; newest = t.newest; jumped = !jumped }
 
 let touched e side price = match side with Hindsight.Buy -> price >= e.ask | Sell -> price <= e.bid
 
@@ -121,7 +135,7 @@ let meets newest side price e =
   || (match e.cross with Some p -> better side price p | None -> false)
   ||
   match e.trade with
-  | Some { id; maker; at; late } ->
+  | Some { id; maker; at; late; _ } ->
       maker.side = side && ((better side price at && not late) || (price = at && at = maker.price && id > newest))
   | None -> false
 
@@ -133,3 +147,66 @@ let fate events ~at ~side ~price =
     while !e < Array.length events && not (meets newest side price events.(!e)) do incr e done;
     if !e = Array.length events then Hindsight.never else !e
   end
+
+(* Each incoming lot can also trade with the ghost. The displayed
+   book itself still follows the messages exactly. *)
+let available newest side price e =
+  match e.cross with
+  | Some p when better side price p -> max_int
+  | _ ->
+      let traded = match e.trade with
+        | Some { id; maker; at; late; lots } when maker.side = side ->
+            if (not late && better side price at) || (price = at && maker.price = at && id > newest)
+            then lots else 0
+        | _ -> 0
+      in
+      let offer o total =
+        if o.side <> side && not (better side o.price price) then total + Int.min o.qty (max_int - total)
+        else total
+      in
+      match e.offered with
+      | Nothing -> traded
+      | One o -> offer o traded
+      | Reopened live -> Ints.fold (fun _ -> offer) live traded
+
+(* Follow the lots left after taking anything immediately available. *)
+let follow h (events : event array) ~tick ~at ~side ~price ~lots =
+  let newest = events.(at).newest and left = ref lots and after = ref at and i = ref (at + 1) in
+  let next () = Hindsight.fill_after h ~at ~after:!after ~side ~price in
+  while !left > 0 && !i < Array.length events do
+    let qty = available newest side (price * tick) events.(!i) in
+    if qty > 0 then begin
+      let event = next () in
+      if event <> !i then
+        failwith (Printf.sprintf "after %d from %d at %d: expected %d, got %d" !after at price !i event);
+      assert (Hindsight.fill_lots h ~at ~event ~side ~price = qty);
+      left := !left - Int.min !left qty;
+      after := event
+    end;
+    incr i
+  done;
+  if !left > 0 then assert (next () = Hindsight.never)
+
+(* Sum the orders themselves. Walk every occupied tick, including
+   levels hidden by a halt, then check the end of the ladder. *)
+let check_book h live ~at ~tick =
+  let half side =
+    let levels = Ints.fold (fun _ o levels ->
+        if o.side <> side then levels
+        else
+          let p = if side = Hindsight.Buy then o.price / tick else (o.price + tick - 1) / tick in
+          Ints.update p (fun n -> Some (Option.value n ~default:0 + o.qty)) levels) live Ints.empty
+    in
+    let empty = if side = Buy then min_int else max_int in
+    let previous = ref (if side = Buy then max_int - 1 else min_int + 1) in
+    let check (price, lots) =
+      assert (Hindsight.next h ~at ~side ~price:!previous = price);
+      assert (Hindsight.size h ~at ~side ~price = lots);
+      previous := price
+    in
+    let levels = Ints.bindings levels in
+    List.iter check (if side = Buy then List.rev levels else levels);
+    assert (Hindsight.next h ~at ~side ~price:!previous = empty)
+  in
+  half Buy;
+  half Sell

@@ -5,8 +5,7 @@
 
    [matching] says displayed orders were trading on contact after the last
    event: not halted, and not still being reopened. Otherwise Hindsight hears
-   no rests and an empty touch, and when matching resumes it hears both best
-   prices, as they may meet what waited.
+   no rests and an empty touch. It still sees every change of size.
 
    A reopening comes in pieces: some of the auction's executions, its print,
    the trading action, then the other executions, by now with ordinary messages
@@ -163,8 +162,8 @@ let[@inline] on_grid t side price =
 
 (* The other side came to a resting order at [price], or past it. Queued
    orders at that tick are released if born before [born]; at 0, none. *)
-let[@inline] traded t h side ~price ~born =
-  Hindsight.executed h ~side ~price:(on_grid t side price) ~born:(if price mod t.tick = 0 then born else 0)
+let[@inline] traded t h side ~price ~born ~lots =
+  Hindsight.executed h ~side ~price:(on_grid t side price) ~born:(if price mod t.tick = 0 then born else 0) ~lots
 
 let[@inline] in_bulk m = match Decoder.kind m with 'C' -> Decoder.printable m = 'N' | _ -> false
 let[@inline] is_ordinary m = match Decoder.kind m with 'Q' | 'H' | 'h' -> false | _ -> not (in_bulk m)
@@ -189,23 +188,34 @@ let[@zero_alloc] reopen t price =
   count_through t Bid (Depth.best_bid (Orders.depth t.book));
   count_through t Ask (Depth.best_ask (Orders.depth t.book))
 
+(* An order waiting through a halt can sweep as far as its limit.
+   Offer it every level left after the first ordinary message, once.
+   On the sparse book this costs O(n log n) for n levels. *)
+let[@zero_alloc] resume h t d half =
+  let side = side half in
+  for i = 0 to Depth.count d half - 1 do
+    let price = Depth.level d half i in
+    Hindsight.rested h ~side ~price:(on_grid t side price) ~lots:(Depth.size d half price)
+  done
+
 (* [id] is the order this event showed, if [adds]. *)
 let[@zero_alloc] close t h m ~adds id =
   let d = Orders.depth t.book in
   let bid = Depth.best_bid d and ask = Depth.best_ask d and was = t.matching in
   t.matching <- trading t && bid < ask && (was || (t.through = 0 && is_ordinary m));
-  let bid = on_grid t Buy bid and ask = on_grid t Sell ask in
+  if adds then begin
+    let side = side (Orders.side t.book id) in
+    let price = on_grid t side (Orders.price t.book id) and lots = Orders.qty t.book id in
+    Hindsight.resized h ~side ~price ~by:lots;
+    if was && t.matching then Hindsight.rested h ~side ~price ~lots
+  end;
   if not t.matching then Hindsight.touch h ~bid:min_int ~ask:max_int
   else begin
     if not was then begin
-      if bid <> min_int then Hindsight.rested h ~side:Buy ~price:bid;
-      if ask <> max_int then Hindsight.rested h ~side:Sell ~price:ask
-    end
-    else if adds then begin
-      let side = side (Orders.side t.book id) in
-      Hindsight.rested h ~side ~price:(on_grid t side (Orders.price t.book id))
+      resume h t d Bid;
+      resume h t d Ask
     end;
-    Hindsight.touch h ~bid ~ask
+    Hindsight.touch h ~bid:(on_grid t Buy bid) ~ask:(on_grid t Sell ask)
   end
 
 (* An execution to be printed in bulk is a late piece of the reopening if its
@@ -225,24 +235,26 @@ let[@zero_alloc] trade t m =
   | Some h ->
       ignore (Hindsight.begin_event h : int);
       let maker = side of_book in
+      Hindsight.resized h ~side:maker ~price:(on_grid t maker shown) ~by:(-qty);
       if is_late t m id ~side:of_book ~shown ~price ~born then begin
-        if price = shown && price mod t.tick = 0 then Hindsight.allotted h ~side:maker ~price:(price / t.tick) ~born
+        if price = shown && price mod t.tick = 0 then Hindsight.allotted h ~side:maker ~price:(price / t.tick) ~born ~lots:qty
       end
-      else traded t h maker ~price ~born:(if price = shown then born else 0);
+      else traded t h maker ~price ~lots:qty ~born:(if price = shown then born else 0);
       close t h m ~adds:false id
 
-let[@zero_alloc] record t m =
+let[@zero_alloc] record t m old_side old_price removed =
   match t.hindsight with
   | None -> ()
   | Some h -> (
       ignore (Hindsight.begin_event h : int);
+      if removed > 0 then Hindsight.resized h ~side:old_side ~price:old_price ~by:(-removed);
       match Decoder.kind m with
       | 'A' | 'F' -> close t h m ~adds:true (Decoder.order_id m)
       | 'U' -> close t h m ~adds:true (Decoder.new_id m)
       | 'Q' ->
           if Decoder.qty m > 0 then begin
-            traded t h Buy ~price:(Decoder.price m) ~born:0;
-            traded t h Sell ~price:(Decoder.price m) ~born:0;
+            traded t h Buy ~price:(Decoder.price m) ~born:0 ~lots:max_int;
+            traded t h Sell ~price:(Decoder.price m) ~born:0 ~lots:max_int;
             if not t.matching then reopen t (Decoder.price m)
           end;
           close t h m ~adds:false 0
@@ -252,6 +264,19 @@ let[@inline] check_room t =
   match t.hindsight with
   | Some h when Hindsight.frozen h -> invalid_arg "Itch.Stock: the record is frozen"
   | Some h when Hindsight.length h = Hindsight.capacity -> invalid_arg "Itch.Stock: too many events"
+  | _ -> ()
+
+(* Orders checks individual levels. Several can share a grid tick.
+   Each message adds at most 32 bits of shares, so only very long
+   records can overflow a tick. Credit the old size on a replacement. *)
+let[@zero_alloc] check_grid t m old_side old_price removed =
+  match t.hindsight with
+  | Some h when t.tick > 1 && t.events >= max_int / 0xffff_ffff ->
+      let side = if removed > 0 then old_side else if Decoder.side m = 'B' then Hindsight.Buy else Sell in
+      let price = on_grid t side (Decoder.price m) in
+      let credit = if price = old_price then removed else 0 in
+      let size = Hindsight.size h ~at:(t.events - 1) ~side ~price in
+      if Decoder.qty m > max_int - (size - credit) then invalid_arg "Itch.Stock: tick overflow"
   | _ -> ()
 
 let[@zero_alloc] is_event m =
@@ -266,15 +291,25 @@ let[@zero_alloc] apply t m =
     (match Decoder.kind m with
      | 'E' | 'C' -> trade t m
      | kind ->
+         (* A removal or replacement can erase the last trace of its price. *)
+         let #(old_side, old_price, removed) =
+           match t.hindsight, kind with
+           | Some _, ('X' | 'D' | 'U') ->
+               let id = Decoder.order_id m in
+               let side = side (Orders.side t.book id) in
+               let qty = if kind = 'X' then Decoder.qty m else Orders.qty t.book id in
+               #(side, on_grid t side (Orders.price t.book id), qty)
+           | _ -> #(Hindsight.Buy, 0, 0)
+         in
          (match kind with
-          | 'A' | 'F' -> add t m
-          | 'U' -> replace t m
+          | 'A' | 'F' -> check_grid t m old_side old_price removed; add t m
+          | 'U' -> check_grid t m old_side old_price removed; replace t m
           | 'X' -> reduce t m
           | 'D' -> remove t m
           | 'H' -> t.released <- Decoder.trading_state m = 'T'; if not t.released then forget_print t
           | 'h' -> t.operating <- Decoder.halt_action m = 'T'; if not t.operating then forget_print t
           | _ -> ());
-         record t m);
+         record t m old_side old_price removed);
     t.events <- t.events + 1;
     true
   end
