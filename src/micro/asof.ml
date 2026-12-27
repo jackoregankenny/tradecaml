@@ -1,3 +1,5 @@
+open Pure
+
 (* [last] is a hint, rechecked even when the column has changed. Search
    for the first time strictly after the query in [lo, hi), with [hi]
    itself a possible answer (including the sentinel n). *)

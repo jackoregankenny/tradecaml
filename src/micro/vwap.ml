@@ -1,3 +1,5 @@
+open Pure
+
 (* Volume-weighted Welford. [mean] is an offset from the first price
    with positive weight: tiny updates then survive even on a large base.
    [m2] is the weighted sum of squared deviations, not the variance. *)
@@ -58,7 +60,7 @@ let[@zero_alloc] update t tape =
   end
 
 let rebuild ?anchor t tape =
-  let anchor = Option.value anchor ~default:t.anchor in
+  let anchor = match anchor with Some a -> a | None -> t.anchor in
   check_anchor anchor;
   compute t tape ~from:(Trades.lower_bound tape (Float_u.of_float anchor)) ~reset:true;
   t.anchor <- anchor
