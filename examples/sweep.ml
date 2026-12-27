@@ -22,11 +22,11 @@ let maker { limit; back; thin; lean } =
     let { bid = best_bid; ask = best_ask; bid_size; ask_size } = seen past in
     let held = position past in
     (* A cancelled order can still trade until the cancel arrives. Count it. *)
-    let room held live quoting = held + live + (if quoting then 0 else 1) <= limit in
     let thick size other held = size > 0 && 100 * size >= (thin + (lean * held)) * other in
-    let buy = thick bid_size ask_size held && room held (buying past) (bid past <> Blind.no_bid) in
-    let sell = thick ask_size bid_size (-held) && room (-held) (selling past) (ask past <> Blind.no_ask) in
-    #((if buy then best_bid - back else Blind.no_bid), if sell then best_ask + back else Blind.no_ask))
+    let buy = thick bid_size ask_size held && can_buy past ~limit > 0 in
+    let sell = thick ask_size bid_size (-held) && can_sell past ~limit > 0 in
+    #{ bid = (if buy then best_bid - back else Blind.no_bid); bid_size = 1;
+       ask = (if sell then best_ask + back else Blind.no_ask); ask_size = 1 })
 
 let rules =
   let ( let* ) xs f = List.concat_map f xs in
@@ -75,7 +75,7 @@ let record data name =
   in
   if read 0 (-1) < 0 then None else Some recorder
 
-let trades (r : Blind.Result.t) = r.bought + r.sold
+let trades (r : Blind.Result.t) = r.trades
 
 (* The most profitable of those that traded enough to mean something. *)
 let choose results =

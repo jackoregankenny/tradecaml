@@ -17,8 +17,8 @@ let record () =
 let join limit =
   let open Pure in
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    let bid = if Blind.Past.position past < limit then Blind.Past.seen past else Blind.no_bid in
-    #(bid, Blind.no_ask))
+    #{ bid = Blind.Past.seen past; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
+       ask = Blind.no_ask; ask_size = 0 })
 
 let () =
   let day = record () in

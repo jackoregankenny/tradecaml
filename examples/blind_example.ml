@@ -8,9 +8,8 @@ type seen = { bid : int; ask : int }
 let joiner ~limit =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
     let { bid; ask } = Blind.Past.seen past in
-    let held = Blind.Past.position past in
-    #( (if held < limit then bid else Blind.no_bid),
-       if held > -limit then ask else Blind.no_ask ))
+    #{ bid; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
+       ask; ask_size = Int.min 1 (Blind.Past.can_sell past ~limit) })
 
 (* The same, but only once the market has stood still for [calm] events. *)
 let patient ~calm =
@@ -22,7 +21,8 @@ let patient ~calm =
       prev.bid <> bid || prev.ask <> ask
     in
     if moved then still := 0 else incr still;
-    if !still >= calm then #(bid, ask) else #(Blind.no_bid, Blind.no_ask))
+    let size = if !still >= calm then 1 else 0 in
+    #{ bid; bid_size = size; ask; ask_size = size })
 
 (* Two traders swap one lot at the bid, then at the ask, over and over. *)
 let record events =

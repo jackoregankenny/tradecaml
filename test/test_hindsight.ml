@@ -423,7 +423,39 @@ let sizes () =
   assert (lots at last 4 = max_int);
   assert (fill_after h ~at:born ~after:trade ~side:Buy ~price:4 = last)
 
+let rest_reports () =
+  let h = create () in
+  assert (sized h);
+  let at = begin_event h in
+  touch h ~bid:2 ~ask:4;
+  assert (not (sized h));
+  let event = begin_event h in
+  resized h ~side:Buy ~price:2 ~by:3;
+  resized h ~side:Sell ~price:4 ~by:7;
+  rested h ~side:Sell ~price:4 ~lots:7;
+  rested h ~side:Buy ~price:2 ~lots:3;
+  executed h ~side:Buy ~price:2 ~born:0 ~lots:1;
+  crossed h ~price:3;
+  rested h ~side:Sell ~price:5 ~lots:2;
+  touch h ~bid:2 ~ask:4;
+  assert (sized h);
+  let replacement = begin_event h in
+  resized h ~side:Sell ~price:4 ~by:(-7);
+  rested h ~side:Sell ~price:4 ~lots:7;
+  resized h ~side:Sell ~price:4 ~by:7;
+  touch h ~bid:2 ~ask:4;
+  let reports event side =
+    let out = ref [] in
+    iter_rests h ~event ~side ~f:(fun ~price ~lots -> out := (price, lots) :: !out);
+    List.rev !out
+  in
+  assert (reports at Sell = [] && reports event Buy = [2, 3]);
+  assert (reports event Sell = [4, 7; 5, 2]);
+  assert (reports replacement Sell = [4, 7]);
+  invalid (fun () -> reports (-1) Buy)
+
 let () =
+  rest_reports ();
   coalescing ();
   sizes ();
   boundaries ();
