@@ -10,4 +10,4 @@ let quote ~symbols ~limit =
       | first :: _ when String.equal first symbol && Float.(price < limit) -> int_of_float price
       | _ -> Blind.no_bid
     in
-    #(bid, Blind.no_ask))
+    #{ bid = bid; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
