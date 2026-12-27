@@ -699,8 +699,10 @@ strategies the compiler stops from looking ahead, and sweeps on every core with
 [`cores`](../src/cores/README.md). Nobody in the recording reacts to the
 strategy, which replaying through `Lob` would not get right either. Whoever it
 trades ahead of keeps waiting, though, so it can't trade the same lots twice.
-A strategy can work any number of prices a side. Still to do: timers, and an
-estimate of queue position for data without individual orders. The plan was:
+A strategy can work any number of prices a side, and the same one runs at a real
+exchange through `Blind.Live` and [`working`](../src/working/README.md). Still to
+do: timers, and an estimate of queue position for data without individual orders.
+The plan was:
 
 - A discrete-event loop over an int-keyed binary heap: market events from
   `feed`, the strategy's own orders after a latency model, timers.
@@ -739,7 +741,10 @@ Ranked by how much the rest of the suite gains.
 4. **`oe`: order entry.** The order state machine (new, partially filled,
    pending cancel, rejected…) as a checked core, plus a FIX 4.4 session and
    Nasdaq OUCH. Paired with `sim`, a strategy runs unchanged live or
-   simulated. The core is being built as [`working`](../src/working/working.mli).
+   simulated. The core is done, as [`working`](../src/working/README.md), and
+   `blind` runs on it. OUCH's messages are easy to write yourself on top, so they
+   are [an example](../examples/ouch_example.ml). A FIX session, with its sequence
+   numbers and resends, isn't, so it is still to do.
 5. **`risk`: positions and limits.** What an order could still do belongs to
    `working`, which keeps a position inside its limit whatever crosses on the wire.
    Size, notional and price checks are a comparison each, so they are examples.

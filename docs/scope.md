@@ -35,7 +35,8 @@ ticket, a limit gauge, a status light, a symbol search, a watchlist, a news list
 a position total and a size check are all like that. We build what they stand on,
 where getting it right is the hard part. An order ticket is easy once something
 knows what your orders could still do, so we build
-[that](../src/working/working.mli).
+[that](../src/working/README.md), and [the ticket](../examples/ticket_example.ml) is
+an example.
 
 ## What we build
 
