@@ -55,25 +55,23 @@ let bricks = function
 
 (* ---- Derived series ---- *)
 
-let no_bars = Bars.create ()
-
 type derived = {
-  mutable c_owner : Bars.t;
+  mutable c_owner : Bars.t or_null;
   mutable c_ver : int;
   mutable c_org : int;
   mutable closes : Series.t;
-  mutable h_owner : Bars.t;
+  mutable h_owner : Bars.t or_null;
   mutable h_ver : int;
   mutable h_org : int;
   mutable ha : Bars.t;
 }
 
 let derived () =
-  { c_owner = no_bars; c_ver = -1; c_org = 0; closes = Series.indexed (); h_owner = no_bars;
+  { c_owner = Null; c_ver = -1; c_org = 0; closes = Series.indexed (); h_owner = Null;
     h_ver = -1; h_org = 0; ha = Bars.create () }
 
 (* Lowest source bar edited (an index now), or 0 to start over. *)
-let first_edit b ~owner ~ver = if owner != b then 0 else Bars.min_edit_since b ver
+let first_edit b ~owner ~ver = if owner != This b then 0 else Bars.min_edit_since b ver
 
 (* The source close column covers [0,n). reserve makes the suffix
    writable and front makes [0,k) writable, where k <= n. *)
@@ -105,7 +103,7 @@ let closes d b =
   end;
   let from = Int.min e (Series.length s) in
   if from < n then copy_closes s c ~from ~n;
-  d.c_owner <- b;
+  d.c_owner <- This b;
   d.c_org <- Bars.origin b;
   d.c_ver <- Bars.version b;
   s
@@ -152,7 +150,7 @@ let heikin_ashi d b =
   for i = Int.min e (Bars.length ha) to n - 1 do
     ha_bar ha b i
   done;
-  d.h_owner <- b;
+  d.h_owner <- This b;
   d.h_org <- Bars.origin b;
   d.h_ver <- Bars.version b;
   ha
