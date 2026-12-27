@@ -294,12 +294,15 @@ val ladder :
       lots that reach an order go first to everyone waiting ahead of it. So
       what a ladder trades at one price comes out of what reaches the next.
 
-      People are counted at the last price their event traded at, which for an
-      auction is its clearing price, and forgotten once that price shows
-      nothing. An order arriving starts behind everyone
-      counted at its price or a better one, or behind everyone ahead of the
-      order of its own just before it, if they are more. It stays behind them
-      even once they are forgotten. If it leaves, they are counted at its price.
+      How many a new order would wait behind is remembered at each price until
+      that price shows nothing. When people are made to wait, it goes up at the
+      last price their event traded at, which for an auction is its clearing
+      price, and at any worse price remembered. When an order leaves, its price
+      remembers everyone who was ahead of it. An arriving order starts behind the
+      most remembered at its price or a better one, or behind everyone ahead of
+      the order of its own just before it if they are more, and stays behind them
+      even once they are forgotten. So it never waits for more lots than the
+      strategy itself has traded.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.

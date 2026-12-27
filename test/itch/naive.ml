@@ -198,13 +198,14 @@ let walk book h limit visit =
     loop (if h.side = Buy then Ints.to_seq book.asks else Ints.to_rev_seq book.bids)
 
 let waiting h price =
-  Hashtbl.fold (fun p n total -> if better h.side price p then total else total + n) h.waiting 0
+  Hashtbl.fold (fun p n most -> if better h.side price p then most else max n most) h.waiting 0
 
-let raise_to book h price target =
-  if not (Ints.is_empty (queue book h.side price)) then begin
-    let extra = target - waiting h price in
-    if extra > 0 then Hashtbl.replace h.waiting price (count h.waiting price + extra)
-  end
+(* [more] have joined those waiting at [price], and anyone who arrives
+   further down is behind them as well. *)
+let remember book h price ~least more =
+  let n = max least (waiting h price) + more in
+  Hashtbl.filter_map_inplace (fun p n -> Some (if better h.side price p then n + more else n)) h.waiting;
+  if n > 0 && not (Ints.is_empty (queue book h.side price)) then Hashtbl.replace h.waiting price n
 
 let on_book h =
   List.filter (fun o -> o.newest <> None && o.left > 0) h.orders
@@ -272,7 +273,7 @@ let passive book r event e h =
     List.iter (fun (o, room, rest) ->
         o.ahead <- max 0 (-room - max rest gone_now)) changes;
     Option.iter (fun p ->
-        raise_to book h p (max !displaced (waiting h p) + !used - gone_now)) worst;
+        remember book h p ~least:!displaced (max 0 (!used - gone_now))) worst;
     if !used > 0 then begin
       if e.cross <> None then r.auctions <- r.auctions + 1;
       prune h
@@ -284,7 +285,7 @@ let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing
   if reducing && o.left > 0 && o.left < cut then r.late <- r.late + 1;
   o.left <- max 0 (o.left - cut);
   if was_live && o.ahead > 0 && (o.left = 0 || o.price <> price) then
-    raise_to book h o.price o.ahead;
+    remember book h o.price ~least:o.ahead 0;
   if o.left > 0 && (o.newest = None || o.price <> price) then begin
     o.price <- price;
     o.arrived <- serial;
