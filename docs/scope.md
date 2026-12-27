@@ -29,6 +29,14 @@ indicator's parameters into a table or surface to see how stable a setting is.
 That should be possible to build on the framework. It shouldn't need a
 hard-coded study of its own.
 
+And it goes for everything else. If somebody could build a thing in an afternoon
+from what we already ship, it is an example at most, never a library. An order
+ticket, a limit gauge, a status light, a symbol search, a watchlist, a news list,
+a position total and a size check are all like that. We build what they stand on,
+where getting it right is the hard part. An order ticket is easy once something
+knows what your orders could still do, so we build
+[that](../src/working/working.mli).
+
 ## What we build
 
 **Market microstructure and execution.** These are the views a desk watches
