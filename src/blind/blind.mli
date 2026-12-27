@@ -226,12 +226,10 @@ val strategy :
       {!Hindsight.rested} again when a halt ends. The count is what it has
       had, or the fewest shown there since if that is less.
     - {e Lots still waiting.} When an order of its own trades, somebody behind
-      it who traded in the record is still waiting here. So of the lots that
-      reach an order, the first few go to them: as many as the strategy's
-      waiting orders had traded at that price before it arrived, back to when
-      the price last showed nothing. An order also waits for whoever was
-      between it and an older one of its own, and lost their trades to that.
-      It never has fewer to wait for than an older one has.
+      it who traded in the record is still waiting here. When they trade in
+      turn, somebody else is. The lots that reach an order go first to all of
+      these who were there before it. They give up once the price shows
+      nothing, unless they are ahead of an order of its own that still waits.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
