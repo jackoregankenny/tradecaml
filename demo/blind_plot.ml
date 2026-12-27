@@ -1,10 +1,15 @@
 open Tradecaml_web
 
-(* The two charts share a trading clock. The comparison overlays two whole
-   days. The test starts flat at noon, carrying forward the morning profit. *)
-type chart = Compare of int array * int array | Test of int array * int array option
+(* [Compare] overlays two makers on one day. [Test] starts flat at noon,
+   carrying forward the morning profit. [Days] adds up the mornings and the
+   afternoons of many. *)
+type chart =
+  | Compare of int array * int array
+  | Test of int array * int array option
+  | Days of int array * int array
 
 let last a = a.(Array.length a - 1)
+let days n = if n = 1 then "1 day" else string_of_int n ^ " days"
 
 let draw surface ctx theme chart =
   let dpr = Surface.dpr surface in
@@ -17,6 +22,7 @@ let draw surface ctx theme chart =
     | Compare (honest, ahead) -> [left, right, 0, p.line, honest; left, right, 0, p.down, ahead]
     | Test (am, None) -> [left, noon, 0, p.line, am]
     | Test (am, Some pm) -> [left, noon, 0, p.line, am; noon, right, last am, p.text_strong, pm]
+    | Days (am, pm) -> [left, right, 0, p.line, am; left, right, 0, p.text_strong, pm]
   in
   let low = ref 0 and high = ref 0 in
   List.iter (fun (_, _, base, _, values) ->
@@ -41,13 +47,18 @@ let draw surface ctx theme chart =
   if !high > 0 then level !high;
   if !low < 0 then level !low;
   level 0;
-  let time align x s = text_align ctx align; fill_text ctx s x (h -. px 9.) in
-  time p.left left "09:00";
-  time p.right right "15:00";
-  time p.center noon "12:00";
-  begin_path ctx;
-  vline ctx noon (px 4.) bottom;
-  stroke_path p.crosshair;
+  let label align x s = text_align ctx align; fill_text ctx s x (h -. px 9.) in
+  (match chart with
+   | Days (am, _) ->
+       let n = Array.length am - 1 in
+       if n > 0 then label p.right right (days n)
+   | Compare _ | Test _ ->
+       label p.left left "09:00";
+       label p.right right "15:00";
+       label p.center noon "12:00";
+       begin_path ctx;
+       vline ctx noon (px 4.) bottom;
+       stroke_path p.crosshair);
   (match chart with
    | Test (_, None) ->
        begin_path ctx;

@@ -25,7 +25,7 @@ a:hover { text-decoration:underline }
 button { border:1px solid var(--line); background:var(--surface); padding:6px 11px; border-radius:5px; cursor:pointer }
 button:enabled:hover { color:var(--ink); border-color:var(--accent) }
 button:disabled { color:var(--dim); cursor:default }
-button[aria-pressed=true], #test:enabled { background:var(--selected); color:var(--accent); font-weight:600 }
+button[aria-pressed=true], #test:enabled, #repeat:enabled { background:var(--selected); color:var(--accent); font-weight:600 }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; z-index:1 }
 section { padding-top:22px; scroll-margin-top:8px }
 .intro { color:var(--dim); font-size:14px; margin-bottom:16px }
@@ -50,7 +50,7 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
 .key .ahead::before { background:var(--down) }
 .key .pm::before { background:var(--ink) }
 .plot { height:clamp(170px,24vh,310px); margin:12px 0 }
-#study { margin-top:16px }
+section + section { margin-top:16px }
 .study { grid-template-columns:minmax(400px,2fr) minmax(0,3fr) }
 .pad { padding:14px 16px }
 .toggle { gap:0; margin:12px 0 6px }
@@ -71,10 +71,8 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
 #result { display:flex; flex-direction:column }
 #result .pad { flex:1; display:flex; flex-direction:column; gap:10px }
 #profit { flex:1; min-height:220px }
-#test:enabled { border-color:var(--accent) }
+#test:enabled, #repeat:enabled { border-color:var(--accent) }
 #test:disabled { text-align:left }
-.tally { display:grid; grid-template-columns:2fr repeat(3,1fr); gap:10px; align-items:center; margin-top:10px }
-.tally output { display:block; font-size:18px; font-weight:600 }
 @media (max-width:1060px) {
   .pair { grid-template-columns:minmax(0,1fr) }
   .pair > div + div { border:0; border-top:1px solid var(--line) }
@@ -93,8 +91,6 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
   .pad, .compare, .pair > div, #why, .bottom { padding:12px }
   pre { font-size:11px }
   #heat { grid-template-columns:32px repeat(10,minmax(0,1fr)) }
-  .tally { grid-template-columns:repeat(3,1fr) }
-  .tally h3 { grid-column:1/-1 }
 }
 </style>
 <script defer src="blind.bc.js"></script>
@@ -122,10 +118,10 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
     <div class="compare panel">
       <div class="bar">
         <h3>What reading ahead would earn <span class="label">· ticks before fees</span></h3>
-        <div class="key"><span>Honest <b id="honest">…</b></span><span class="ahead">One event ahead <b id="ahead">…</b></span></div>
+        <div class="key"><span>Honest <b id="honest">…</b></span><span class="ahead">One minute ahead <b id="ahead">…</b></span></div>
       </div>
       <div class="plot" id="comparison" aria-hidden="true"></div>
-      <p class="hint">Same day, same three-lot limit. The second maker pulls quotes just before prices move against it.
+      <p class="hint">Same day, same three-lot limit. The second maker sees one minute ahead and skips a side that is about to move against it.
         We gave it an immutable list of prices. Blind blocks reads from a captured array, but can’t tell where a list came from.</p>
     </div>
   </section>
@@ -158,11 +154,20 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
         </div>
       </div>
     </div>
-    <div class="panel tally pad" aria-live="polite">
-      <h3>Totals for your picks <span class="label">· ticks before fees</span></h3>
-      <div>Days tested<output id="days">0</output></div>
-      <div>Morning<output id="mornings">0</output></div>
-      <div>Afternoon<output id="afternoons">0</output></div>
+  </section>
+  <section>
+    <h2><span>03</span>Now do it every day.</h2>
+    <p class="intro">One afternoon proves little. Repeat it on 50 new days, each time testing the best of 80 rules from that morning.</p>
+    <div class="panel">
+      <div class="pad">
+        <div class="bar">
+          <h3><span id="days">0 days</span> <span class="label">· Running total in ticks before fees</span></h3>
+          <div class="key"><span>Chosen mornings <b id="mornings">0</b></span><span class="pm">Their afternoons <b id="afternoons">0</b></span></div>
+        </div>
+        <div class="plot" id="totals" aria-hidden="true"></div>
+        <p class="hint">Each morning is the best of 80 tries, so the total climbs even if no rule is any good. The afternoons show what the choice was worth.</p>
+      </div>
+      <div class="bottom bar"><button id="repeat">Run 50 days</button><span class="hint">Days you test above count too.</span></div>
     </div>
   </section>
 </main>
