@@ -280,7 +280,9 @@ val ladder :
     shows. Two counts at each price stop it having them again:
     - {e Lots gone.} What it took goes on showing but is gone for this run. So
       are lots that came to rest after trading with an order of its own, or
-      with people still waiting ahead of one, counting the best prices first.
+      with people still waiting ahead of one they reached, counting the best
+      prices first. Lots that reach none of its orders are taken to rest as the
+      record says, even if somebody it kept waiting would have had them.
       Lots that are gone can't be taken, don't fill its waiting orders and
       don't close its position, even if they are reported as
       {!Hindsight.rested} again when a halt ends. The count is what it has
