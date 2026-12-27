@@ -179,7 +179,7 @@ let[@zero_alloc] rested t ~side ~price ~lots =
   let s = opposite t side in
   reserve_report s;
   (* Resting also reaches the equal tick. *)
-  report s (lnot (priority side price) - 1) 0 lots
+  report s (lnot (priority side price) - 1) (-1) lots
 
 let[@zero_alloc] crossed t ~price =
   check_report t price;
@@ -322,6 +322,31 @@ let[@zero_alloc] next t ~at ~side ~price =
   let i = ref (lower s (priority side price) - 1) in
   while !i >= 0 && shown (find s.levels s.prices.(!i)) at = 0 do decr i done;
   priority side (if !i < 0 then min_int else s.prices.(!i))
+
+let[@zero_alloc] sized t =
+  check_closed t;
+  let valid s levels =
+    let p = s.touch.values.(s.touch.n - 1) in
+    if p = max_int then true
+    else
+      let a = find levels (lnot p) in
+      a.n > 0 && a.values.(a.n - 1) > 0
+  in
+  t.count = 0 || (valid t.buys t.sells.levels && valid t.sells t.buys.levels)
+
+(* A rest has birth -1, distinct from every execution and auction.
+   Undo the one-tick shift used to reach even an equal-price ghost. *)
+let iter_rests t ~event ~side ~(f @ local) =
+  check_closed t;
+  check_at t event;
+  let s = opposite t side in
+  let row = upper s.events s.rows event - 1 in
+  if row >= 0 && s.events.(row) = event then begin
+    let start = if row = 0 then 0 else s.ends.(row - 1) in
+    for i = start to s.ends.(row) - 1 do
+      if s.births.(i) < 0 then f ~price:(priority side (lnot (s.thresholds.(i) + 1))) ~lots:s.lots.(i)
+    done
+  end
 
 let[@zero_alloc] volume s at event p =
   let row = upper s.events s.rows event - 1 in
