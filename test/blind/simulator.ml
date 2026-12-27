@@ -170,14 +170,15 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
   let at_least s p q = not (better s q p) in
   let count s p =
     Hashtbl.fold (fun (side, price) lots n ->
-        if side = s && at_least s price p then n + lots else n) waiting 0
+        if side = s && at_least s price p then max n lots else n) waiting 0
   in
   (* The rule forgets a price as soon as it empties, even in the event
      that displaced the orders. Existing orders keep their own place. *)
-  let raise_to s p n =
-    let more = n - count s p in
-    if more > 0 && showing book s p > 0 then
-      Hashtbl.replace waiting (s, p) (more + Option.value ~default:0 (Hashtbl.find_opt waiting (s, p)))
+  let remember_people s p ~least more =
+    let n = max least (count s p) + more in
+    Hashtbl.filter_map_inplace (fun (side, price) lots ->
+        Some (if side = s && better s p price then lots + more else lots)) waiting;
+    if n > 0 && showing book s p > 0 then Hashtbl.replace waiting (s, p) n
   in
   let missed = Hashtbl.create 2 in
   let market e action =
@@ -268,7 +269,7 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
           List.iter (fun (t, _, _, fresh, debt) ->
               t.behind <- max 0 (debt - max 0 (consumed - fresh))) !snapshots;
           Option.iter (fun r ->
-              raise_to side r (max (count side r) (ahead_at r) + !used - consumed)) !worst
+              remember_people side r ~least:(ahead_at r) (max 0 (!used - consumed))) !worst
       | _ -> ()
     in
     sweep Buy;
@@ -278,7 +279,7 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
   let deliver e { ticket = t; request; serial; _ } =
     let side = t.direction in
     let leave m =
-      raise_to side m.price t.behind;
+      if t.behind > 0 then remember_people side m.price ~least:t.behind 0;
       drop book t.number
     in
     let enter price lots =

@@ -325,6 +325,17 @@ let () =
   close ();
   assert (worst 2 Buy = 3 && worst 2 Sell = 3)
 
+(* Our 11 trades two lots that were for somebody at 10, and our next bid at 10
+   waits for them. One trades at 9 instead, so one still waits ahead of us.
+   When we leave they must not be counted at 10 as well as at 9, or a new bid
+   at 9 would wait for three. *)
+let () =
+  let day = day [ [ show Buy 10 5; show Buy 9 9 ], 10, no_ask; [ trade Buy 10 ~born:1 2 ], 10, no_ask;
+                  [ show Buy 10 (-3); trade Buy 9 ~born:2 1 ], 9, no_ask; [ show Buy 10 1 ], 10, no_ask;
+                  quiet 10 no_ask; [ show Buy 10 (-1); trade Buy 9 ~born:5 3 ], 9, no_ask ] in
+  let _, trades = play day [ 11, 2; 10, 1; 10, 1; 9, 1 ] in
+  assert (trades = [ 1, 11, 2, false; 5, 9, 1, false ])
+
 (* An auction clears at 10 with our bid at 11, so somebody at 10 went without.
    They are ahead of our next bid there. *)
 let () =

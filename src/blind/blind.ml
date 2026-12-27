@@ -98,8 +98,8 @@ type quote = #{ bid : int; bid_size : int; ask : int; ask_size : int }
 
 module Grow = Colstore.Grow
 
-(* Lots gone at each price of one side. [data] is a hash table of triples: the price, the last event
-   looked at and the count. No price is ever removed. *)
+(* Lots gone at each price of one side. [data] is a hash table of triples: the
+   price, the last event looked at and the count. No price is ever removed. *)
 module Gone = struct
   type t = { side : Hindsight.side; mutable data : int array; mutable used : int }
 
@@ -143,48 +143,50 @@ end
 
 let[@inline] better side a b = match side with Hindsight.Buy -> a > b | Sell -> a < b
 
-(* Only prices with people still waiting matter. Each triple is a price,
-   the last event checked and their number. Check for an empty price
-   lazily, including the very event that put them there. *)
+(* How many a new order would wait behind, at the prices where we know. They
+   are triples, best price first: the price, the last event checked, and the
+   number less [extra], so that everyone's can rise at once. Look for a price
+   that has shown nothing, and drop it, only on the way to a worse one. *)
 module Waiting = struct
-  type t = { side : Hindsight.side; mutable data : int array; mutable stop : int }
+  type t = { side : Hindsight.side; mutable data : int array; mutable stop : int; mutable extra : int }
 
-  let create side = { side; data = [||]; stop = 0 }
+  let create side = { side; data = [||]; stop = 0; extra = 0 }
 
-  (* Sum this price and better ones, dropping empty prices as we go.
-     Remember the slot at this price in case the count needs raising. *)
+  let[@zero_alloc] shift t i by =
+    if t.stop + by > Array.length t.data then t.data <- Grow.ints_keep t.data (Int.max 6 (2 * t.stop)) ~fill:0;
+    let from = Int.max i (i - by) in
+    Grow.blit_ints t.data from t.data (from + by) (t.stop - from);
+    t.stop <- t.stop + by
+
+  (* The most at this price or a better one, and the first entry past it. *)
   let[@zero_alloc] ahead t h ~at price =
-    let a = t.data and sum = ref 0 and slot = ref (-1) and stop = ref 0 in
-    for j = 0 to t.stop / 3 - 1 do
-      let i = 3 * j in
-      let p = a.(i) and n = a.(i + 2) in
-      (* Check worse prices only when the buffer is full. *)
-      let skip = better t.side price p && t.stop < Array.length a in
-      if skip || Hindsight.fewest h ~side:t.side ~price:p ~from:a.(i + 1) ~until:at > 0 then begin
-        if not (better t.side price p) then sum := add !sum n;
-        if price = p then slot := !stop;
-        a.(!stop) <- p;
-        a.(!stop + 1) <- (if skip then a.(i + 1) else at);
-        a.(!stop + 2) <- n;
-        stop := !stop + 3
+    let most = ref 0 and i = ref 0 in
+    while !i < t.stop && not (better t.side price t.data.(!i)) do
+      let a = t.data in
+      if Hindsight.fewest h ~side:t.side ~price:a.(!i) ~from:a.(!i + 1) ~until:at = 0 then shift t !i (-3)
+      else begin
+        a.(!i + 1) <- at;
+        most := Int.max !most (a.(!i + 2) + t.extra);
+        i := !i + 3
       end
     done;
-    t.stop <- !stop;
-    #(!sum, !slot)
+    #(!most, !i)
 
+  (* At least [least] wait at [price], and [more] have joined them. Those are
+     ahead of anyone new at a worse price too. *)
   let[@zero_alloc] remember t h ~at price ~least more =
-    let #(sum, slot) = ahead t h ~at price in
-    let extra = add (Int.max least sum) more - sum in
-    if extra > 0 then
-      if slot >= 0 then t.data.(slot + 2) <- t.data.(slot + 2) + extra
-      else begin
-        let i = t.stop in
-        if i = Array.length t.data then t.data <- Grow.ints_keep t.data (Int.max 6 (2 * i)) ~fill:0;
-        t.data.(i) <- price;
-        t.data.(i + 1) <- at;
-        t.data.(i + 2) <- extra;
-        t.stop <- i + 3
-      end
+    let #(most, stop) = ahead t h ~at price in
+    let known = stop > 0 && t.data.(stop - 3) = price in
+    let i = if known then stop - 3 else stop in
+    t.extra <- add t.extra more;
+    for j = 0 to i / 3 - 1 do t.data.(3 * j + 2) <- t.data.(3 * j + 2) - more done;
+    let n = add (Int.max least most) more in
+    if n > 0 then begin
+      if not known then shift t i 3;
+      t.data.(i) <- price;
+      t.data.(i + 1) <- at;
+      t.data.(i + 2) <- n - t.extra
+    end
 end
 
 (* Slot 0 links the ends of the exchange queue, best price first, then
@@ -758,8 +760,8 @@ let[@zero_alloc] passive t (p : _ Past.t) w =
   settle w gone;
   (* The last maker is where the queue ran out. What came to rest
      used up no maker's place. *)
-  if worst <> w.none && (ahead > 0 || lots > gone) then
-    Waiting.remember w.waiting h ~at worst ~least:ahead (lots - gone);
+  if worst <> w.none then
+    Waiting.remember w.waiting h ~at worst ~least:ahead (Int.max 0 (lots - gone));
   schedule h w at
 
 let[@zero_alloc] rec take t (p : _ Past.t) w (o : order) price post_only =
