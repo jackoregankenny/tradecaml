@@ -692,14 +692,14 @@ order-by-order book it fills. Sequencing, pcap and the other venues remain.
 - Benchmark: messages a second decoded and applied to a book, against a
   named C or Rust decoder on the same file.
 
-**`sim`**. Started as [`blind`](../src/blind/README.md): exact fills from
-[`hindsight`](../src/hindsight/README.md), a reaction time, strategies the
-compiler stops from looking ahead, and sweeps on every core with
-[`cores`](../src/cores/README.md). It leaves out the strategy's effect on the
-market, which replaying through `Lob` would not get right either: nobody in the
-recording reacts. Still to do: fees and rebates, orders larger than a lot,
-several quotes a side, timers, and an estimate of queue position for data
-without individual orders. The plan was:
+**`sim`**. Started as [`blind`](../src/blind/README.md): fills of any size from
+[`hindsight`](../src/hindsight/README.md), a reaction time, fees and rebates,
+strategies the compiler stops from looking ahead, and sweeps on every core with
+[`cores`](../src/cores/README.md). Nobody in the recording reacts to the
+strategy, which replaying through `Lob` would not get right either. Whoever it
+trades ahead of keeps waiting, though, so it can't trade the same lots twice.
+Still to do: several quotes a side, timers, and an estimate of queue position
+for data without individual orders. The plan was:
 
 - A discrete-event loop over an int-keyed binary heap: market events from
   `feed`, the strategy's own orders after a latency model, timers.

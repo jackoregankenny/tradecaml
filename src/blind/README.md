@@ -64,20 +64,23 @@ Types can't see where a number came from. Try enough settings on one morning
 and the best will look good by luck.
 
 [`sweep`](../../examples/sweep.ml) tries 270 variations of one market maker on
-the morning of a real Nasdaq day, 30 December 2019. It keeps the best of those
-with at least 50 trades, and tests that one on the afternoon:
+the morning of a real Nasdaq day, 30 December 2019. It keeps the most
+profitable of those with at least 50 trades, and tests that one on the
+afternoon:
 
 | | Chosen for its morning | Its afternoon |
 |---|---:|---:|
-| AAPL | +1,020 | −254 |
-| SPY | +1,147 | −213 |
-| INTC | +329 | −211 |
-| MSFT | +148 | +20 |
-| AMD | −44 | +30 |
-| TSLA | +1,320 | −1,999 |
+| AAPL | +$9,038 | −$269 |
+| SPY | +$7,947 | −$3,740 |
+| INTC | +$2,802 | −$1,989 |
+| MSFT | +$559 | +$1,080 |
+| AMD | +$354 | −$67 |
+| TSLA | +$812 | +$4,492 |
 
-Those are cents before fees, trading one share at a time and reacting in 100
-microseconds. Four of the five that made money in the morning lost money in the
+It rests 100 or 1,000 shares a side and reacts in 100 microseconds. These are
+profits after fees of 0.30 cents a share to take and a rebate of 0.20 for
+resting. What a real exchange charges depends on how much you trade there.
+All six made money in the morning, and four of them lost money in the
 afternoon. `Blind.test` uses up the sealed day, so you find that out once and
 can't go back for a luckier setting.
 
@@ -90,7 +93,7 @@ _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSL
 ```
 
 On an M4 Pro's 12 cores the 270 runs over SPY's 1.35 million morning events
-take about a second.
+take 1.1 seconds.
 
 ## How orders trade
 
