@@ -1,0 +1,15 @@
+(test
+ (name test_cores)
+ (modules test_cores)
+ (modes native)
+ (libraries cores threads))
+
+(rule
+ (alias runtest)
+ (deps ../../src/cores/.cores.objs/byte/cores.cmi)
+ (action
+  (progn
+   (with-stderr-to capture.actual
+    (with-accepted-exit-codes 2
+     (run %{ocamlopt} -stop-after typing -color never -I ../../src/cores/.cores.objs/byte %{dep:capture.ml})))
+   (diff capture.expected capture.actual))))
