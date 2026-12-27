@@ -41,7 +41,10 @@ let () =
     Recorder.see r ~time ()
   done;
   let buyer =
+    let open Pure in
     strategy ~start:(fun () -> ()) (fun () p ->
+        if Past.event p = 2 && Past.can_buy p ~limit:max_int <> max_int - 1 then
+          failwith "one lot already bought";
         let bid = match Past.event p with 0 -> 2 | 1 -> 3 | _ -> 1 in
         #{ bid; bid_size = 1; ask = no_ask; ask_size = 0 })
   in

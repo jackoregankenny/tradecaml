@@ -298,6 +298,14 @@ let closing () =
   let r = case events (fun v -> if v.event = 2 then bid 12 7 else cancel)
       [2, Buy, 12, 7, true] in
   assert (r.closing = 65 && r.cash = -84);
+  (* Sell two at 10 and buy them back at 11 and 12. Both legs pay
+     taker fees on their absolute value, including the negative closing. *)
+  let events = at_times [| Add (Sell, 11, 1); Add (Sell, 12, 1); Add (Buy, 10, 2) |] in
+  let r = case events (fun v -> if v.event = 2 then ask 10 2 else cancel)
+      [2, Sell, 10, 2, true] in
+  assert (r.cash = 20 && r.closing = -23);
+  if not model_only then
+    assert (Result.profit r ~make:(Fee.per_lot 0.) ~take:(Fee.of_value 0.25) = -13.75);
   (* Make four at 10, take two at 9. The 9s are gone for this run,
      so closing sells two at 8. Worth = -40 + 18 + 16 = -6. *)
   let events = at_times [| Add (Buy, 8, 1); Add (Buy, 9, 2); Add (Sell, 10, 4) |] in
