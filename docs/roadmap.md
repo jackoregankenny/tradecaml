@@ -17,10 +17,11 @@ tool is available on two targets:
 - **a real terminal**, as `Bonsai_term` components, for use over SSH next
   to a strategy's logs.
 
-By the rule in [scope](scope.md), the tools are the fundamentals and a
-particular desk's arrangement of them is a variation. We ship the tools, the
-means to link and arrange them, and one reference terminal per target that
-proves they fit together.
+By the rule in [scope](scope.md), we ship only what a user couldn't easily build
+from the rest. The widgets, the data model and the means to link and arrange them
+are fundamentals. The premade tools below are examples written against the public
+API, to copy and change. One reference terminal per target proves they fit
+together.
 
 | # | Phase | Ships | Depends on |
 |---|---|---|---|
@@ -738,10 +739,11 @@ Ranked by how much the rest of the suite gains.
 4. **`oe`: order entry.** The order state machine (new, partially filled,
    pending cancel, rejected…) as a checked core, plus a FIX 4.4 session and
    Nasdaq OUCH. Paired with `sim`, a strategy runs unchanged live or
-   simulated.
-5. **`risk`: positions and limits.** Position keeping with realised and
-   unrealised P&L, and pre-trade checks (size, notional, price collar,
-   rate). With `vol` it aggregates greeks. It feeds the positions table.
+   simulated. The core is being built as [`working`](../src/working/working.mli).
+5. **`risk`: positions and limits.** What an order could still do belongs to
+   `working`, which keeps a position inside its limit whatever crosses on the wire.
+   Size, notional and price checks are a comparison each, so they are examples.
+   Aggregating greeks waits for `vol`.
 6. **Execution schedules.** TWAP, VWAP and participation as examples on
    `sim`, not a library, unless a shared core emerges.
 
