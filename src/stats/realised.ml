@@ -1,3 +1,5 @@
+open Pure
+
 (* A window contains up to p consecutive valid observations, each a
    triple (gap, return, range term). The first two need sample variances,
    the last only a mean. An invalid observation breaks the run. The scan

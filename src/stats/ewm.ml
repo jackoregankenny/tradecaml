@@ -1,3 +1,5 @@
+open Pure
+
 (* At [time], weight is the sum of decayed unit weights. The moments
    are normalised by it. Decay changes only the weight, so each update
    combines two populations: the old one and one point of weight 1. *)

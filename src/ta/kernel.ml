@@ -1,3 +1,5 @@
+open Pure
+
 (* Rolling-window and smoothing kernels over float columns.
 
    Each fills dst for [from, n). Window kernels warm-start at the first
