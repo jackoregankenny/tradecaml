@@ -17,13 +17,14 @@ let expected book r : Blind.Result.t =
       if side = Hindsight.Buy then bought := !bought + n else sold := !sold + n;
       value := !value + p * n;
       if take then begin taken := !taken + n; taken_value := !taken_value + p * n end) r.log;
+  let closing, unclosed = closing book r in
   { trades = List.length r.log; bought = !bought; sold = !sold; taken = !taken;
     value = float !value; taken_value = float !taken_value; sent = r.sent; refused = r.refused;
-    cash = r.cash; closing = closing book r }
+    cash = r.cash; closing; unclosed }
 
 let summary (r : Blind.Result.t) =
-  Printf.sprintf "trades %d bought %d sold %d taken %d value %.0f taken_value %.0f sent %d refused %d cash %d closing %d"
-    r.trades r.bought r.sold r.taken r.value r.taken_value r.sent r.refused r.cash r.closing
+  Printf.sprintf "trades %d bought %d sold %d taken %d value %.0f taken_value %.0f sent %d refused %d cash %d closing %d unclosed %d"
+    r.trades r.bought r.sold r.taken r.value r.taken_value r.sent r.refused r.cash r.closing r.unclosed
 
 let describe = function
   | None -> "none"
@@ -68,6 +69,8 @@ let messages data f =
 let stocks = ref 0 and runs = ref 0 and orders = ref 0 and sent = ref 0 and trades = ref 0 and lots = ref 0
 let walks = ref 0 and partial = ref 0 and refused = ref 0 and late = ref 0 and auctions = ref 0
 
+let waited = ref 0 and between = ref 0 and blocked = ref 0 and short = ref 0
+
 let stock data ~until locate name =
   let hindsight = Hindsight.create () in
   let recorder = Blind.Recorder.create hindsight and stock = Itch.Stock.create ~hindsight () in
@@ -95,6 +98,10 @@ let stock data ~until locate name =
       arrive book (!event - 1) (!time + 1) r;
       let result = check name book day r in
       incr runs;
+      waited := !waited + r.waited;
+      between := !between + r.between;
+      blocked := !blocked + r.blocked;
+      if result.unclosed > 0 then incr short;
       orders := !orders + r.added;
       sent := !sent + result.sent;
       trades := !trades + result.trades;
@@ -126,4 +133,6 @@ let () =
                  %d multi-level takes, %d passive partial fills, %d refused orders, %d late reductions, \
                  %d auction fills in %.2fs\n%!"
     !stocks !runs !orders !sent !trades !lots !walks !partial !refused !late !auctions (Unix.gettimeofday () -. start);
-  List.iter (fun n -> assert (!n > 0)) [stocks; runs; orders; sent; trades; lots; walks; partial; refused; late; auctions]
+  Printf.printf "%d orders joined behind displaced lots, %d displacements between orders, \
+                 %d fills blocked by gone lots, %d runs unclosed\n%!" !waited !between !blocked !short;
+  List.iter (fun n -> assert (!n > 0)) [waited; between; blocked; short; stocks; runs; orders; sent; trades; lots; walks; partial; refused; late; auctions]

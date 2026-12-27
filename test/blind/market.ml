@@ -7,6 +7,8 @@ type event =
   | Cancel of int
   | Reduce of int * int
   | Replace of int * int * int
+  | Halt | Reopen
+  | Batch of side * (int * int) list
   | Auction of int
   | Allot of side * int * int
 
@@ -15,37 +17,46 @@ type seen = { number : int; time : int; bid : int; ask : int }
 let better side a b = match side with Buy -> a > b | Sell -> a < b
 let other = function Buy -> Sell | Sell -> Buy
 let empty = function Buy -> min_int | Sell -> max_int
-let find book id = List.find (fun m -> m.id = id) !book
-let drop book id = book := List.filter (fun m -> m.id <> id) !book
+type book = { mutable orders : order list; mutable halted : bool }
+let create_book () = { orders = []; halted = false }
+let find book id = List.find (fun m -> m.id = id) book.orders
+let drop book id = book.orders <- List.filter (fun m -> m.id <> id) book.orders
 
 (* Our orders have decreasing negative ids. At equal birth times the
    recorded order was there first, then ours in the order sent. *)
+let priority a b =
+  if a.price <> b.price then (if better a.side a.price b.price then -1 else 1)
+  else if a.born <> b.born then Int.compare a.born b.born
+  else Int.compare b.id a.id
+
 let queue book side =
-  let priority a b =
-    if a.price <> b.price then (if better side a.price b.price then -1 else 1)
-    else if a.born <> b.born then Int.compare a.born b.born
-    else Int.compare b.id a.id
-  in
-  List.sort priority (List.filter (fun m -> m.side = side) !book)
+  List.sort priority (List.filter (fun m -> m.side = side) book.orders)
 
 let public book side = List.filter (fun m -> m.id >= 0) (queue book side)
 
 let best book side =
+  if book.halted then empty side else
   match public book side with [] -> empty side | m :: _ -> m.price
 
 let showing book side price =
   List.fold_left (fun n m ->
-      if m.id >= 0 && m.side = side && m.price = price then n + m.qty else n) 0 !book
+      if m.id >= 0 && m.side = side && m.price = price then n + m.qty else n) 0 book.orders
 
-(* Play only the public orders. The simulator tries the same incoming
-   volume on a queue including its own orders before calling this. *)
-let step ?record book born event =
+(* Replay the public orders. Tell the simulator who traded and what rested. *)
+let step ?record ?(traded = fun _ _ -> ()) ?(rest = fun _ _ _ -> ()) book born event =
+  let offer side price lots =
+    if not book.halted then begin
+      rest side price lots;
+      Option.iter (fun h -> rested h ~side ~price ~lots) record
+    end
+  in
   let resize m by =
     Option.iter (fun h -> resized h ~side:m.side ~price:m.price ~by) record;
     m.qty <- m.qty + by
   in
   let trade report m lots =
     Option.iter (fun h -> report h ~side:m.side ~price:m.price ~born:m.born ~lots) record;
+    traded m lots;
     resize m (-lots)
   in
   let sweep report orders lots =
@@ -63,9 +74,9 @@ let step ?record book born event =
     let left = sweep executed makers lots in
     if left > 0 then begin
       let m = { id; side; price; born; qty = 0 } in
-      Option.iter (fun h -> rested h ~side ~price ~lots:left) record;
+      offer side price left;
       resize m left;
-      book := m :: !book
+      book.orders <- m :: book.orders
     end
   in
   let remove id =
@@ -82,18 +93,26 @@ let step ?record book born event =
        assert (0 < q && q < m.qty);
        resize m (q - m.qty)
    | Replace (id, p, q) -> enter id (remove id) p q
+   | Halt -> book.halted <- true
+   | Reopen ->
+       book.halted <- false;
+       List.iter (fun side ->
+           public book side |> List.map (fun m -> m.price) |> List.sort_uniq Int.compare
+           |> List.iter (fun p -> offer side p (showing book side p))) [Buy; Sell]
+   | Batch (s, levels) ->
+       List.iteri (fun i (p, q) -> enter (1000 + born * 10 + i) s p q) levels
    | Auction price ->
        Option.iter (fun h -> crossed h ~price) record;
        List.iter (fun m ->
-           if m.id >= 0 && better m.side m.price price then trade executed m m.qty) !book
+           if m.id >= 0 && better m.side m.price price then trade executed m m.qty) book.orders
    | Allot (side, p, q) ->
        let at_price = List.filter (fun m -> m.price = p) (public book side) in
        let left = sweep allotted at_price q in
        assert (left = 0));
-  book := List.filter (fun m -> m.qty > 0) !book
+  book.orders <- List.filter (fun m -> m.qty > 0) book.orders
 
 let replay events =
-  let book = ref [] and h = create () in
+  let book = create_book () and h = create () in
   let r = Blind.Recorder.create h in
   let data = Array.map (fun (time, event) ->
       let number = begin_event h in
@@ -107,20 +126,33 @@ let replay events =
   r, data
 
 let generate seed =
-  let rng = Random.State.make [| seed |] and book = ref [] and time = ref (-10) in
+  let rng = Random.State.make [| seed |] and book = create_book () and time = ref (-10) in
   let draw n = Random.State.int rng n in
   let allot = ref None in
   let next () =
     let p = draw 9 - 4 and qty = 1 + draw 9 and side = if draw 2 = 0 then Buy else Sell in
-    match draw 24 with
+    let batch () =
+      let base = match side with Buy -> -7 | Sell -> 7 in
+      let level i = base + i, 1 + draw 5 in
+      let x = level (-1) and y = level 0 and z = level 1 in
+      let levels = match draw 6 with
+        | 0 -> [x;y;z] | 1 -> [x;z;y] | 2 -> [y;x;z]
+        | 3 -> [y;z;x] | 4 -> [z;x;y] | _ -> [z;y;x]
+      in
+      Batch (side, levels)
+    in
+    if book.halted then (if draw 3 = 0 then batch () else Reopen)
+    else match draw 27 with
+    | 24 -> Halt
+    | 25 | 26 -> batch ()
     | 0 | 1 ->
-        let p = if !book = [] then p else (List.nth !book (draw (List.length !book))).price in
+        let p = if book.orders = [] then p else (List.nth book.orders (draw (List.length book.orders))).price in
         List.iter (fun side ->
             let lots = showing book side p in
             if lots > 0 then allot := Some (Allot (side, p, 1 + draw lots))) [Buy; Sell];
         Auction p
-    | k when k < 9 && !book <> [] ->
-        let m = List.nth !book (draw (List.length !book)) in
+    | k when k < 9 && book.orders <> [] ->
+        let m = List.nth book.orders (draw (List.length book.orders)) in
         if k <= 3 then Cancel m.id
         else if k <= 5 && m.qty > 1 then Reduce (m.id, 1 + draw (m.qty - 1))
         else if k <= 6 || p = m.price then Replace (m.id, m.price, m.qty + qty)
