@@ -1,4 +1,4 @@
-@@ portable
+@@ stateless portable
 
 (** Your own orders in one instrument on one exchange.
 
@@ -39,6 +39,10 @@ val want : t -> side -> price:int -> lots:int -> unit [@@zero_alloc]
 (** Want this many lots working at [price], on top of any already asked for there
     since the last {!update}. Nothing happens if [lots] is 0 or less, or if
     [price] is [min_int] or [max_int]. *)
+
+val discard : t -> unit [@@zero_alloc]
+(** Forget what was asked for since the last {!update}. Call it if something
+    raises halfway through a ladder, or the next one would be added to it. *)
 
 val no_limit : int
 (** [-1]. *)
