@@ -4,8 +4,7 @@
     OxCaml's [stateless] functions may not touch any mutable state they were
     not given, and may only call other stateless functions. The compiler infers
     this, but the standard library does not promise it yet, not even for [( + )].
-    With [open Pure] these names mean what they always did, and the compiler
-    knows they are stateless:
+    With [open Pure] the compiler knows these operations are stateless:
 
     {[
       open Pure
@@ -16,8 +15,8 @@
     random numbers and atomics. Calling one from a stateless function is a
     type error.
 
-    Every [external] here repeats the standard library's declaration of the
-    same primitive. The compiler takes the word [stateless] on trust, so a
+    We use the standard library's primitives, with narrower types for
+    structural comparisons. The compiler takes the word [stateless] on trust, so a
     primitive belongs here only if it reads and writes nothing except its
     arguments. Raising an exception is allowed. *)
 
@@ -26,15 +25,22 @@ external raise : ('a : value_or_null). exn -> 'a @ portable unique @@ stateless 
 let[@inline never] invalid_arg message = raise (Invalid_argument message)
 let[@inline never] failwith message = raise (Failure message)
 
-(** {2 Comparison and logic} *)
+(** {2 Comparison and logic}
 
-external ( = ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%equal"
-external ( <> ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%notequal"
-external ( < ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%lessthan"
-external ( > ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%greaterthan"
-external ( <= ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%lessequal"
-external ( >= ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%greaterequal"
-external compare : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> int @@ stateless = "%compare"
+    Structural comparison walks even the hidden fields of an abstract
+    value. It could read a ref inside an exception, or see a future NaN
+    by comparing a cursor with itself. Compare immediate values (ints,
+    chars, constant constructors) here, floats with [Float.(x < y)] and
+    strings with [String.equal] or [String.compare]. Compare records
+    field by field. Physical equality never inspects the fields. *)
+
+external ( = ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%equal"
+external ( <> ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%notequal"
+external ( < ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%lessthan"
+external ( > ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%greaterthan"
+external ( <= ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%lessequal"
+external ( >= ) : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%greaterequal"
+external compare : ('a : immediate). ('a[@local_opt]) -> ('a[@local_opt]) -> int @@ stateless = "%compare"
 external ( == ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%eq"
 external ( != ) : ('a : value_or_null). ('a[@local_opt]) -> ('a[@local_opt]) -> bool @@ stateless = "%noteq"
 external not : (bool[@local_opt]) -> bool @@ stateless = "%boolnot"
@@ -102,16 +108,30 @@ module Float = struct
   external ceil : float -> float @@ stateless = "caml_ceil_float" "ceil" [@@unboxed] [@@noalloc]
   external expm1 : float -> float @@ stateless = "caml_expm1_float" "caml_expm1" [@@unboxed] [@@noalloc]
 
-  let[@inline] is_nan (x : float) = x <> x
-  let[@inline] is_finite (x : float) = x -. x = 0.
-  let[@inline] equal (a : float) (b : float) = compare a b = 0
-  let[@inline] compare (a : float) (b : float) = compare a b
+  external ( = ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%equal"
+  external ( <> ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%notequal"
+  external ( < ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%lessthan"
+  external ( > ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%greaterthan"
+  external ( <= ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%lessequal"
+  external ( >= ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%greaterequal"
+  external compare : (float[@local_opt]) -> (float[@local_opt]) -> int @@ stateless = "%compare"
+
+  let[@inline] is_nan x = x <> x
+  let[@inline] is_finite x = x -. x = 0.
+  let[@inline] equal a b = Int.equal (compare a b) 0
+end
+
+module String = struct
+  type t = string
+
+  external equal : (t[@local_opt]) -> (t[@local_opt]) -> bool @@ stateless = "caml_string_equal" [@@noalloc]
+  external compare : (t[@local_opt]) -> (t[@local_opt]) -> int @@ stateless = "%compare"
 end
 
 (** {2 References, arrays and pairs}
 
     A stateless function can use the ones it makes or is given. One it only
-    captured, it can neither read nor write. *)
+    captured, it can neither read nor write, except for array lengths. *)
 
 external ref : ('a : value_or_null). 'a -> ('a ref[@local_opt]) @@ stateless = "%makemutable"
 external ( ! ) : ('a : value_or_null). ('a ref[@local_opt]) -> 'a @@ stateless = "%field0"
