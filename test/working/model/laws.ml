@@ -34,7 +34,7 @@ let settled w (x : X.t) =
 let trial ~ladder seed =
   run (if ladder then "ladders" else "individual orders") seed (fun draw log ->
       let note fmt = Printf.ksprintf log fmt in
-      let w = create () and x = X.create ~named:(seed mod 4 < 2) in
+      let w = create () and x = X.create ~named:(seed mod 4 < 2) ~reopens:(seed mod 3 = 0) in
       let flight = Queue.create () and replies = Queue.create () in
       let now = ref 0 and limit = ref (3 + draw 14) in
       let bounds = [Buy, ref !limit; Sell, ref !limit] in
@@ -138,16 +138,18 @@ let trial ~ladder seed =
             let price = if draw 2 = 0 then price w id else tick (Working.side id) in
             change_one id price (draw 8)
       in
+      (* Where nothing is said about later changes, say so. *)
+      let over id = if not x.reopens && live w id && left w id = 0 then closed w id in
       let deliver = function
         | X.Accepted (id, price, left) ->
-            note "accepted %d %d %d" id price left; accepted w id ~price ~left
+            note "accepted %d %d %d" id price left; accepted w id ~price ~left; over id
         | X.Rejected id ->
             note "rejected %d" id;
             Hashtbl.replace refused id ();
             rejected w id
         | X.Filled (id, price, lots) ->
-            note "filled %d %d %d" id price lots; filled w id ~price ~lots
-        | X.Dropped (id, lots) -> note "dropped %d %d" id lots; dropped w id ~lots
+            note "filled %d %d %d" id price lots; filled w id ~price ~lots; over id
+        | X.Dropped (id, lots) -> note "dropped %d %d" id lots; dropped w id ~lots; over id
       in
       let due q f =
         while not (Queue.is_empty q) && fst (Queue.peek q) <= !now do

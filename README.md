@@ -134,7 +134,7 @@ Between sending and hearing back, an order can be anything it was or was asked t
 become, and fills keep arriving. `working` counts the worst case, so your position
 can't pass its limit however the messages cross. With that done, [an order
 ticket](examples/ticket_example.ml) that checks every limit is 45 lines, and
-[an adapter for Nasdaq's order protocol](examples/ouch_example.ml) is 85.
+[an adapter for Nasdaq's order protocol](examples/ouch_example.ml) is 98.
 
 <a id="libraries"></a>
 

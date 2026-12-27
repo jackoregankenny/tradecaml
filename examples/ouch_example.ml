@@ -1,7 +1,5 @@
 (* Nasdaq OUCH 5.0, sections 2 and 3. One port, visible day orders, no
-   optional fields. A lot is one share and a tick is $0.0001. Nasdaq doesn't
-   answer a cancel that self-match prevention has left nothing to do, and this
-   doesn't notice. *)
+   optional fields or broken trades. A lot is one share and a tick is $0.0001. *)
 open Working
 
 let put b i n = Bytes.set_int32_be b i (Int32.of_int n)
@@ -10,7 +8,10 @@ let put_price b i p = Bytes.set_int64_be b i (Int64.of_int p)
 let get_price b i = Int64.to_int (Bytes.get_int64_be b i)
 let alpha b i s = Bytes.blit_string s 0 b i (String.length s)
 
-type order = { book : t; id : int; mutable last : int; mutable aiq : int }
+type order = {
+  book : t; id : int;
+  mutable last : int; mutable aiq : int; mutable sent : int; mutable answered : int;
+}
 type stock = { symbol : string; w : t; orders : (int, order) Hashtbl.t }
 
 let stock symbol =
@@ -20,17 +21,19 @@ let stock symbol =
 (* UserRefNum starts at one. Remember which number to go back to if
    Nasdaq turns down a replace, even with another already on its way. *)
 let register port o =
-  Dynarray.add_last port (o, o.last);
+  Dynarray.add_last port (o, o.last, o.sent);
   o.last <- Dynarray.length port;
   o.last
 
 let send port { symbol; w; orders } =
   let #{ id; action; side; price; total } = take w in
   let slot = slot w id in
+  if action = New then
+    Hashtbl.replace orders slot { book = w; id; last = 0; aiq = 0; sent = 0; answered = 0 };
+  let o = Hashtbl.find orders slot in
+  o.sent <- o.sent + 1;
   match action with
   | New ->
-      let o = { book = w; id; last = 0; aiq = 0 } in
-      Hashtbl.replace orders slot o;
       let n = register port o and b = Bytes.make 47 ' ' in
       Bytes.set b 0 'O';
       put b 1 n;
@@ -42,7 +45,7 @@ let send port { symbol; w; orders } =
       Bytes.set_uint16_be b 45 0;
       b
   | Move ->
-      let o = Hashtbl.find orders slot and b = Bytes.make 40 ' ' in
+      let b = Bytes.make 40 ' ' in
       Bytes.set b 0 'U';
       put b 1 o.last;
       let n = register port o in
@@ -53,7 +56,7 @@ let send port { symbol; w; orders } =
       Bytes.set_uint16_be b 38 0;
       b
   | Reduce | Cancel ->
-      let o = Hashtbl.find orders slot and b = Bytes.create 9 in
+      let b = Bytes.create 9 in
       Bytes.set b 0 'X';
       put b 1 o.last;
       put b 5 (if action = Cancel then 0 else total);
@@ -63,18 +66,24 @@ let send port { symbol; w; orders } =
 let receive port b =
   let kind = Bytes.get b 0 in
   let n = number b (if kind = 'U' then 13 else 9) in
-  let o, previous = Dynarray.get port (n - 1) in
+  let o, previous, nth = Dynarray.get port (n - 1) in
   let w = o.book and id = o.id in
-  let ack qty px state =
-    let left = if Bytes.get b state = 'D' then 0 else number b qty in
-    accepted w id ~price:(get_price b px) ~left
+  let answer price left =
+    o.answered <- o.answered + 1;
+    accepted w id ~price ~left
   in
-  match kind with
+  let ack qty px state =
+    answer (get_price b px) (if Bytes.get b state = 'D' then 0 else number b qty)
+  in
+  (match kind with
   | 'A' -> ack 14 26 47
-  | 'U' -> ack 18 30 51
+  | 'U' ->
+      (* An X gets no answer if self-match prevention left it nothing to do. *)
+      while live w id && o.answered < nth - 1 do answer (price w id) (left w id) done;
+      ack 18 30 51
   | 'E' -> filled w id ~price:(get_price b 17) ~lots:(number b 13)
   | 'C' when Bytes.get b 17 = 'U' ->
-      if live w id then accepted w id ~price:(price w id) ~left:(left w id - number b 13)
+      if live w id then answer (price w id) (left w id - number b 13)
   | 'C' | 'D' ->
       let lots = number b 13 in
       if Bytes.get b 17 = 'Q' then o.aiq <- o.aiq + lots;
@@ -82,8 +91,11 @@ let receive port b =
   | 'J' when previous = 0 -> rejected w id
   | 'J' ->
       o.last <- previous;
+      o.answered <- o.sent;
       if live w id then found w id ~price:(price w id) ~left:(left w id)
-  | _ -> invalid_arg "Unexpected OUCH reply"
+  | _ -> invalid_arg "Unexpected OUCH reply");
+  (* Nasdaq ignores whatever reaches an order with nothing left. *)
+  if live w id && left w id = 0 then closed w id
 
 (* A small exchange for the session below. Echo the order fields from
    the wire, taking executions and self-matches off a replacement. *)
@@ -198,4 +210,16 @@ let () =
   assert (count w = 0 && position w = 110);
   let id = bid () in
   hear (reject (send a) 0x07);
-  assert (not (live w id))
+  assert (not (live w id));
+  (* Self-match prevention takes four before a cut to eight arrives. *)
+  let id = bid () in
+  let order = send a in
+  hear (book order order ~spent:0);
+  change w id ~price:123_400 ~lots:8;
+  let cut = send a in
+  change w id ~price:123_500 ~lots:8;
+  let move = send a in
+  assert (Bytes.get cut 0 = 'X' && Bytes.get move 0 = 'U');
+  hear (cancel (number order 1) 4 'Q');
+  hear (book order move ~spent:4);
+  assert (left w id = 4 && unanswered w id = 0 && could_buy w = 4)

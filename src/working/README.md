@@ -33,10 +33,17 @@ your own limits.
 `could_sell` count the most each order could still trade, including
 changes on their way. Lowering a limit cannot recall a fill.
 
-Report fills and answers in arrival order. Answers for one order must
-follow send order. A fill counts even after the order finishes.
-After a disconnect, call `found` first and report missed fills after.
-See [the interface](working.mli) for the message and recovery rules.
+Report every fill and answer in arrival order. Answers for one order must
+follow send order: if your broker can turn down a change before answering
+the one ahead of it, hold that answer back. An order that has all traded
+still counts while a change already sent could give it more. Nasdaq
+ignores such a change, so there you call `closed`.
+
+After a disconnect, call `found` with what is left plus any fills you have
+yet to report, then report those. A fill counts even after the order
+finishes, but by then its lots may have been used for another. Call
+`adjust` for a position you started with or a trade the exchange cancels.
+See [the interface](working.mli) for all the rules.
 
 ## How it works
 
@@ -57,6 +64,8 @@ Totals must fit an `int` (32 bits in JavaScript). Before sending anything,
 request, including room for skipped ids. Unless the limit bounds exposure
 within an `int`, current exposure plus requests must fit on each side.
 These conservative checks can raise `Invalid_argument` near the integer limit.
+Cash is counted in a float, exact to 2^53, so that in a browser a large trade
+still counts towards your position.
 
 ## Measurements
 

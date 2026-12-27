@@ -441,7 +441,7 @@ let[@zero_alloc] schedule h w after =
 let[@zero_alloc] trade t (p : _ Past.t) (w : queue) (o : order) price lots ~taken =
   let buy = w.side = Buy in
   Working.filled p.orders o.id ~price ~lots;
-  let value = abs_float (float_of_int (price * lots)) in
+  let value = abs_float (float_of_int price *. float_of_int lots) in
   t.value <- Float_u.of_float (Float_u.to_float t.value +. value);
   if taken then begin
     t.taken <- add t.taken lots;
@@ -454,7 +454,8 @@ let[@zero_alloc] trade t (p : _ Past.t) (w : queue) (o : order) price lots ~take
   t.flags <- flags;
   t.last <- price;
   (match t.log with None -> () | Some log -> Log.record log p.at flags price lots merge);
-  o.left <- o.left - lots
+  o.left <- o.left - lots;
+  if o.left = 0 then Working.closed p.orders o.id
 
 let[@inline] crosses (w : queue) limit price = match w.side with Buy -> price <= limit | Sell -> price >= limit
 
@@ -580,7 +581,8 @@ let[@zero_alloc] deliver t (p : _ Past.t) (m : message) post_only =
     let h = t.hindsight in
     (* Lots traded already count towards the total. *)
     let left = if m.is_new then m.total else Int.max 0 (m.total - (o.total - o.left)) in
-    Working.accepted p.orders m.id ~price:m.price ~left;
+    if left = 0 then Working.closed p.orders m.id
+    else Working.accepted p.orders m.id ~price:m.price ~left;
     let placed = left > 0 && (m.is_new || o.price <> m.price) in
     let leaving = not m.is_new && (placed || left = 0) in
     let oldest = leaving && (o.prev = 0 || w.orders.(o.prev).price <> o.price) in

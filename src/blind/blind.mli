@@ -134,7 +134,8 @@ module Past : sig @@ stateless
   (** Lots bought less lots sold. *)
 
   val cash : 'e t @ local -> int [@@zero_alloc]
-  (** Ticks received less ticks paid. *)
+  (** Ticks received less ticks paid.
+      @raise Invalid_argument if it doesn't fit an [int]. *)
 
   val bid : 'e t @ local -> int [@@zero_alloc]
   (** The bid last asked for, or {!no_bid} if nothing is left of it. It may not
@@ -437,8 +438,8 @@ val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
-    strategy wants a bid at or above its ask, or if lots, [cash] or what one
-    fill adds to it no longer fit an [int], which in JavaScript is at 2{^31}.
+    strategy wants a bid at or above its ask, or if lots, or the cash in the end,
+    don't fit an [int], which in JavaScript is at 2{^31}.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:

@@ -173,19 +173,26 @@ let answer w id f =
       | m :: pending when m.sent <= w.taken -> f { o with pending } m
       | _ -> invalid_arg "no question")
 
+(* With nothing left it has finished, unless a message already sent
+   could give it more. *)
+let settle w o =
+  let revivable = List.exists (fun m -> m.sent <= w.taken && m.total > o.traded) o.pending in
+  if o.left = 0 && not revivable then closed w o.id else put w o
+
+(* Whatever adds lots goes to the back of the queue. *)
 let accepted w id ~price ~left =
   if left < 0 || not (valid price) then invalid_arg "accepted";
   answer w id (fun o m ->
-      if left = 0 then closed w id
+      if left = 0 && m.action = Cancel then closed w id
       else
         let since = match m.action with
-          | Reduce | Cancel when price = o.price -> o.since
+          | Reduce | Cancel when price = o.price && left <= o.left -> o.since
           | _ -> m.sent
         in
-        put w { o with price; since; left })
+        settle w { o with price; since; left })
 
 let rejected w id =
-  answer w id (fun o m -> if m.action = New then closed w id else put w o)
+  answer w id (fun o m -> if m.action = New then closed w id else settle w o)
 
 let remove w id lots trade =
   if lots <= 0 then invalid_arg "lots";
@@ -195,17 +202,18 @@ let remove w id lots trade =
         | _ -> o
       in
       (* Even a larger fill is authoritative. Never clip the trade. *)
-      if lots >= o.left then closed w id
-      else put w { o with left = o.left - lots;
-                          traded = if trade then add o.traded lots else o.traded })
+      settle w { o with left = max 0 (o.left - lots);
+                        traded = if trade then add o.traded lots else o.traded })
+
+let adjust w s ~price ~lots =
+  if lots <= 0 then invalid_arg "lots";
+  ignore (add (volume w s) lots);
+  w.fills <- (s, price, lots) :: w.fills
 
 let filled w id ~price ~lots =
-  if lots > 0 then begin
-    ignore (add (volume w (side id)) lots);
-    ignore (balance (cash w) (side id, price, lots))
-  end;
+  if lots > 0 then ignore (add (volume w (side id)) lots);
   remove w id lots true;
-  w.fills <- (side id, price, lots) :: w.fills
+  adjust w (side id) ~price ~lots
 
 let dropped w id ~lots = remove w id lots false
 

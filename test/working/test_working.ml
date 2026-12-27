@@ -410,15 +410,77 @@ let () =
   let w = create () in
   let a = place w Buy ~price:1 ~lots:4 in
   assert (expect w New Buy 1 4 = a);
-  invalid "filled" (fun () -> filled w a ~price:max_int ~lots:2);
-  invalid "filled" (fun () -> filled w a ~price:min_int ~lots:1);
-  assert (left w a = 0 && unanswered w a = 1 && cash w = 0 && bought w = 0);
-  filled w a ~price:(max_int / 2 + 1) ~lots:2;
-  assert (cash w = min_int);
-  invalid "filled" (fun () -> filled w a ~price:1 ~lots:1);
-  assert (cash w = min_int && bought w = 2 && left w a = 2 && traded w a = 2);
-  filled w a ~price:(-1) ~lots:2;
-  assert (cash w = min_int + 2 && count w = 0)
+  adjust w Buy ~price:0 ~lots:(max_int - 1);
+  invalid "filled" (fun () -> filled w a ~price:3 ~lots:2);
+  invalid "adjust" (fun () -> adjust w Buy ~price:3 ~lots:2);
+  invalid "adjust" (fun () -> adjust w Sell ~price:3 ~lots:0);
+  assert (left w a = 0 && unanswered w a = 1 && cash w = 0 && bought w = max_int - 1);
+  filled w a ~price:3 ~lots:1;
+  assert (left w a = 3 && unanswered w a = 0 && cash w = -3 && bought w = max_int)
+
+(* Too much cash must not stop a trade from counting. *)
+let () =
+  let w = create () in
+  let price = 2_000_000_000 in
+  adjust w Sell ~price ~lots:3;
+  if Sys.int_size > 32 then assert (cash w = 3 * price) else invalid "cash" (fun () -> cash w);
+  adjust w Buy ~price ~lots:2;
+  assert (cash w = price && position w = -1);
+  adjust w Sell ~price:max_int ~lots:(max_int - 3);
+  invalid "cash" (fun () -> cash w);
+  adjust w Buy ~price:max_int ~lots:(max_int - 3);
+  invalid "cash" (fun () -> cash w);
+  assert (position w = -1)
+
+(* FIX lets a change bring back an order that has all traded. The lots it
+   could add count until the exchange answers. *)
+let () =
+  let w = create () in
+  let revive () =
+    let id = rest w Buy 9 10 in
+    change w id ~price:8 ~lots:10;
+    assert (expect w Move Buy 8 10 = id);
+    dropped w id ~lots:4;
+    filled w id ~price:9 ~lots:6;
+    assert (live w id && left w id = 0 && could_trade w id = 4 && unanswered w id = 1);
+    id
+  in
+  let a = revive () in
+  quote ~limit:10 w [8, 10] [];
+  assert (unsent w = 0);
+  accepted w a ~price:8 ~left:4;
+  filled w a ~price:8 ~lots:4;
+  assert (count w = 0 && position w = 10);
+  rejected w (revive ());
+  assert (count w = 0 && could_buy w = 0);
+  closed w (revive ());
+  assert (count w = 0 && could_buy w = 0)
+
+(* It has finished if nothing sent could give it more. *)
+let () =
+  let w = create () in
+  let a = rest w Sell 12 5 in
+  change w a ~price:12 ~lots:2;
+  assert (expect w Reduce Sell 12 2 = a);
+  filled w a ~price:12 ~lots:5;
+  assert (not (live w a));
+  let b = rest w Sell 12 2 in
+  change w b ~price:13 ~lots:6;
+  filled w b ~price:12 ~lots:2;
+  assert (count w = 0 && unsent w = 0)
+
+(* With the increase to six refused, the reduction to four adds two lots. *)
+let () =
+  let w = create () in
+  let a = rest w Buy 8 2 in
+  let b = rest w Buy 8 2 in
+  change w a ~price:8 ~lots:6;
+  change w a ~price:8 ~lots:4;
+  assert (expect w Move Buy 8 6 = a && expect w Reduce Buy 8 4 = a);
+  rejected w a;
+  accepted w a ~price:8 ~left:4;
+  quote w [8, 5] [];
+  assert (expect w Reduce Buy 8 3 = a && unanswered w b = 0)
 
 let () =
   let w = create () in
