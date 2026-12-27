@@ -219,9 +219,10 @@ val strategy :
     orders, so each lot it trades is one that somebody there traded or still
     shows. Two counts at each price stop it having them again:
     - {e Lots gone.} What it took goes on showing but is gone for this run. So
-      is what traded with an order of its own and then came to rest, counting
-      the best prices first. Those lots can't be taken, don't fill its waiting
-      orders and don't close its position, even if they are reported as
+      are lots that came to rest after trading with an order of its own, or
+      with people still waiting ahead of one, counting the best prices first.
+      Lots that are gone can't be taken, don't fill its waiting orders and
+      don't close its position, even if they are reported as
       {!Hindsight.rested} again when a halt ends. The count is what it has
       had, or the fewest shown there since if that is less.
     - {e Lots still waiting.} When an order of its own trades, somebody behind
@@ -230,6 +231,7 @@ val strategy :
       waiting orders had traded at that price before it arrived, back to when
       the price last showed nothing. An order also waits for whoever was
       between it and an older one of its own, and lost their trades to that.
+      It never has fewer to wait for than an older one has.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
