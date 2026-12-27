@@ -30,10 +30,11 @@ let layers ~levels ~lots ~limit =
   Blind.ladder ~start:(fun () -> ()) (fun () past quotes ->
     let { bid; ask } = Blind.Past.seen past in
     Blind.Quotes.limit quotes limit;
-    for i = 0 to levels - 1 do
-      Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
-      Blind.Quotes.ask quotes ~price:(ask + i) ~lots
-    done)
+    if bid > Blind.no_bid && ask < Blind.no_ask then
+      for i = 0 to levels - 1 do
+        Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
+        Blind.Quotes.ask quotes ~price:(ask + i) ~lots
+      done)
 
 (* Two traders swap five lots at the bid, then at the ask, over and over. *)
 let record events =

@@ -22,10 +22,6 @@ let total f = List.fold_left (fun sum x -> sum + f x) 0
    recent request for fewer than n. *)
 let check tape events ~delay ~first wants trades =
   let position = ref 0 and gone = Hashtbl.create 8 in
-  let limit = match wants with
-    | (_, _, Some l) :: _ when List.for_all (fun (_, _, cap) -> cap = Some l) wants -> l
-    | _ -> max_int
-  in
   let wants = Array.of_list wants in
   let delivered i e =
     let time = fst events.(i + first) in
@@ -45,6 +41,17 @@ let check tape events ~delay ~first wants trades =
     let i = start last in
     let rec arrival j = if delivered i (j + 1) then j else arrival (j + 1) in
     arrival (i + first)
+  in
+  (* A limit that comes down can't stop what is still on its way. With no
+     delay, only steps at the same time can have sent any. *)
+  let cap i = match wants.(i) with _, _, Some l -> l | _ -> max_int in
+  let steady = Array.for_all (fun (_, _, l) -> let _, _, l' = wants.(0) in l = l') wants in
+  let limit e ~taken =
+    if steady then cap 0
+    else
+      let rec last i = if i < 0 || delivered i e then i else last (i - 1) in
+      let i = if taken then e - first else last (e - first - 1) in
+      if delay > 0 || (i > 0 && not (delivered (i - 1) (i + first))) then max_int else cap i
   in
   let had s p = Option.value ~default:0 (Hashtbl.find_opt gone (s, p)) in
   (* Even when all the fills could have come from makers, the rules
@@ -81,7 +88,7 @@ let check tape events ~delay ~first wants trades =
         previous := e
       end;
       position := !position + (if side = Hindsight.Buy then n else -n);
-      assert (abs !position <= limit);
+      assert ((if side = Hindsight.Buy then !position else - !position) <= limit e ~taken);
       let opposite = other side in
       if taken then Hashtbl.replace gone (opposite, p) (had opposite p + n)
       else begin

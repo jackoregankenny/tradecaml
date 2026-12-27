@@ -249,10 +249,9 @@ let passive book r event e h =
       | None, Some { maker; at; late; _ } when maker.side = h.side && (not late || at = maker.price) -> Some at
       | None, _ -> None
     in
-    let used = ref 0 and last = ref 0 and displaced = ref 0 in
+    let used = ref 0 and displaced = ref 0 and people = ref 0 and gone_now = ref 0 in
     let changes = List.map (fun (o : order) ->
         let p = o.price and before = !used in
-        if reaches h e o then last := o.ahead;
         (match worst with Some q when not (better h.side q p) -> displaced := o.ahead | _ -> ());
         let newest = Option.get o.newest in
         let makers = available newest h.side p { e with offered = Nothing } in
@@ -265,8 +264,12 @@ let passive book r event e h =
           fill r event h o p n false;
           used := before + n
         end;
+        (* Whoever is newly ahead takes what rested within this price, then us. *)
+        let turn = max 0 (o.ahead - !people) + n in
+        people := max !people o.ahead;
+        gone_now := !gone_now + min turn (max 0 (rest - !gone_now));
         o, room, rest) orders in
-    let gone_now = min (fresh best) (!used + !last) in
+    let gone_now = !gone_now in
     let left = ref gone_now in
     List.iter (fun (p, lots) ->
         let n = min lots !left in

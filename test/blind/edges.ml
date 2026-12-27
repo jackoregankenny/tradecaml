@@ -249,6 +249,75 @@ let () =
                            [ trade Buy 99 ~born:1 1 ], no_bid, no_ask ] step in
   assert (r.sent = 4 && trades = [ 2, 99, 1, false ])
 
+(* Our 10 trades a lot that was for somebody at 9. An offer at 9 and one at 10
+   then come to rest together. The first goes to our other 10, and the second
+   is too dear for the buyer at 9, who still gets the next offer there. It
+   must not matter that they came together, and the 10 is still for sale. *)
+let () =
+  let step again =
+    let open Pure in
+    fun () p (q @ local) ->
+      let keep price lots = Quotes.bid q ~price ~lots:(if Past.event p = 0 then lots else Past.bid_at p ~price) in
+      keep 10 2;
+      keep 9 1;
+      if again && Past.event p = 3 then Quotes.bid q ~price:10 ~lots:1
+  in
+  let start = [ [ show Buy 9 2 ], 9, no_ask; [ trade Buy 9 ~born:0 1 ], 9, no_ask;
+                [ show Buy 9 (-1) ], no_bid, no_ask ] in
+  let nine = [ join Sell 9 1 ], no_bid, 9 and ten = [ join Sell 10 1 ], no_bid, 9 in
+  let both = [ join Sell 9 1; join Sell 10 1 ], no_bid, 9 in
+  let expected = [ 1, 10, 1, false; 3, 10, 1, false ] in
+  assert (snd (layers (start @ [ both; nine ]) (step false)) = expected);
+  assert (snd (layers (start @ [ nine; ten; nine ]) (step false)) = expected);
+  assert (snd (layers (start @ [ both ]) (step true)) = expected @ [ 3, 10, 1, true ])
+
+(* A limit that comes down cancels what no longer fits, whether the bid moves
+   or stays. At first the 9 goes, then two lots of the 10. *)
+let () =
+  let none = [ quiet no_bid no_ask; quiet no_bid no_ask ] in
+  let lower after price =
+    let open Pure in
+    fun () p (q @ local) ->
+      let first = Past.event p = 0 in
+      Quotes.limit q (if first then 5 else after);
+      Quotes.bid q ~price:(if first then 9 else price) ~lots:5
+  in
+  let offer = [ join Sell 9 5 ], no_bid, 9 in
+  let bought after price = (fst (layers (none @ [ offer ]) (lower after price))).bought in
+  assert (bought 0 9 = 0 && bought 0 10 = 0 && bought 3 9 = 3 && bought 3 10 = 3);
+  let shown = [ [ show Sell 10 5 ], no_bid, 10; quiet no_bid 10; quiet no_bid 10 ] in
+  let taken after = (fst (layers shown (lower after 10))).taken in
+  assert (taken 0 = 0 && taken 3 = 3);
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      let i = Past.event p in
+      if i > 0 && Past.bid_at p ~price:10 <> 5 - (if i > 2 then 2 else 0) then failwith "limit";
+      if i > 1 && Past.bid_at p ~price:9 <> 0 then failwith "worst first";
+      Quotes.limit q (if i = 0 then 10 else if i = 1 then 5 else 3);
+      Quotes.bid q ~price:10 ~lots:5;
+      Quotes.bid q ~price:9 ~lots:5
+  in
+  assert ((fst (layers (List.init 5 (fun _ -> quiet no_bid no_ask)) step)).sent = 4)
+
+(* The largest limit is still a limit. *)
+let () =
+  let events = [ [ show Sell 0 1 ], no_bid, 0; [ show Sell 0 (-1) ], no_bid, no_ask;
+                 [ join Sell 0 max_int ], no_bid, 0 ] in
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      Quotes.limit q max_int;
+      Quotes.bid q ~price:0 ~lots:(if Past.event p = 0 then 1 else max_int)
+  in
+  assert ((fst (layers events step)).bought = max_int)
+
+(* One lot can find thousands of offers. *)
+let () =
+  let deep = List.init 20_000 (fun price -> join Sell price 1) in
+  let step = let open Pure in fun () p (q @ local) -> if Past.event p = 0 then Quotes.bid q ~price:20_000 ~lots:1 in
+  assert ((fst (layers [ quiet no_bid no_ask; deep, no_bid, 0 ] step)).bought = 1)
+
 (* The limit leaves one price five short. Cutting the ten that move to fit it
    would split them, and then the halves, for as long as the market moves. *)
 let () =

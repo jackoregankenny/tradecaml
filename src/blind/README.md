@@ -34,10 +34,11 @@ let layers ~levels ~lots ~limit =
   Blind.ladder ~start:(fun () -> ()) (fun () past quotes ->
     let { bid; ask } = Blind.Past.seen past in
     Blind.Quotes.limit quotes limit;
-    for i = 0 to levels - 1 do
-      Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
-      Blind.Quotes.ask quotes ~price:(ask + i) ~lots
-    done)
+    if bid > Blind.no_bid && ask < Blind.no_ask then
+      for i = 0 to levels - 1 do
+        Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
+        Blind.Quotes.ask quotes ~price:(ask + i) ~lots
+      done)
 ```
 
 Record a day as it happens, with whatever your strategies may look at. Then
@@ -171,7 +172,7 @@ rules above, not the rules against an exchange.
   and late reports. `scripts/build.sh @test/blind/runtest`
 - [A plain replay](../../test/itch/naive.ml) follows 114 runs over the whole of
   30 December 2019 in 18 stocks, 12 of which had halts, working up to five
-  prices a side: 1,180,566 trades. With
+  prices a side: 1,180,567 trades. With
   [the data](../itch/README.md#tests-and-measurement),
   `TRADECAML_DATA="$PWD/data" scripts/build.sh @test/itch/whole_day`
 
@@ -185,6 +186,9 @@ rules above, not the rules against an exchange.
   recorded when the event happened, not that it was true then.
 - Nobody reacts to your orders, however large. The bigger they are next to
   what the market shows, the less a result means. Hidden orders aren't seen.
+- Whoever you trade ahead of waits at their price until it shows nothing. Then
+  they are forgotten, as if they had given up on it like everyone else. If they
+  would have stayed, `Blind` is too kind to a strategy that comes straight back.
 - If one event fills your bid and your ask, the bid counts first.
 - Auctions are rough. You trade at your own price instead of the auction's, which
   can only have been better. After a halt the exchange reports some of an

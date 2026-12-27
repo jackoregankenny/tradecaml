@@ -197,8 +197,11 @@ module Quotes : sig @@ stateless
       the meantime. New orders are cut to what is certain to fit, the best
       prices served first. Lots already sent count until they trade or their
       cancel arrives, so what was cut can be asked for again later. With 0 only
-      orders that close the position are sent. It lasts for this step, and the
-      last one given counts.
+      orders that close the position are wanted.
+
+      It lasts for this step, and the last one given counts. If it comes down,
+      whatever no longer fits is cancelled, the worst prices first, and can
+      still trade until the cancel arrives.
       @raise Invalid_argument if negative. *)
 end
 
@@ -255,8 +258,9 @@ val ladder :
     smaller go first, then moves and cancels, then new orders.
 
     {b Too late is too late.} A message can only change what is left of its
-    order when it arrives. Ask to keep 2 lots of 5, and if 3 trade first,
-    none are left. Move an order that has just traded, and nothing happens.
+    order when it arrives. Cutting an order of 5 lots to 2 means trading 2 of
+    them in all, so if 3 trade first, the last 2 are cancelled. Move an order
+    that has just traded, and nothing happens.
     Other orders are unaffected, so after a cancel, or after topping up what was
     just reduced, more can trade than was ever wanted at once. {!Past.can_buy}
     allows for it.
@@ -281,7 +285,8 @@ val ladder :
     - {e Lots gone.} What it took goes on showing but is gone for this run. So
       are lots that came to rest after trading with an order of its own, or
       with people still waiting ahead of one they reached, counting the best
-      prices first. Lots that reach none of its orders are taken to rest as the
+      prices first and nobody at a price they are too dear for. Lots that reach
+      none of its orders are taken to rest as the
       record says, even if somebody it kept waiting would have had them.
       Lots that are gone can't be taken, don't fill its waiting orders and
       don't close its position, even if they are reported as
@@ -303,6 +308,9 @@ val ladder :
       the order of its own just before it if they are more, and stays behind them
       even once they are forgotten. So it never waits for more lots than the
       strategy itself has traded.
+
+      Forgetting them favours the strategy. Had they stayed when everybody
+      else left the price, they would be ahead of it there again.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
@@ -384,17 +392,20 @@ module Log : sig
 end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
-(** Starts flat, with no orders. O(1) for an event that changes nothing.
-    Otherwise about O(log n) for each message, and for each order on a side
-    when lots reach any of them, plus the prices between an arriving order and
-    the best ones. A ladder adds O(k) to every event for its [k] prices. Clears
-    [log], then adds each trade as it happens, so if the strategy raises it
-    holds those until then.
+(** Starts flat, with no orders. O(1) for an event that changes nothing. When
+    lots reach any order on a side, or its messages arrive, about O(log n) for
+    each price the side has orders at, plus the number of those orders, of the
+    prices where somebody is remembered, and of the prices between an arriving
+    order and the best ones. A ladder adds O(k) to every event for its [k] prices
+    a side, and up to O(k{^2}) when they change.
+
+    Clears [log], then adds each trade as it happens, so if the strategy raises
+    it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
-    strategy wants a bid at or above its ask, or if lots, [cash] or the price
-    of one fill no longer fit an [int], which in JavaScript is at 2{^31}.
+    strategy wants a bid at or above its ask, or if lots, [cash] or what one
+    fill adds to it no longer fit an [int], which in JavaScript is at 2{^31}.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:
