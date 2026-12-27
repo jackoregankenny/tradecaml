@@ -1,3 +1,5 @@
+@@ portable
+
 (** Headless chart state: the data, the view onto it and the plot
     rectangles. Independent of any renderer, so it can drive a browser
     chart, a test or an exporter.

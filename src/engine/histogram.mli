@@ -1,3 +1,5 @@
+@@ portable
+
 (** Histogram bars for an indexed series (such as the MACD histogram),
     aligned with the candles.
 

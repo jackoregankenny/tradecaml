@@ -1,3 +1,5 @@
+@@ portable
+
 (** Price-only charts: Renko, Line Break, Kagi and Point & Figure. Each turns
     the closes of a bar series into its own bars ("bricks"), formed by price
     moves rather than time, as TradingView's chart types of those names do.

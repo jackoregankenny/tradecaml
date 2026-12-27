@@ -1,3 +1,5 @@
+@@ portable
+
 (** Your own timestamped data on a candle chart: fills, inventory, P&L, a
     theoretical price.
 

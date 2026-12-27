@@ -1,3 +1,7 @@
+@@ portable
+
+(* The range, geometry and public value area result are shared scratch space. *)
+
 (** Visible-range volume profile: the volume traded at each price over the
     bars in view, split by rising and falling bars, with the point of
     control (POC) and the 70% value area.
@@ -13,7 +17,7 @@ type out : mutable_data
 val out : unit -> out
 
 val compute :
-  Bars.t -> View.t -> View.rect -> log:bool -> row_px:float -> width:float -> line:float -> out -> unit
+  Bars.t -> View.t -> View.rect -> log:bool -> row_px:float -> width:float -> line:float -> out -> unit @@ nonportable
 (** Profile of the bars overlapping the view, as rectangles growing left
     from the right edge of the rect: rows about [row_px] device px tall, the
     busiest [width] px wide, and a POC line [line] px thick across the rect.
@@ -58,10 +62,10 @@ val va_hi : out -> int
 
 type va = { mutable poc : int; mutable lo : int; mutable hi : int }
 
-val va : va
+val va : va @@ nonportable
 (** Result of {!value_area}: POC and value area rows, [poc = -1] when empty. *)
 
-val value_area : Float.Array.t -> Float.Array.t -> int -> unit
+val value_area : Float.Array.t -> Float.Array.t -> int -> unit @@ nonportable
 (** [value_area u d n]: POC and 70% value area of rows [\[0, n)] whose
     sizes are [u.(k) +. d.(k)], into {!va}.
     @raise Invalid_argument if [n] is negative or exceeds either length. *)
