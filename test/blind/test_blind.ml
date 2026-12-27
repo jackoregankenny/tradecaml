@@ -11,9 +11,9 @@ let decide seed =
   fun v ->
     let p = draw 11 - 5 and size = 1 + draw 14 in
     let b = v.bid and a = v.ask and x = v.bid_size and y = v.ask_size in
-    match draw 18 with
+    match draw 27 with
     | 0 -> b, x, a, y
-    | 1 | 2 -> b, x + size, a, y + size
+    | 1 | 2 | 18 | 19 | 20 -> b, x + size, a, y + size
     | 3 | 4 -> b, x / 2, a, y / 2
     | 5 -> b, size, a, draw 10
     | 6 | 7 -> p, x, p + 1, y
@@ -22,7 +22,9 @@ let decide seed =
     | 11 -> b, x, no_ask, 0
     | 12 | 13 -> 6, 20, no_ask, 0
     | 14 | 15 -> no_bid, 0, -6, 20
-    | 16 -> v.seen.bid, size, v.seen.ask, size
+    | 21 | 22 -> 8, size, no_ask, 0
+    | 23 | 24 -> no_bid, 0, -8, size
+    | 16 | 25 | 26 -> v.seen.bid, size, v.seen.ask, size
     | _ -> p, size, p + 1, 1 + draw 12
 
 exception Difference of view * view
@@ -37,8 +39,10 @@ let observer (steps : (view * (int * int * int * int)) list) (prefix : seen list
       let v = { event = event p; time = time p; seen = seen p; position = position p;
                 cash = cash p; bid = bid p; bid_size = bid_size p;
                 ask = ask p; ask_size = ask_size p;
-                can_buy = can_buy p ~limit:0, can_buy p ~limit:3, can_buy p ~limit:20;
-                can_sell = can_sell p ~limit:0, can_sell p ~limit:3, can_sell p ~limit:20 } in
+                can_buy = can_buy p ~limit:min_int, can_buy p ~limit:0, can_buy p ~limit:3,
+                           can_buy p ~limit:20, can_buy p ~limit:max_int;
+                can_sell = can_sell p ~limit:min_int, can_sell p ~limit:0, can_sell p ~limit:3,
+                           can_sell p ~limit:20, can_sell p ~limit:max_int } in
       let bid, bid_size, ask, ask_size =
         match !rest with
         | [] -> failwith "extra step"
@@ -71,14 +75,14 @@ let observer (steps : (view * (int * int * int * int)) list) (prefix : seen list
       #{ bid; bid_size; ask; ask_size })
 
 let show v =
-  let room (x, y, z) = Printf.sprintf "(%d,%d,%d)" x y z in
+  let room (a, x, y, z, b) = Printf.sprintf "(%d,%d,%d,%d,%d)" a x y z b in
   Printf.sprintf "event %d time %d seen %d/%d/%d/%d position %d cash %d bid %dx%d ask %dx%d buy %s sell %s"
     v.event v.time v.seen.number v.seen.time v.seen.bid v.seen.ask v.position v.cash
     v.bid v.bid_size v.ask v.ask_size (room v.can_buy) (room v.can_sell)
 
 let summary (r : Result.t) =
-  Printf.sprintf "trades %d bought %d sold %d taken %d refused %d sent %d cash %d closing %d value %g taken_value %g"
-    r.trades r.bought r.sold r.taken r.refused r.sent r.cash r.closing r.value r.taken_value
+  Printf.sprintf "trades %d bought %d sold %d taken %d refused %d sent %d cash %d closing %d unclosed %d value %g taken_value %g"
+    r.trades r.bought r.sold r.taken r.refused r.sent r.cash r.closing r.unclosed r.value r.taken_value
 
 let describe trades =
   String.concat " " (List.map (fun (e, side, p, n, taken) ->
@@ -156,9 +160,10 @@ let quiet = Add (Buy, -20, 1)
 let priority () =
   (* Four first, then a public five. Two trade, leaving two ahead of
      the public three. Add four behind them and cut that four to one.
-     The next three sells get our two. Only the last sell gets the one. *)
+     The next three sells get our two and one public lot. Four of
+     the public five still wait, so only 5 - 4 reaches our last one. *)
   let events = at_times [| quiet; Add (Buy, 10, 5); Add (Sell, 10, 2); quiet;
-                           Add (Sell, 10, 3); Add (Sell, 10, 1) |] in
+                           Add (Sell, 10, 3); Add (Sell, 10, 5) |] in
   let r = case events (fun v ->
       match v.event with
       | 0 -> bid 10 4
@@ -213,6 +218,114 @@ let taking () =
       [0, Sell, -4, 3, true] in
   assert (r.cash = -12 && r.closing = 12 && r.value = 12. && r.taken_value = 12.)
 
+let gone () =
+  (* Take three at 9. Reopening offers none of those three, and
+     replacing them with five at 9 offers only 5 - 3 = 2. *)
+  let r = case (at_times [| Add (Sell, 9, 3); Halt; Reopen; Replace (0, 9, 5) |])
+      (fun v -> if v.event = 0 then bid 10 8 else keep v)
+      [0, Buy, 9, 3, true; 3, Buy, 10, 2, false] in
+  assert (r.bought = 5 && r.unclosed = 5);
+  (* Of three bought passively, two came from 8 and one from 9.
+     The next bid can take 3 - 1 at 9 and none at 8. *)
+  let r = case (at_times [| quiet; Batch (Sell, [10, 1; 9, 3; 8, 2]) |])
+      (fun v -> if v.event = 0 then bid 10 3 else bid 9 5)
+      [1, Buy, 10, 3, false; 1, Buy, 9, 2, true] in
+  assert (r.cash = -48)
+
+let displaced () =
+  let sell n = Add (Sell, 10, n) in
+  (* Our two take the first two trades of a public five. Join again.
+     Selling three clears the displayed three ahead of us, then a
+     further three gets the two displaced lots and one of ours. *)
+  let events = at_times [| quiet; Add (Buy, 10, 5); sell 2; sell 3; sell 3 |] in
+  let r = case events (fun v -> if v.event = 0 || v.event = 2 then bid 10 2 else keep v)
+      [2, Buy, 10, 2, false; 4, Buy, 10, 1, false] in
+  assert (r.bought = 3);
+  (* Move to 10 only after the price empties. Both can now trade. *)
+  let r = case events (fun v -> match v.event with
+      | 0 | 3 -> bid 10 2 | 2 -> bid 9 2 | _ -> keep v)
+      [2, Buy, 10, 2, false; 4, Buy, 10, 2, false] in
+  assert (r.bought = 4);
+  (* Our first two, a public three, our next two. Four sells reach
+     the first, just one reaches the second. The excess 2 - 1 waits
+     ahead of both the second and a fresh top-up at the empty price. *)
+  let events = at_times [| quiet; Add (Buy, 10, 3); sell 4; sell 1; sell 3 |] in
+  let r = case events (fun v -> match v.event with
+      | 0 -> bid 10 2 | 1 -> bid 10 4 | 2 -> bid 10 3 | _ -> keep v)
+      [2, Buy, 10, 2, false; 4, Buy, 10, 3, false] in
+  assert (r.bought = 5);
+  (* The displaced buyer gets the sell at 9. We get the next at 10.
+     Neither lot remains for a bid that could take both. *)
+  let events = at_times [| quiet; Add (Buy, 10, 2); sell 1; Cancel 1; Add (Sell, 9, 1); sell 1 |] in
+  let r = case events (fun v -> match v.event with
+      | 0 | 2 -> bid 10 1 | 5 -> bid 10 2 | _ -> keep v)
+      [2, Buy, 10, 1, false; 5, Buy, 10, 1, false] in
+  assert (r.taken = 0);
+  (* A misses the first sell. The price empties, but A still stands
+     ahead of our second bid. A gets the next sell in place of B.
+     Cancel C. The last two go to our second bid and B. *)
+  let events = at_times [| quiet; Add (Buy, 10, 1); sell 1;
+                           Add (Buy, 10, 1); Add (Buy, 10, 1); sell 1; Cancel 4; sell 2 |] in
+  let r = case events (fun v -> match v.event with
+      | 0 -> bid 10 1 | 1 | 5 -> bid 10 2 | _ -> keep v)
+      [2, Buy, 10, 1, false; 7, Buy, 10, 1, false] in
+  assert (r.bought = 2);
+  (* A survives the empty price ahead of our second bid. B joins
+     before we withdraw that bid. Rejoin, cancel B. The next sell
+     goes to A, the one after to us. *)
+  let events = at_times [| quiet; Add (Buy, 10, 1); sell 1; Add (Buy, 10, 1);
+                           quiet; Cancel 3; sell 1; sell 1 |] in
+  let r = case events (fun v -> match v.event with
+      | 0 | 4 -> bid 10 1 | 1 -> bid 10 2 | 3 -> cancel | _ -> keep v)
+      [2, Buy, 10, 1, false; 7, Buy, 10, 1, false] in
+  assert (r.bought = 2);
+  (* Withdraw before the price empties instead. Reuse the slot
+     after B joins. Only B is ahead, so 2 - 1 = 1 reaches us. *)
+  let events = at_times [| quiet; Add (Buy, 10, 2); sell 1; Cancel 1;
+                           Add (Buy, 10, 1); sell 2 |] in
+  let r = case events (fun v -> match v.event with
+      | 0 | 4 -> bid 10 1 | 1 -> bid 10 2 | 2 -> cancel | _ -> keep v)
+      [2, Buy, 10, 1, false; 5, Buy, 10, 1, false] in
+  assert (r.bought = 2);
+  (* Taking two public offers leaves nobody displaced. After they
+     cancel, the very next buyer gets our offer. *)
+  let r = case (at_times [| Add (Sell, 10, 2); quiet; Cancel 0; Add (Buy, 10, 1) |])
+      (fun v -> if v.event = 0 then bid 10 2 else ask 10 1)
+      [0, Buy, 10, 2, true; 3, Sell, 10, 1, false] in
+  assert (r.sold = 1)
+
+let extremes () =
+  (* Short two with one bid. At min_int the deficit is min_int + 2 - 1.
+     At max_int we could reuse the bid, but max_int + 2 must saturate.
+     Reverse both sides to check the ask. *)
+  List.iter (fun s ->
+      let buy = s = Hindsight.Buy in
+      let events = at_times [| Add (s, 0, 2); quiet; quiet |] in
+      let r = case events (fun v ->
+          if v.event = 2 then begin
+            let more, less = if buy then v.can_buy, v.can_sell else v.can_sell, v.can_buy in
+            assert (more = (min_int + 1, 2, 5, 22, max_int));
+            assert (less = (min_int, -2, 1, 18, max_int - 2))
+          end;
+          match v.event with
+          | 0 -> if buy then ask 0 2 else bid 0 2
+          | 1 -> if buy then bid (-1) 1 else ask 1 1
+          | _ -> keep v)
+          [0, other s, 0, 2, true] in
+      assert (r.taken = 2);
+      (* Hold max_int at zero with max_int more working. Even at
+         max_int we are max_int over. At zero that deficit saturates. *)
+      let away = Add (s, (if buy then -1 else 1), 1) in
+      let events = at_times [| Add (s, 0, max_int); away; away |] in
+      let r = case events (fun v ->
+          if v.event = 2 then begin
+            let room = if buy then v.can_sell else v.can_buy in
+            assert (room = (min_int, min_int, min_int, min_int, -max_int))
+          end;
+          if buy then ask 0 max_int else bid 0 max_int)
+          [0, other s, 0, max_int, true] in
+      assert (r.unclosed = max_int)) [Buy; Sell]
+
 let flight () =
   (* The sale arrives at 3 and the purchase at 4, both after event 1. *)
   let events = [| 0, Add (Buy, 5, 1); 1, Add (Sell, 6, 1); 5, quiet |] in
@@ -226,7 +339,7 @@ let flight () =
       match v.event with
       | 0 -> bid 10 2
       | 1 -> cancel
-      | 2 -> assert (v.bid_size = 0 && v.can_buy = (-2, 1, 18)); bid 10 1
+      | 2 -> assert (v.bid_size = 0 && v.can_buy = (min_int, -2, 1, 18, max_int - 2)); bid 10 1
       | 3 -> assert (v.bid_size = 1 && v.position = 2); keep v
       | _ -> keep v)
       [3, Buy, 10, 2, false; 5, Buy, 10, 1, false] in
@@ -256,7 +369,7 @@ let flight () =
       match v.event with
       | 0 -> bid 10 5
       | 1 -> bid 10 2
-      | 2 -> assert (v.can_buy = (-5, -2, 17)); bid 10 3
+      | 2 -> assert (v.can_buy = (min_int, -5, -2, 17, max_int - 3)); bid 10 3
       | 3 -> assert (v.bid_size = 1); keep v
       | _ -> keep v)
       [3, Buy, 10, 5, false; 5, Buy, 10, 1, false] in
@@ -297,22 +410,22 @@ let closing () =
   let events = at_times [| Add (Buy, 9, 1); Add (Buy, 10, 2); Add (Sell, 12, 7) |] in
   let r = case events (fun v -> if v.event = 2 then bid 12 7 else cancel)
       [2, Buy, 12, 7, true] in
-  assert (r.closing = 65 && r.cash = -84);
+  assert (r.closing = 65 && r.cash = -84 && r.unclosed = 4);
   (* Sell two at 10 and buy them back at 11 and 12. Both legs pay
      taker fees on their absolute value, including the negative closing. *)
   let events = at_times [| Add (Sell, 11, 1); Add (Sell, 12, 1); Add (Buy, 10, 2) |] in
   let r = case events (fun v -> if v.event = 2 then ask 10 2 else cancel)
       [2, Sell, 10, 2, true] in
-  assert (r.cash = 20 && r.closing = -23);
+  assert (r.cash = 20 && r.closing = -23 && r.unclosed = 0);
   if not model_only then
     assert (Result.profit r ~make:(Fee.per_lot 0.) ~take:(Fee.of_value 0.25) = -13.75);
   (* Make four at 10, take two at 9. The 9s are gone for this run,
-     so closing sells two at 8. Worth = -40 + 18 + 16 = -6. *)
+     so closing sells one at 8 and guesses one at 8. Worth = -40 + 18 + 16 = -6. *)
   let events = at_times [| Add (Buy, 8, 1); Add (Buy, 9, 2); Add (Sell, 10, 4) |] in
   let r = case events (fun v ->
       match v.event with 1 -> bid 10 4 | 2 -> ask 9 2 | _ -> cancel)
       [2, Buy, 10, 4, false; 2, Sell, 9, 2, true] in
-  assert (r.cash = -22 && r.closing = 16 && r.value = 58. && r.taken_value = 18.);
+  assert (r.cash = -22 && r.closing = 16 && r.unclosed = 1 && r.value = 58. && r.taken_value = 18.);
   if not model_only then begin
     (* Rebate 4 * .25 and pay 4 * .50. Or get 40 * .01 and pay 34 * .02. *)
     assert (Result.profit r ~make:(Fee.per_lot (-0.25)) ~take:(Fee.per_lot 0.5) = -7.);
@@ -348,7 +461,7 @@ let limits () =
     let check count =
       let state = ref seed in
       let capped v =
-        let _, buy, _ = v.can_buy and _, sell, _ = v.can_sell in
+        let _, _, buy, _, _ = v.can_buy and _, _, sell, _, _ = v.can_sell in
         let buy, sell = if count then buy, sell else 3 - v.position, 3 + v.position in
         limit_quote state buy sell
       in
@@ -396,14 +509,22 @@ let allocation () =
 let () =
   priority ();
   taking ();
+  gone ();
+  displaced ();
+  extremes ();
   flight ();
   post ();
   closing ();
   limits ();
   cuts ();
+  let coverage = [waited; between; blocked; short] in
+  List.iter (fun n -> n := 0) coverage;
   for seed = 1 to 500 do
     let events = generate seed in
     properties seed events (fst events.(Array.length events / 2))
   done;
+  Printf.printf "%d orders joined behind displaced lots, %d displacements between orders, \
+                 %d fills blocked by gone lots, %d runs unclosed\n%!" !waited !between !blocked !short;
+  List.iter (fun n -> assert (!n > 0)) coverage;
   if model_only then print_endline "Blind model passed hand cases and 500 seeds."
   else (Boundaries.check (); allocation ())
