@@ -1,4 +1,4 @@
-(* Two market makers against a tiny recorded market. Neither can see the
+(* Three market makers against tiny recorded markets. None can see the
    future: the compiler turns down a strategy that tries. *)
 open Pure
 
@@ -23,6 +23,17 @@ let patient ~calm =
     if moved then still := 0 else incr still;
     let size = if !still >= calm then 1 else 0 in
     #{ bid; bid_size = size; ask; ask_size = size })
+
+(* [lots] at each of the best [levels] prices, so that some are already in the
+   queue wherever the market goes next. *)
+let layers ~levels ~lots ~limit =
+  Blind.ladder ~start:(fun () -> ()) (fun () past quotes ->
+    let { bid; ask } = Blind.Past.seen past in
+    Blind.Quotes.limit quotes limit;
+    for i = 0 to levels - 1 do
+      Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
+      Blind.Quotes.ask quotes ~price:(ask + i) ~lots
+    done)
 
 (* Two traders swap five lots at the bid, then at the ask, over and over. *)
 let record events =
@@ -57,3 +68,28 @@ let () =
   (* The afternoon answers once. Asking again would not compile. *)
   let answer = Blind.test afternoon ~delay:0 ~post_only:true join in
   assert Float.(profit answer = profit quick)
+
+(* The bid falls a tick. Somebody joined the lower price before it did, and five
+   lots then trade there. *)
+let fall =
+  let h = Hindsight.create () in
+  let r = Blind.Recorder.create h in
+  let event ~bid report =
+    let now = Hindsight.begin_event h in
+    report now;
+    Hindsight.touch h ~bid ~ask:101;
+    Blind.Recorder.see r ~time:now { bid; ask = 101 }
+  in
+  let show side price lots = Hindsight.resized h ~side ~price ~by:lots in
+  event ~bid:100 (fun _ -> show Buy 100 5; show Buy 99 1; show Sell 101 5);
+  event ~bid:100 (fun _ -> Hindsight.rested h ~side:Buy ~price:99 ~lots:5; show Buy 99 5);
+  event ~bid:99 (fun _ -> show Buy 100 (-5));
+  event ~bid:99 (fun now ->
+    Hindsight.executed h ~side:Buy ~price:99 ~born:(now - 2) ~lots:5;
+    show Buy 99 (-5));
+  Blind.finish r
+
+let () =
+  let bought levels = (Blind.run fall ~delay:0 ~post_only:true (layers ~levels ~lots:2 ~limit:10)).bought in
+  assert (bought 1 = 0);  (* It joined behind those five. *)
+  assert (bought 2 = 2)   (* It had been waiting ahead of them. *)
