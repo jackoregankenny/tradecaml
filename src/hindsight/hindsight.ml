@@ -1,12 +1,12 @@
 (* Prices in each index increase with the ghost's priority: complement
    ticks for sells. This swaps the two reserved extremes exactly.
-   - A tape holds [n] increasing event keys and their values. Touch keys
-     are change events, values the opposite best (max_int if absent).
-   - Each half-full or sparser power-of-two table maps executed prices to
-     tapes of (birth, first execution). Both columns strictly increase:
-     keep only record births, coalescing executions in the same event.
-   - pending is the lowest reach in the open event, max_int if none.
-     A ghost fills strictly above it. At close append at most one row.
+   - Touch and displayed size tapes hold changes by event. The level
+     directory is sorted by priority, worst first.
+   - Each half-full or sparser hash table maps executed prices to tapes
+     of (highest birth so far, event), one entry per execution event.
+   - A row holds all reports to one side in one event. The range ends
+     at ends.(row), exclusive. pending is the lowest reach in the open
+     event, max_int if none. A ghost fills strictly above it.
      In the reach tree every complete aligned interval [lo, hi) of
      power-of-two length has its minimum at lo + hi - 1 (inorder).
      Leaves are even. Incomplete intervals have no summary. *)
@@ -32,6 +32,14 @@ type index = {
   mutable queues : tape array;
   mutable used : int;
   touch : tape;
+  mutable levels : tape array;
+  mutable prices : int;
+  mutable ends : int array;
+  mutable thresholds : int array;
+  mutable births : int array;
+  mutable lots : int array;
+  mutable reports : int;
+  mutable ordered : bool;
   mutable pending : int;
   mutable events : int array;
   mutable tree : int array;
@@ -44,7 +52,8 @@ let tape () = { price = min_int; keys = [||]; values = [||]; n = 0 }
 
 let index () =
   { queues = Array.init 16 (fun _ -> tape ()); used = 0; touch = tape ();
-    pending = max_int; events = [||]; tree = [||]; rows = 0 }
+    levels = [||]; prices = 0; ends = [||]; thresholds = [||]; births = [||]; lots = [||];
+    reports = 0; ordered = true; pending = max_int; events = [||]; tree = [||]; rows = 0 }
 
 let create () = { buys = index (); sells = index (); count = 0; recording = false; frozen = false }
 let[@inline] own t = function Buy -> t.buys | Sell -> t.sells
@@ -104,9 +113,13 @@ let[@zero_alloc] execution s price born event =
     end
   in
   let last = a.n - 1 in
-  if last < 0 || born > a.keys.(last) then
-    if last >= 0 && a.values.(last) = event then a.keys.(last) <- born
-    else (reserve a; append a born event)
+  let highest = if last < 0 then born else Int.max born a.keys.(last) in
+  if last >= 0 && a.values.(last) = event then a.keys.(last) <- highest
+  else begin
+    if highest > born then s.ordered <- false;
+    reserve a;
+    append a highest event
+  end
 
 let[@zero_alloc] begin_event t =
   if t.recording || t.frozen || t.count = capacity then invalid_arg "Hindsight.begin_event";
@@ -120,48 +133,122 @@ let[@inline] check_report t price =
   if not t.recording then invalid_arg "Hindsight: no open event";
   check_price price
 
-let[@inline] reach s p = s.pending <- Int.min s.pending p
+let[@inline] check_lots lots =
+  if lots <= 0 then invalid_arg "Hindsight: nonpositive lots"
 
-let[@inline] check_birth t born =
-  if born < 0 || born > t.count then invalid_arg "Hindsight: invalid birth"
+let[@zero_alloc] reserve_report s =
+  if s.reports = Array.length s.thresholds then begin
+    let size = Int.max 8 (2 * s.reports) in
+    let thresholds = Grow.ints_keep s.thresholds size ~fill:0
+    and births = Grow.ints_keep s.births size ~fill:0
+    and lots = Grow.ints_keep s.lots size ~fill:0 in
+    s.thresholds <- thresholds;
+    s.births <- births;
+    s.lots <- lots
+  end
 
-let[@zero_alloc] executed t ~side ~price ~born =
+(* A negative quantity marks a late allotment. It can only fill at
+   equality, so it leaves the minimum reach alone. *)
+let[@inline] report s key born lots =
+  s.thresholds.(s.reports) <- key;
+  s.births.(s.reports) <- born;
+  s.lots.(s.reports) <- lots;
+  s.reports <- s.reports + 1;
+  if lots > 0 then s.pending <- Int.min s.pending key
+
+let[@zero_alloc] maker t side price born lots =
   check_report t price;
-  check_birth t born;
+  if born < 0 || born > t.count then invalid_arg "Hindsight: invalid birth";
   let s = own t side and p = priority side price in
+  reserve_report s;
   execution s p born t.count;
-  reach s p
+  report s p born lots
 
-let[@zero_alloc] allotted t ~side ~price ~born =
-  check_report t price;
-  check_birth t born;
-  execution (own t side) (priority side price) born t.count
+let[@zero_alloc] executed t ~side ~price ~born ~lots =
+  check_lots lots;
+  maker t side price born lots
 
-let[@zero_alloc] rested t ~side ~price =
+let[@zero_alloc] allotted t ~side ~price ~born ~lots =
+  check_lots lots;
+  maker t side price born (-lots)
+
+let[@zero_alloc] rested t ~side ~price ~lots =
   check_report t price;
+  check_lots lots;
+  let s = opposite t side in
+  reserve_report s;
   (* Resting also reaches the equal tick. *)
-  reach (opposite t side) (lnot (priority side price) - 1)
+  report s (lnot (priority side price) - 1) 0 lots
 
 let[@zero_alloc] crossed t ~price =
   check_report t price;
-  reach t.buys price;
-  reach t.sells (lnot price)
+  reserve_report t.buys;
+  reserve_report t.sells;
+  report t.buys price 0 max_int;
+  report t.sells (lnot price) 0 max_int
+
+let[@zero_alloc] lower s p =
+  let lo = ref 0 and hi = ref s.prices in
+  while !lo < !hi do
+    let mid = (!lo + !hi) lsr 1 in
+    if s.levels.(mid).price < p then lo := mid + 1 else hi := mid
+  done;
+  !lo
+
+(* As for queues, grow the directory and its empty tapes together. *)
+let[@zero_alloc assume] [@inline never] grow_levels s =
+  if s.prices = capacity then invalid_arg "Hindsight: too many prices";
+  let levels = Array.init (Int.max 4 (2 * s.prices))
+      (fun i -> if i < s.prices then s.levels.(i) else tape ()) in
+  s.levels <- levels
+
+let[@zero_alloc] insert s i p =
+  if s.prices = Array.length s.levels then grow_levels s;
+  let a = s.levels.(s.prices) in
+  for j = s.prices downto i + 1 do s.levels.(j) <- s.levels.(j - 1) done;
+  a.price <- p;
+  s.levels.(i) <- a;
+  s.prices <- s.prices + 1;
+  a
+
+let[@zero_alloc] resized t ~side ~price ~by =
+  check_report t price;
+  if by <> 0 then begin
+    let s = own t side and p = priority side price in
+    let i = lower s p in
+    let a =
+      if i < s.prices && s.levels.(i).price = p then s.levels.(i)
+      else if by < 0 then invalid_arg "Hindsight: negative size"
+      else insert s i p
+    in
+    let last = a.n - 1 in
+    let lots = if last < 0 then by else a.values.(last) + by in
+    (* Adding to a nonnegative size also goes negative on overflow. *)
+    if lots < 0 then invalid_arg "Hindsight: size out of range";
+    if last >= 0 && a.keys.(last) = t.count then a.values.(last) <- lots
+    else (reserve a; append a t.count lots)
+  end
+
+let[@inline] has_reports s = s.reports > (if s.rows = 0 then 0 else s.ends.(s.rows - 1))
 
 let[@inline] changed a p = a.n = 0 || a.values.(a.n - 1) <> p
 
 let[@zero_alloc] prepare s p =
   if changed s.touch p then reserve s.touch;
-  if s.pending <> max_int && s.rows = Array.length s.events then begin
+  if has_reports s && s.rows = Array.length s.events then begin
     let size = Int.max 8 (2 * s.rows) in
-    let events = Grow.ints_keep s.events size ~fill:0 and tree = Grow.ints_keep s.tree (2 * size) ~fill:0 in
+    let events = Grow.ints_keep s.events size ~fill:0 and ends = Grow.ints_keep s.ends size ~fill:0
+    and tree = Grow.ints_keep s.tree (2 * size) ~fill:0 in
     s.events <- events;
+    s.ends <- ends;
     s.tree <- tree
   end
 
 let[@zero_alloc] close s event p =
   if changed s.touch p then append s.touch event p;
-  if s.pending <> max_int then begin
+  if has_reports s then begin
     s.events.(s.rows) <- event;
+    s.ends.(s.rows) <- s.reports;
     let pos = ref (2 * s.rows) and step = ref 1 in
     s.tree.(!pos) <- s.pending;
     s.rows <- s.rows + 1;
@@ -183,14 +270,15 @@ let[@zero_alloc] touch t ~bid ~ask =
   t.count <- t.count + 1;
   t.recording <- false
 
-(* Skip whole intervals that cannot fill. Only the two boundary paths
-   and the path to the first hit can require descending the tree. *)
+(* Call with start < hi. Skip the left child when it ends before
+   the search starts. Only the two boundary paths and the path to
+   the first hit can require descending the tree. *)
 let[@zero_alloc] rec first s start stop p lo hi =
-  if hi <= start || lo >= stop || (hi <= s.rows && s.tree.(lo + hi - 1) >= p) then stop
+  if lo >= stop || (hi <= s.rows && s.tree.(lo + hi - 1) >= p) then stop
   else if hi - lo = 1 then lo
   else
     let mid = (lo + hi) lsr 1 in
-    let i = first s start stop p lo mid in
+    let i = if start >= mid then stop else first s start stop p lo mid in
     if i < stop then i else first s start stop p mid hi
 
 let[@inline] touch_at s at =
@@ -213,19 +301,79 @@ let[@zero_alloc] best t ~at ~side =
   check_at t at;
   priority (match side with Buy -> Sell | Sell -> Buy) (touch_at (opposite t side) at)
 
-let[@zero_alloc] fill t ~at ~side ~price =
+let[@inline] check_query t at price =
   check_closed t;
   check_at t at;
-  check_price price;
+  check_price price
+
+let[@inline] shown a at =
+  let i = upper a.keys a.n at in
+  if i = 0 then 0 else a.values.(i - 1)
+
+let[@zero_alloc] size t ~at ~side ~price =
+  check_query t at price;
+  let s = own t side and p = priority side price in
+  let i = lower s p in
+  if i = s.prices || s.levels.(i).price <> p then 0 else shown s.levels.(i) at
+
+let[@zero_alloc] next t ~at ~side ~price =
+  check_query t at price;
+  let s = own t side in
+  let i = ref (lower s (priority side price) - 1) in
+  while !i >= 0 && shown s.levels.(!i) at = 0 do decr i done;
+  priority side (if !i < 0 then min_int else s.levels.(!i).price)
+
+let[@zero_alloc] volume s at event p =
+  let row = upper s.events s.rows event - 1 in
+  if row < 0 || s.events.(row) <> event then 0
+  else begin
+    let start = if row = 0 then 0 else s.ends.(row - 1) and sum = ref 0 in
+    for i = start to s.ends.(row) - 1 do
+      let key = s.thresholds.(i) and lots = s.lots.(i) in
+      if (p > key && lots > 0) || (p = key && at < s.births.(i)) then
+        sum := !sum + Int.min (abs lots) (max_int - !sum)
+    done;
+    !sum
+  end
+
+let[@zero_alloc] fill_lots t ~at ~event ~side ~price =
+  check_query t at price;
+  if event <= at || event >= t.count then invalid_arg "Hindsight.fill_lots";
+  volume (own t side) at event (priority side price)
+
+let[@inline] by_reach s p after by_queue =
+  let start = upper s.events s.rows after in
+  let j = if start = s.rows then s.rows else first s start s.rows p 0 (Array.length s.events) in
+  if j = s.rows then by_queue else Int.min by_queue s.events.(j)
+
+let[@zero_alloc] fill_after t ~at ~after ~side ~price =
+  check_query t at price;
+  if after < at || after >= t.count then invalid_arg "Hindsight.fill_after";
+  let s = own t side and p = priority side price in
+  let a = queue s p in
+  let i = ref (Int.max (upper a.keys a.n at) (upper a.values a.n after)) in
+  (* Out of order, the running maximum may belong to a previous event.
+     A strict reach is always good, even in a broken queue. *)
+  let reach = by_reach s p after never in
+  while !i < a.n && a.values.(!i) < reach && not s.ordered && volume s at a.values.(!i) p = 0 do
+    incr i
+  done;
+  if !i = a.n then reach else Int.min reach a.values.(!i)
+
+(* For the first fill the first qualifying maximum is itself a witness.
+   It must be later than placement since birth never exceeds execution. *)
+let[@zero_alloc] fill t ~at ~side ~price =
+  check_query t at price;
   let s = own t side and p = priority side price in
   if p >= touch_at s at then marketable
   else begin
     let a = queue s p in
-    let i = upper a.keys a.n at in
-    let by_queue = if i = a.n then never else a.values.(i) in
-    let start = upper s.events s.rows at in
-    let j = first s start s.rows p 0 (Array.length s.events) in
-    if j = s.rows then by_queue else Int.min by_queue s.events.(j)
+    let by_queue =
+      if a.n = 0 || a.keys.(a.n - 1) <= at then never
+      else if at < a.keys.(0) then a.values.(0)
+      else a.values.(upper a.keys a.n at)
+    in
+    by_reach s p at by_queue
   end
 
 (* Work backwards across columns. Within a column start with the most

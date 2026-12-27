@@ -15,6 +15,8 @@
       let h = Hindsight.create () in
       let m = Fill_map.create ~horizon:10. h in
       ignore (Hindsight.begin_event h);
+      Hindsight.resized h ~side:Buy ~price:100 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1;
       Hindsight.touch h ~bid:100 ~ask:101;
       Fill_map.append m ~time:0. ~bid:100 ~ask:101;
       assert (Fill_map.mid m 0 = 100.5)

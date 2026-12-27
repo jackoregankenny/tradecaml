@@ -52,7 +52,14 @@ let replay () =
   let r = Blind.Recorder.create h in
   let see time signal =
     ignore (Hindsight.begin_event h);
-    if time = 2 then Hindsight.rested h ~side:Sell ~price:101;
+    if time = 0 then begin
+      Hindsight.resized h ~side:Buy ~price:95 ~by:1;
+      Hindsight.resized h ~side:Sell ~price:110 ~by:1
+    end;
+    if time = 2 then begin
+      Hindsight.rested h ~side:Sell ~price:101 ~lots:1;
+      Hindsight.resized h ~side:Sell ~price:101 ~by:1
+    end;
     Hindsight.touch h ~bid:95 ~ask:(if time = 2 then 101 else 110);
     Blind.Recorder.see r ~time signal
   in
