@@ -532,10 +532,15 @@ let[@zero_alloc] reduce t w event l =
     send t w event i l.tick o.total
   done
 
-(* Each order can move to only one price. Once a price has enough, all
-   subsequent moves go to worse prices or cancel outright. *)
+(* The best level from [j] on that still needs [lots], or [w.count]. *)
+let[@zero_alloc] rec needing w lots j =
+  if j = w.count || w.levels.(j).target - w.levels.(j).lots >= lots then j else needing w lots (j + 1)
+
+(* Each order can move to only one price, and moves whole if any price has
+   use for all of it. Cutting it to fit the first would mean a new order for
+   the rest, so a ladder following the market would crumble. *)
 let[@zero_alloc] move t w event =
-  let dest = ref 0 in
+  let first = ref 0 in
   for j = 0 to w.count - 1 do
     let l = w.levels.(j) in
     if l.target = 0 then begin
@@ -543,11 +548,14 @@ let[@zero_alloc] move t w event =
         let i = l.oldest in
         let o = w.orders.(i) in
         unwant w l o;
-        while !dest < w.count && w.levels.(!dest).lots >= w.levels.(!dest).target do incr dest done;
-        if !dest = w.count then o.total <- o.filled
+        first := needing w 1 !first;
+        let left = o.total - o.filled in
+        let whole = needing w left !first in
+        let dest = if whole < w.count then whole else !first in
+        if dest = w.count then o.total <- o.filled
         else begin
-          let to_ = w.levels.(!dest) in
-          let keep = Int.min (to_.target - to_.lots) (o.total - o.filled) in
+          let to_ = w.levels.(dest) in
+          let keep = Int.min (to_.target - to_.lots) left in
           want w to_ i o keep;
           o.total <- o.filled + keep
         end;

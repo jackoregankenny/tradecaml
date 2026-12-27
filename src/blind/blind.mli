@@ -247,12 +247,12 @@ val ladder :
     even in the same breath as a move.
 
     A ladder does the same at each price it still wants. Orders at the prices it
-    no longer wants move to those that need more, each to one price, dropping
-    any lots that price has no use for. The best prices and the oldest orders go
-    first, and orders left over are cancelled. So when a ladder steps down a
-    tick, only the order at the top moves, to the bottom. On each side the
-    messages that make orders smaller go first, then moves and cancels, then new
-    orders.
+    no longer wants move to those that need more. Each goes to the best price
+    with use for all its lots or, if there is none, to the best that needs any,
+    dropping the rest. The best prices and the oldest orders go first, and orders
+    left over are cancelled. So when a ladder steps down a tick, only the order
+    at the top moves, to the bottom. On each side the messages that make orders
+    smaller go first, then moves and cancels, then new orders.
 
     {b Too late is too late.} A message can only change what is left of its
     order when it arrives. Ask to keep 2 lots of 5, and if 3 trade first,
