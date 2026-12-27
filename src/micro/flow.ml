@@ -1,3 +1,5 @@
+open Pure
+
 (* One forward merge of bucket starts and trades. [seen] is the first
    unconsumed trade. [row] is the last bucket reached, -1 before the
    first. Rows through [row] are initialised in all output columns.
@@ -29,7 +31,7 @@ let create ?anchor buckets =
   (match anchor with
    | Some a when not (Float.is_finite a) -> invalid_arg "Flow: non-finite anchor"
    | _ -> ());
-  { buckets; anchor = Option.value anchor ~default:Float.neg_infinity;
+  { buckets; anchor = (match anchor with Some a -> a | None -> Float.neg_infinity);
     buy = Column.create (); sell = Column.create (); inferred = Column.create (); cvd = Column.create ();
     len = 0; seen = 0; origin = 0; row = -1; up = true }
 

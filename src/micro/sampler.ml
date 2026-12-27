@@ -1,3 +1,5 @@
+open Pure
+
 (* All columns have [len] rows. Only the last can change. Its integral
    and valid duration run through [now], from which [last] holds. Bucket
    numbers are integer-valued floats: a 100 ms epoch index exceeds a

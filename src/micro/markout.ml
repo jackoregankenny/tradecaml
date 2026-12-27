@@ -1,3 +1,5 @@
+open Pure
+
 (* Per horizon, targets are ordered. Rows [0, fixed) have a final result
    in [values]. Rows [fixed, reached) target exactly the latest mid time.
    Another mid there can reprice all of them. Keep their sums relative to

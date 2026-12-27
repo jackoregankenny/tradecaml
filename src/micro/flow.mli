@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Signed volume by time bucket. Times are Unix seconds, all volumes in
     trade size units. An interval includes its start and excludes the next.
 

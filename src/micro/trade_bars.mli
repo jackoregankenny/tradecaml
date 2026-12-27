@@ -1,3 +1,5 @@
+@@ portable
+
 (** Activity bars. Time is the first print's Unix timestamp, which can
     repeat across bars. Use the row index as the key.
 

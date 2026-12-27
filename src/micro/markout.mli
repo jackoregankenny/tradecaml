@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Signed mid move in price units after each fill. A buy earns [mid - price],
     a sell [price - mid]. Unknown sides keep their row but have no markout
     and never count. Times are finite nondecreasing Unix seconds, separately
