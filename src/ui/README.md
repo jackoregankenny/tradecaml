@@ -116,11 +116,23 @@ let () =
     Hindsight.touch h ~bid ~ask;
     Fill_map.append m ~time ~bid ~ask
   in
+  let rest side price =
+    Hindsight.rested h ~side ~price ~lots:1;
+    Hindsight.resized h ~side ~price ~by:1
+  in
+  let trade side price born =
+    Hindsight.executed h ~side ~price ~born ~lots:1;
+    Hindsight.resized h ~side ~price ~by:(-1)
+  in
   let bid = Hindsight.begin_event h in
+  rest Buy 99;
+  rest Buy 100;
+  rest Sell 101;
+  rest Sell 102;
   close 0. 100 101;
   let ask = Hindsight.begin_event h in
-  Hindsight.executed h ~side:Buy ~price:100 ~born:bid;
-  Hindsight.rested h ~side:Sell ~price:100;
+  trade Buy 100 bid;
+  rest Sell 100;
   close 4. 99 100;
   let dst = [| 0 |] in
   let draw () =
@@ -129,9 +141,9 @@ let () =
   draw ();
   assert (dst.(0) = Fill_map.pending);
   ignore (Hindsight.begin_event h);
-  Hindsight.executed h ~side:Sell ~price:100 ~born:ask;
-  Hindsight.executed h ~side:Sell ~price:101 ~born:bid;
-  Hindsight.rested h ~side:Buy ~price:101;
+  trade Sell 100 ask;
+  trade Sell 101 bid;
+  rest Buy 101;
   close 14. 101 102;
   draw ();
   assert (dst.(0) = 3);

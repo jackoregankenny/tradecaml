@@ -59,11 +59,12 @@ point in the picture is an order: a buy below the market, a sell above it. The
 colour compares the price it got with the market ten seconds later: green is
 ahead, red is behind.
 
-It keeps up with the market as the day happens, at 87 ns an event, and works
-out the colours for a million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
-to. On a real Nasdaq day, its answers for 120,000 random orders in six busy stocks
-[all matched](src/hindsight/README.md#on-real-orders) following each one message
-by message.
+You can also read the displayed sizes after any event and follow an order
+through partial fills. The model assumes nobody reacts to it and the
+recorded market still trades the same volume. On a real Nasdaq day, its
+answers for 120,000 random orders in six busy stocks
+[all matched](src/hindsight/README.md#on-real-orders) following each one
+message by message.
 
 [Try it live](https://jackoregankenny.github.io/tradecaml/hindsight.html) with a
 simulated market, and point at any order to see its life.
@@ -122,7 +123,7 @@ to cheat.
 |---|---|---|
 | A matching engine | [`lob`](src/lob/README.md) | Price-time priority; limit, market, IOC and FOK orders; cancel and amend |
 | A live market connection | [`md`](src/md/README.md) | A depth book, an order-by-order book and a trade tape, gap detection and recovery, reconnection with backoff |
-| To know where to rest an order | [`hindsight`](src/hindsight/README.md) | When any order you could have placed would have filled, and what the price did next |
+| To know where to rest an order | [`hindsight`](src/hindsight/README.md) | Past books, first fills and how many lots each event could trade |
 | To test a strategy | [`blind`](src/blind/README.md) | Replays a day with true queue positions and reaction times, and a compiler that refuses strategies that look ahead |
 | Every core you have | [`cores`](src/cores/README.md) | A parallel `map` that can't share mutable data by accident |
 | Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
@@ -185,8 +186,8 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | | Time | Benchmark |
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
-| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 97 ns | `itch_bench` |
-| Recording a market event for Hindsight | 87 ns | `hindsight_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
+| Recording a market event with fills and displayed sizes | 187 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 0.9 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
