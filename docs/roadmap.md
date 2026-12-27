@@ -698,8 +698,8 @@ strategies the compiler stops from looking ahead, and sweeps on every core with
 [`cores`](../src/cores/README.md). Nobody in the recording reacts to the
 strategy, which replaying through `Lob` would not get right either. Whoever it
 trades ahead of keeps waiting, though, so it can't trade the same lots twice.
-Still to do: several quotes a side, timers, and an estimate of queue position
-for data without individual orders. The plan was:
+A strategy can work any number of prices a side. Still to do: timers, and an
+estimate of queue position for data without individual orders. The plan was:
 
 - A discrete-event loop over an int-keyed binary heap: market events from
   `feed`, the strategy's own orders after a latency model, timers.

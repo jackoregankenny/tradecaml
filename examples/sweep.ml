@@ -9,35 +9,35 @@ type seen = { bid : int; ask : int; bid_size : int; ask_size : int }
 
 let closed = { bid = Blind.no_bid; ask = Blind.no_ask; bid_size = 0; ask_size = 0 }
 
-type rule = { size : int; limit : int; back : int; thin : int; lean : int }
+type rule = { levels : int; size : int; limit : int; back : int; thin : int; lean : int }
 
-(* Rest [size] shares [back] cents behind the best prices, never holding more
-   than [limit] times that either way. A queue much shorter than the one
-   opposite is about to go, so stay out of those under [thin] percent of it, or
-   more by [lean] for each [size] held. *)
-let maker { size; limit; back; thin; lean } =
+(* Rest [size] shares at each of [levels] prices a cent apart, the first [back]
+   cents behind the best, never holding more than [limit] times that either way.
+   A queue much shorter than the one opposite is about to go, so stay out while
+   the best is under [thin] percent of it, or more by [lean] for each [size]
+   held. *)
+let maker { levels; size; limit; back; thin; lean } =
   let open Pure in
-  Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    let open Blind.Past in
-    let { bid; ask; bid_size; ask_size } = seen past in
-    let held = position past / size and limit = limit * size in
+  Blind.ladder ~start:(fun () -> ()) (fun () past quotes ->
+    let { bid; ask; bid_size; ask_size } = Blind.Past.seen past in
+    let held = Blind.Past.position past / size in
     let thick queue other held = queue > 0 && 100 * queue >= (thin + (lean * held)) * other in
-    (* A cancelled order can still trade until the cancel arrives, and
-       [can_buy] counts it. *)
-    #{ bid = bid - back;
-       bid_size = (if thick bid_size ask_size held then Int.min size (can_buy past ~limit) else 0);
-       ask = ask + back;
-       ask_size = (if thick ask_size bid_size (-held) then Int.min size (can_sell past ~limit) else 0) })
+    Blind.Quotes.limit quotes (limit * size);
+    for i = back to back + levels - 1 do
+      if thick bid_size ask_size held then Blind.Quotes.bid quotes ~price:(bid - i) ~lots:size;
+      if thick ask_size bid_size (-held) then Blind.Quotes.ask quotes ~price:(ask + i) ~lots:size
+    done)
 
 let rules =
   let ( let* ) xs f = List.concat_map f xs in
   Array.of_list
-    (let* size = [ 100; 1_000 ] in
+    (let* levels = [ 1; 3 ] in
+     let* size = [ 100; 1_000 ] in
      let* limit = [ 1; 3; 10 ] in
      let* back = [ 0; 1; 2 ] in
      let* lean = [ 0; 5; 20 ] in
      let* thin = [ 0; 20; 60; 100; 200 ] in
-     [ { size; limit; back; thin; lean } ])
+     [ { levels; size; limit; back; thin; lean } ])
 
 let minute = 60_000_000_000
 let clock h m = ((h * 60) + m) * minute
@@ -105,8 +105,8 @@ let study name recorder =
         Printf.printf "      %-9s %+9.2f dollars, %+9.2f before fees, %d shares in %d trades\n%!" part
           (profit r /. 100.) (float_of_int (Blind.Result.worth r) /. 100.) (r.bought + r.sold) r.trades
       in
-      Printf.printf "      chosen: size %d, limit %d, back %d, thin %d, lean %d\n"
-        rule.size rule.limit rule.back rule.thin rule.lean;
+      Printf.printf "      chosen: levels %d, size %d, limit %d, back %d, thin %d, lean %d\n"
+        rule.levels rule.size rule.limit rule.back rule.thin rule.lean;
       report "morning" chosen;
       report "afternoon" verdict
 
