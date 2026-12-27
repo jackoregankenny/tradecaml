@@ -82,6 +82,7 @@ let arrival_order () =
   assert (entries log = [1, Hindsight.Sell, 5, true; 1, Hindsight.Buy, 6, true])
 
 let () =
+  Boundaries.check ();
   arrival_order ();
   for seed = 1 to 500 do
     let events = generate seed in
