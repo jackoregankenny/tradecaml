@@ -109,10 +109,12 @@ let days_in_month y m =
   | 4 | 6 | 9 | 11 -> 30
   | _ -> 31
 
-let month_names =
-  [| "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" |]
+external get : ('a : value mod separable). 'a iarray -> int -> 'a @@ portable = "%array_safe_get"
 
-let weekday_names = [| "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" |]
+let month_names =
+  [: "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" :]
+
+let weekday_names = [: "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" :]
 
 (* ---- Time ticks ---- *)
 
@@ -124,13 +126,15 @@ type time_tick = {
   weight : int;  (* 0 time of day, 1 day, 2 month, 3 year *)
 }
 
+external length : ('a : value mod separable). 'a iarray -> int @@ portable = "%array_length"
+
 let candidates =
-  [| Seconds 1.; Seconds 2.; Seconds 5.; Seconds 10.; Seconds 15.; Seconds 30.;
+  [: Seconds 1.; Seconds 2.; Seconds 5.; Seconds 10.; Seconds 15.; Seconds 30.;
      Seconds 60.; Seconds 120.; Seconds 300.; Seconds 600.; Seconds 900.;
      Seconds 1800.; Seconds 3600.; Seconds 7200.; Seconds 10800.;
      Seconds 21600.; Seconds 43200.; Days 1; Days 2; Days 5; Days 10;
      Months 1; Months 2; Months 3; Months 6; Years 1; Years 2; Years 5;
-     Years 10; Years 25; Years 50; Years 100 |]
+     Years 10; Years 25; Years 50; Years 100 :]
 
 let approx_seconds = function
   | Seconds s -> s
@@ -140,9 +144,9 @@ let approx_seconds = function
 
 let choose_unit ~span ~px_per_sec ~min_px =
   let rec go i =
-    if i >= Array.length candidates - 1 then candidates.(i)
-    else if approx_seconds candidates.(i) >= span /. 10000.
-            && approx_seconds candidates.(i) *. px_per_sec >= min_px then candidates.(i)
+    if i >= length candidates - 1 then get candidates i
+    else if approx_seconds (get candidates i) >= span /. 10000.
+            && approx_seconds (get candidates i) *. px_per_sec >= min_px then get candidates i
     else go (i + 1)
   in
   go 0
@@ -154,7 +158,7 @@ let label_for ~unit_ t =
   let sod = int_of_float (t -. time_of_days dd) in
   let y, m, d = civil_of_days dd in
   if sod = 0 && d = 1 && m = 1 then { t; label = string_of_int y; weight = 3 }
-  else if sod = 0 && d = 1 then { t; label = month_names.(m - 1); weight = 2 }
+  else if sod = 0 && d = 1 then { t; label = get month_names (m - 1); weight = 2 }
   else if sod = 0 then { t; label = string_of_int d; weight = 1 }
   else
     let hh = sod / 3600 and mm = sod / 60 mod 60 and ss = sod mod 60 in
@@ -222,7 +226,7 @@ let label_at ~unit_ ~weight t =
   let y, m, d = civil_of_days dd in
   match weight with
   | 3 -> string_of_int y
-  | 2 -> month_names.(m - 1)
+  | 2 -> get month_names (m - 1)
   | 1 -> string_of_int d
   | _ ->
       let sod = int_of_float (t -. time_of_days dd) in
@@ -274,9 +278,9 @@ let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
 let format_time ~with_time t =
   let dd = days_of_time t in
   let y, m, d = civil_of_days dd in
-  let wd = weekday_names.(((dd mod 7) + 7 + 3) mod 7) in
+  let wd = get weekday_names (((dd mod 7) + 7 + 3) mod 7) in
   let date =
-    wd ^ " " ^ string_of_int d ^ " " ^ month_names.(m - 1) ^ " '" ^ pad2 (((y mod 100) + 100) mod 100)
+    wd ^ " " ^ string_of_int d ^ " " ^ get month_names (m - 1) ^ " '" ^ pad2 (((y mod 100) + 100) mod 100)
   in
   if not with_time then date
   else

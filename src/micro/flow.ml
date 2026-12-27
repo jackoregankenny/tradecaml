@@ -1,3 +1,5 @@
+open Pure
+
 (* One forward merge of bucket starts and trades. [seen] is the first
    unconsumed trade. [row] is the last bucket reached, -1 before the
    first. Rows through [row] are initialised in all output columns.
@@ -24,12 +26,12 @@ type t = {
 let create ?anchor buckets =
   (match buckets with
    | Fixed { start; step } ->
-     if not (Float.is_finite start && Float.is_finite step && step > 0.) then invalid_arg "Flow: invalid grid"
+     if not Float.(is_finite start && is_finite step && step > 0.) then invalid_arg "Flow: invalid grid"
    | Starts _ -> ());
   (match anchor with
    | Some a when not (Float.is_finite a) -> invalid_arg "Flow: non-finite anchor"
    | _ -> ());
-  { buckets; anchor = Option.value anchor ~default:Float.neg_infinity;
+  { buckets; anchor = (match anchor with Some a -> a | None -> Float.neg_infinity);
     buy = Column.create (); sell = Column.create (); inferred = Column.create (); cvd = Column.create ();
     len = 0; seen = 0; origin = 0; row = -1; up = true }
 
@@ -61,9 +63,9 @@ let[@zero_alloc] add t tape i =
   let time = Trades.time tape i and size = Trades.size tape i in
   if i > 0 then begin
     let price = Trades.price tape i and prev = Trades.price tape (i - 1) in
-    if price > prev then t.up <- true else if price < prev then t.up <- false
+    if Float.(price > prev) then t.up <- true else if Float.(price < prev) then t.up <- false
   end;
-  while t.row + 1 < t.len && start t (t.row + 1) <= time do advance t done;
+  while t.row + 1 < t.len && Float.(start t (t.row + 1) <= time) do advance t done;
   let row = t.row in
   if row >= 0 then begin
     let buy = match Trades.side tape i with
@@ -75,7 +77,7 @@ let[@zero_alloc] add t tape i =
     in
     let side = if buy then t.buy else t.sell in
     Column.set side row (Column.get side row +. size);
-    if time >= t.anchor then Column.set t.cvd row (cumulative t +. (if buy then size else -.size))
+    if Float.(time >= t.anchor) then Column.set t.cvd row (cumulative t +. (if buy then size else -.size))
   end
 
 (* Validate the new boundaries before writing anything, including the
@@ -85,7 +87,7 @@ let[@zero_alloc] check_grid t from length =
   let last = match t.buckets with Fixed _ -> length | Starts _ -> length - 1 in
   for i = from to last do
     let x = start t i in
-    if not (Float.is_finite x && (i = 0 || x > start t (i - 1))) then invalid_arg "Flow: invalid bucket starts"
+    if not (Float.is_finite x && (i = 0 || Float.(x > start t (i - 1)))) then invalid_arg "Flow: invalid bucket starts"
   done
 
 let[@zero_alloc] compute t tape ~length ~reset =
@@ -95,18 +97,18 @@ let[@zero_alloc] compute t tape ~length ~reset =
   (* A newly supplied bar may split the previously open last bar. *)
   let reset = reset || (match t.buckets with
     | Fixed _ -> false
-    | Starts _ -> length > t.len && t.seen > 0 && start t t.len <= Trades.time tape (t.seen - 1))
+    | Starts _ -> length > t.len && t.seen > 0 && Float.(start t t.len <= Trades.time tape (t.seen - 1)))
   in
   let from = if reset then 0 else t.seen in
   let stop = match t.buckets with Fixed _ -> start t length | Starts _ -> Float.infinity in
   let limit = ref from in
   let n = if length = 0 then 0 else Trades.length tape in
   if n > 0 && not (Float.is_finite (Trades.time tape (n - 1))) then invalid_arg "Flow: non-finite time";
-  while !limit < n && Trades.time tape !limit < stop do
+  while !limit < n && Float.(Trades.time tape !limit < stop) do
     let i = !limit in
     let size = Trades.size tape i in
     if not (Float.is_finite (Trades.time tape i) && Float.is_finite (Trades.price tape i)
-            && size >= 0. && Float.is_finite size) then invalid_arg "Flow: invalid trade";
+            && Float.(size >= 0. && is_finite size)) then invalid_arg "Flow: invalid trade";
     incr limit
   done;
   if reset then begin t.row <- -1; t.up <- true end;

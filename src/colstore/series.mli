@@ -1,3 +1,5 @@
+@@ portable
+
 (** Columnar time series with O(log n) range extrema.
 
     x values must be non-decreasing. A min/max pyramid over y is maintained
@@ -8,9 +10,10 @@ type t : mutable_data
 val create : unit -> t
 val of_arrays : Float.Array.t -> Float.Array.t -> t
 
-val indexed : unit -> t
+val indexed : unit -> t @@ nonportable
 (** A series whose x is its index: point [i] has x = [i]. Every indexed
-    series shares one x column, so they cost only their y values.
+    series shares one growing x column, so they cost only their y values.
+    Create and use indexed series on one domain.
     {!append} must then be given x = [length t]. *)
 
 val length : t -> int

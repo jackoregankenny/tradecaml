@@ -1,3 +1,5 @@
+open Pure
+
 (* Rolling-window and smoothing kernels over float columns.
 
    Each fills dst for [from, n). Window kernels warm-start at the first
@@ -76,7 +78,7 @@ let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
       let sum = ref (Float_u.to_float (centered_sum src i0 p (Float_u.of_float base))) in
       set dst i0 (base +. (!sum /. fp));
       next := i0 + 1;
-      while !next < n && !sum = !sum do
+      while !next < n && not (Float.is_nan !sum) do
         let i = !next in
         sum := !sum +. (get src i -. get src (i - p));
         set dst i (base +. (!sum /. fp));
@@ -121,7 +123,7 @@ let[@zero_alloc] wma ~src ~dst ~first ~p ~from ~n =
       done;
       set dst i0 (base +. (!w /. denom));
       next := i0 + 1;
-      while !next < n && !w = !w do
+      while !next < n && not (Float.is_nan !w) do
         let i = !next in
         let x = get src i -. base in
         w := !w -. !s +. (fp *. x);
@@ -152,7 +154,7 @@ let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
       done;
       set dst i0 (sqrt (!m2 /. fp));
       next := i0 + 1;
-      while !next < n && !m2 = !m2 do
+      while !next < n && not (Float.is_nan !m2) do
         let i = !next in
         let x_in = get src i -. base and x_out = get src (i - p) -. base in
         let old = !mean in
@@ -166,7 +168,7 @@ let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
   end
 
 (* Track the extreme's index; rescan the window only when it falls out. *)
-let[@inline] better ~max a b = a <> a || (if max then a >= b else a <= b)
+let[@inline] better ~max a b = Float.is_nan a || if max then Float.(a >= b) else Float.(a <= b)
 
 (* Index of the window's extreme ending at [i], latest on ties. *)
 let[@zero_alloc] scan ~max src i p =
@@ -212,6 +214,6 @@ let[@zero_alloc] cumsum ~src ~dst ~first ~from ~n =
   let i0 = blank dst ~start:(start first 0 n) ~from ~n in
   for i = i0 to n - 1 do
     let x = get src i in
-    let x = if x = x then x else 0. in
+    let x = if Float.is_nan x then 0. else x in
     set dst i (if i = first then x else get dst (i - 1) +. x)
   done

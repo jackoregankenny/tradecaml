@@ -2,7 +2,9 @@
    interpreter into a js_of_ocaml bundle and is slow per call; charts only
    need fixed-point decimals, digit grouping and zero padding. *)
 
-let pow10 = [| 1.; 10.; 100.; 1e3; 1e4; 1e5; 1e6; 1e7; 1e8; 1e9 |]
+external get : ('a : value mod separable). 'a iarray -> int -> 'a @@ portable = "%array_safe_get"
+
+let pow10 = [: 1.; 10.; 100.; 1e3; 1e4; 1e5; 1e6; 1e7; 1e8; 1e9 :]
 
 let zero_pad width n =
   let s = string_of_int n in
@@ -45,7 +47,7 @@ let fixed decimals v =
   else if Float.abs v = infinity then if v > 0. then "inf" else "-inf"
   else begin
     let d = Int.max 0 (Int.min 9 decimals) in
-    let p = pow10.(d) in
+    let p = get pow10 d in
     let a = Float.abs v in
     let r = Float.round (a *. p) in
     let ip, frac =

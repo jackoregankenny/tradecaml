@@ -1,3 +1,5 @@
+@@ portable
+
 (** Data feeds: where a chart gets its bars, by symbol and interval.
 
     A feed answers asynchronously, through callbacks: the bars before a

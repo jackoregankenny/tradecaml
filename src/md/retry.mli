@@ -1,3 +1,5 @@
+@@ portable
+
 (** Reconnect delays: exponential backoff with jitter and a cap.
 
     A pure function of the attempt number and a random number the caller

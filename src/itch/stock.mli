@@ -1,3 +1,5 @@
+@@ portable
+
 (** One stock's displayed orders, followed through the day's messages, and
     optionally a {!Hindsight} record of them.
 
@@ -59,7 +61,7 @@ val apply : t -> Decoder.t -> bool [@@zero_alloc]
     @raise Invalid_argument before changing anything if the message contradicts
     the book, as when the stream has a gap, if it gives a new order the number
     of an earlier one that was the highest when shown, or if [hindsight] is
-    full. *)
+    full or frozen. *)
 
 val events : t -> int [@@zero_alloc]
 

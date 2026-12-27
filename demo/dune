@@ -1,5 +1,5 @@
 (executables
- (modules (:standard \ hindsight hindsight_market))
+ (modules main gallery terminal binance)
  (names main gallery terminal)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
@@ -8,7 +8,8 @@
 
 (rule
  (alias demo)
- (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js)
+ (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js
+       blind.html blind.bc.js)
  (action (progn)))
 
 (library
@@ -22,3 +23,35 @@
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
  (libraries tradecaml tradecaml_web hindsight_market))
+
+(executable
+ (name read_errors)
+ (modules read_errors))
+
+(rule
+ (target blind_cases.ml)
+ (deps
+  (:errors ../test/blind_types/actual)
+  (:sources
+   ../test/blind_types/ahead.ml
+   ../test/blind_types/live_book.ml
+   ../test/blind_types/remembered.ml
+   ../test/blind_types/save_past.ml
+   ../test/blind_types/random_bid.ml
+   ../test/blind_types/nested_run.ml
+   ../test/blind_types/twice.ml))
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:read_errors.exe} %{errors} %{sources}))))
+
+(library
+ (name blind_market)
+ (modules blind_market)
+ (libraries tradecaml hindsight_market))
+
+(executable
+ (name blind)
+ (modules blind blind_cases blind_plot)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web blind_market))

@@ -1,3 +1,5 @@
+@@ portable
+
 (** Fuzzy matching for palettes and symbol search.
 
     {b The rule.} A query matches a candidate when its characters appear in

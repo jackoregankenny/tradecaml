@@ -1,3 +1,5 @@
+@@ portable
+
 (** Key bindings: chords, sequences, scopes, and the user's overrides.
 
     Headless. The caller turns its own key events (a DOM [KeyboardEvent], a

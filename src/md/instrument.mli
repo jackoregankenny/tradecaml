@@ -1,3 +1,5 @@
+@@ portable
+
 (** What a price and a size mean: the bridge between the float prices of
     charts and feeds and the integer ticks and lots of {!Depth} and [Lob].
 

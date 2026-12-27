@@ -60,7 +60,24 @@ let columns bits =
     done
   done
 
+(* Whatever used the memory before. *)
+let unwritten () =
+  for round = 1 to 50 do
+    let c = Column.create ~bits:5 () in
+    Column.reserve c 320;
+    for i = 0 to 319 do
+      assert (Float.equal (Column.get c i) 0.);
+      Column.set c i (float round)
+    done;
+    let a = Grow.floats 40 in
+    assert (Float.Array.for_all (Float.equal 0.) a);
+    Float.Array.fill a 0 40 (float round);
+    assert (Float.equal (Float.Array.get (Grow.floats_keep a 40 60) 59) 0.);
+    if round mod 10 = 0 then Gc.full_major ()
+  done
+
 let () =
+  unwritten ();
   Random.init 1382;
   List.iter columns [0; 1; 3; 4; 5; 12];
   let c = Column.create ~bits:0 () in

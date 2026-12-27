@@ -1,3 +1,5 @@
+@@ portable
+
 (** Candle and volume geometry with level of detail.
 
     Bar [i] is drawn at x = [i], so a {!View.t} for candles is in bar units.

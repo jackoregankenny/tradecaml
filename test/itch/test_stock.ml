@@ -277,7 +277,12 @@ let () =
   let used = Hindsight.create () in
   ignore (Hindsight.begin_event used : int);
   Hindsight.touch used ~bid:min_int ~ask:max_int;
-  assert (invalid (fun () -> Itch.Stock.create ~hindsight:used ()))
+  assert (invalid (fun () -> Itch.Stock.create ~hindsight:used ()));
+  let finished = Hindsight.create () in
+  let s = Itch.Stock.create ~hindsight:finished () in
+  Hindsight.freeze finished;
+  assert (invalid (fun () -> Itch.Stock.apply s (decode (add 1 "B" 1 100))));
+  assert (Itch.Stock.events s = 0 && Md.Orders.count (Itch.Stock.book s) = 0)
 
 let () =
   for seed = 1 to 400 do check seed done;

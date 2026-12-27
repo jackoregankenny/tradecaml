@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Displayed orders for one instrument. Ids and caller-supplied [born]
     tags are arbitrary ints (32 bits in the browser). Prices are ticks
     within ±(max_int lsr 2). Quantities are positive lots, up to max_int

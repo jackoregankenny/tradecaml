@@ -1,3 +1,5 @@
+@@ portable
+
 (** Nasdaq TotalView-ITCH 5.0 daily files. Native only, requires 63-bit
     ints. All operations are O(1). Only [create] allocates.
 

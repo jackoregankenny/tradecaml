@@ -14,11 +14,11 @@ type anchor = { mutable time : float; mutable price : float }
 
 type t = { kind : kind; a : anchor; b : anchor; id : int }
 
-let ids = ref 0
+let ids = Atomic.make 0
 
 let create kind ~time ~price =
-  incr ids;
-  { kind; a = { time; price }; b = { time; price }; id = !ids }
+  let id = Atomic.fetch_and_add ids 1 + 1 in
+  { kind; a = { time; price }; b = { time; price }; id }
 
 let anchors = function Hline | Vline -> 1 | Trend | Ray | Rect | Fib -> 2
 

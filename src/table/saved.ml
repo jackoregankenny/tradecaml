@@ -102,7 +102,7 @@ type parsed = {
   filters : (int * Schema.pred) list;
 }
 
-let empty = { columns = []; search = ""; sort = []; groups = []; aggs = []; filters = [] }
+let empty () = { columns = []; search = ""; sort = []; groups = []; aggs = []; filters = [] }
 
 let dir_of = function "asc" -> Some Schema.Asc | "desc" -> Some Schema.Desc | _ -> None
 let with_column v c words = Option.map (fun x -> { v with columns = x :: v.columns }) (column_of c words)
@@ -135,7 +135,7 @@ let parse cols s =
   let col n = Seq.find (fun c -> String.equal cols.(c).Schema.name n) (Seq.init (Array.length cols) Fun.id) in
   let lines = List.map (fun l -> List.map unescape (String.split_on_char '\t' l)) (String.split_on_char '\n' s) in
   match lines with
-  | [ "view"; "1" ] :: rest -> List.fold_left (read cols col) empty rest
+  | [ "view"; "1" ] :: rest -> List.fold_left (read cols col) (empty ()) rest
   | _ -> invalid_arg "Saved.restore: not a version 1 view"
 
 let apply_layout l columns =
