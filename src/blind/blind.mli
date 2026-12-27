@@ -4,10 +4,10 @@
     a recorded day.
 
     A strategy is a function from the past to a quote: the bid and the ask
-    it wants working now, and how many lots of each. {!run} plays the day to it
-    one event at a time and trades its orders by {!Hindsight}'s rules. Each
-    keeps its true place in the queue, and trades no more than what
-    reached it there.
+    it wants working now, and how many lots of each. A {!ladder} asks for
+    several prices a side. {!run} plays the day to it one event at a time and
+    trades its orders by {!Hindsight}'s rules. Each keeps its true place in the
+    queue, and trades no more than what reached it there.
 
     A backtest lies when the strategy knows something it could not have
     known. Types close the usual ways in:
@@ -138,14 +138,19 @@ module Past : sig @@ stateless
 
   val bid : 'e t @ local -> int [@@zero_alloc]
   (** The bid last asked for, or {!no_bid} if nothing is left of it. It may not
-      have reached the exchange yet. *)
+      have reached the exchange yet. Of several, the best with any left. *)
 
   val bid_size : 'e t @ local -> int [@@zero_alloc]
   (** What is left of it: the lots asked for, less those traded since and those
-      refused. *)
+      refused. Of several, all of them together. *)
 
   val ask : 'e t @ local -> int [@@zero_alloc]
   val ask_size : 'e t @ local -> int [@@zero_alloc]
+
+  val bid_at : 'e t @ local -> price:int -> int [@@zero_alloc]
+  (** What is left of the bid at one price. O(k) for [k] prices wanted. *)
+
+  val ask_at : 'e t @ local -> price:int -> int [@@zero_alloc]
 
   val can_buy : 'e t @ local -> limit:int -> int [@@zero_alloc]
   (** The largest [bid_size] that can't take the position above [limit],
@@ -153,7 +158,10 @@ module Past : sig @@ stateless
       reducing or cancelling them arrives, so this counts them. If the orders
       already sent could pass [limit], how far below zero says by how much.
       A strategy that never bids for more than this never holds more than
-      [limit], whatever its delay. [max_int] is no limit. *)
+      [limit], whatever its delay. [max_int] is no limit.
+
+      This is for one price. Lots a ladder takes off one price can still trade
+      after it has added others elsewhere, so it needs {!Quotes.limit}. *)
 
   val can_sell : 'e t @ local -> limit:int -> int [@@zero_alloc]
   (** The same for the ask, and a position below [-limit]. *)
@@ -171,6 +179,50 @@ val strategy :
     [step state past] after every event for the quote it now wants.
     The state may be mutable. Open {!Pure} so that arithmetic counts as
     stateless. *)
+
+(** What a ladder wants working now, empty at the start of each step. *)
+module Quotes : sig @@ stateless
+  type t
+
+  val bid : t @ local -> price:int -> lots:int -> unit [@@zero_alloc]
+  (** Want this many lots bid at [price], on top of any already asked for there
+      in this step. Nothing happens if [lots] is 0 or less, or [price] is
+      {!no_bid} or {!no_ask}.
+      @raise Invalid_argument if the side's lots no longer fit an [int]. *)
+
+  val ask : t @ local -> price:int -> lots:int -> unit [@@zero_alloc]
+
+  val limit : t @ local -> int -> unit [@@zero_alloc]
+  (** Never let the position pass this many lots either way, whatever trades in
+      the meantime. New orders are cut to what is certain to fit, the best
+      prices served first. Lots already sent count until they trade or their
+      cancel arrives, so what was cut can be asked for again later. With 0 only
+      orders that close the position are sent. It lasts for this step, and the
+      last one given counts.
+      @raise Invalid_argument if negative. *)
+end
+
+val ladder :
+  ('e : immutable_data) 's.
+  start:(unit -> 's) @ stateless
+  -> ('s -> 'e Past.t @ local -> Quotes.t @ local -> unit) @ stateless
+  -> 'e strategy
+  @@ stateless
+(** Like {!strategy}, at any number of prices. Each step says everything it
+    wants working, and what it leaves out is cancelled:
+    {[
+      (* [lots] at each of the best [levels] prices. As the market moves, the
+         orders it moves towards have been queueing all along. *)
+      let layers ~levels ~lots ~limit =
+        Blind.ladder ~start:(fun () -> ()) (fun () past quotes ->
+          let { bid; ask } = Blind.Past.seen past in
+          Blind.Quotes.limit quotes limit;
+          if bid > Blind.no_bid && ask < Blind.no_ask then
+            for i = 0 to levels - 1 do
+              Blind.Quotes.bid quotes ~price:(bid - i) ~lots;
+              Blind.Quotes.ask quotes ~price:(ask + i) ~lots
+            done)
+    ]} *)
 
 (** {2 Running}
 
@@ -193,6 +245,14 @@ val strategy :
     So a strategy that always asks for 500 lots tops up behind whatever is
     left each time some trade. The lots that join are a new order each time,
     even in the same breath as a move.
+
+    A ladder does the same at each price it still wants. Orders at the prices it
+    no longer wants move to those that need more, each to one price, dropping
+    any lots that price has no use for. The best prices and the oldest orders go
+    first, and orders left over are cancelled. So when a ladder steps down a
+    tick, only the order at the top moves, to the bottom. On each side the
+    messages that make orders smaller go first, then moves and cancels, then new
+    orders.
 
     {b Too late is too late.} A message can only change what is left of its
     order when it arrives. Ask to keep 2 lots of 5, and if 3 trade first,
@@ -225,11 +285,18 @@ val strategy :
       don't close its position, even if they are reported as
       {!Hindsight.rested} again when a halt ends. The count is what it has
       had, or the fewest shown there since if that is less.
-    - {e Lots still waiting.} When an order of its own trades, somebody behind
-      it who traded in the record is still waiting here. When they trade in
-      turn, somebody else is. The lots that reach an order go first to all of
-      these who were there before it. They give up once the price shows
-      nothing, unless they are ahead of an order of its own that still waits.
+    - {e Lots still waiting.} When an order of its own trades lots that went to
+      somebody behind it in the record, they are still waiting here. When they
+      trade in turn, somebody else is. They and the strategy's orders stand in
+      one queue, best price first and then whoever was there before, and the
+      lots that reach an order go first to everyone waiting ahead of it. So
+      what a ladder trades at one price comes out of what reaches the next.
+
+      People are counted at the last price their event traded at, and forgotten
+      once that price shows nothing. An order arriving starts behind everyone
+      counted at its price or a better one, or behind everyone ahead of the
+      order of its own just before it, if they are more. It stays behind them
+      even once they are forgotten. If it leaves, they are counted at its price.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
@@ -312,9 +379,11 @@ end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
 (** Starts flat, with no orders. O(1) for an event that changes nothing.
-    Otherwise about O(log n) for each message, and for each order at the price
-    when lots reach it, plus the prices an arriving order walks through. Clears [log], then adds each trade
-    as it happens, so if the strategy raises it holds those until then.
+    Otherwise about O(log n) for each message, and for each order on a side
+    when lots reach any of them, plus the prices between an arriving order and
+    the best ones. A ladder adds O(k) to every event for its [k] prices. Clears
+    [log], then adds each trade as it happens, so if the strategy raises it
+    holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
