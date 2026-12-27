@@ -1,0 +1,13 @@
+(executable
+ (name check)
+ (modes native js)
+ (libraries tradecaml.working))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:check.exe})))
+
+(rule
+ (alias js)
+ (deps check.bc.js)
+ (action (run node check.bc.js)))
