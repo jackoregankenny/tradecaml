@@ -61,7 +61,9 @@ let trial ~ladder seed =
         List.iter (fun (s, bound) -> bound := max n (risk s)) bounds
       in
       let enqueue q m = Queue.add (!now + draw 7, m) q in
-      let last = Hashtbl.create 32 in
+      (* What was last asked of each order. After a refusal, only the answers to
+         the rest say where it will be. *)
+      let last = Hashtbl.create 32 and refused = Hashtbl.create 32 in
       let send protected =
         check ();
         while unsent w > 0 do
@@ -77,6 +79,7 @@ let trial ~ladder seed =
       let ladder_order levels =
         let protected = List.filter (fun id ->
             let s = Working.side id in
+            if unanswered w id = 0 then Hashtbl.remove refused id;
             let p, q =
               if unanswered w id = 0 then price w id, left w id
               else let p, n = Hashtbl.find last id in p, n - traded w id
@@ -84,7 +87,7 @@ let trial ~ladder seed =
             let requested = List.fold_left (fun a (d, r, n) ->
                 if d = s && p = r then a + n else a) 0 levels in
             (* A lower limit can force a cut despite an unchanged request. *)
-            q > 0 && requested >= wanted_at w s ~price:p &&
+            not (Hashtbl.mem refused id) && q > 0 && requested >= wanted_at w s ~price:p &&
             signed s (position w) + could w s <= !limit) (live_ids w) in
         List.iter (fun (s, price, lots) ->
             note "want %s %d %d" (side s) price lots;
@@ -117,11 +120,15 @@ let trial ~ladder seed =
       let random_side () = if draw 2 = 0 then Buy else Sell in
       let tick s = 10 - signed s (1 + draw 3) in
       let pick xs = List.nth xs (draw (List.length xs)) in
+      let levels = ref [] in
       let strategy () =
         if seed mod 2 = 0 && draw 6 = 0 then set_limit (draw 17);
-        if ladder then
-          ladder_order (List.init (1 + draw 8) (fun _ ->
-              let s = random_side () in s, tick s, 1 + draw 7))
+        if ladder then begin
+          if draw 3 = 0 then
+            levels := List.init (1 + draw 8) (fun _ ->
+                let s = random_side () in s, tick s, 1 + draw 7);
+          ladder_order !levels
+        end
         else
           let ids = live_ids w in
           if ids = [] || draw 3 = 0 then
@@ -134,7 +141,10 @@ let trial ~ladder seed =
       let deliver = function
         | X.Accepted (id, price, left) ->
             note "accepted %d %d %d" id price left; accepted w id ~price ~left
-        | X.Rejected id -> note "rejected %d" id; rejected w id
+        | X.Rejected id ->
+            note "rejected %d" id;
+            Hashtbl.replace refused id ();
+            rejected w id
         | X.Filled (id, price, lots) ->
             note "filled %d %d %d" id price lots; filled w id ~price ~lots
         | X.Dropped (id, lots) -> note "dropped %d %d" id lots; dropped w id ~lots

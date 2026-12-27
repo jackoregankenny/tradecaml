@@ -538,6 +538,12 @@ let finish b =
   b.best_request <- b.none;
   b.requested <- 0
 
+let[@zero_alloc] discard t =
+  prepare t.bids;
+  prepare t.asks;
+  finish t.bids;
+  finish t.asks
+
 let clamped a b =
   let sum = a + b in
   if (a lxor sum) land (b lxor sum) >= 0 then sum else if a < 0 then min_int else max_int

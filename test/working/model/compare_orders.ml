@@ -166,6 +166,7 @@ let trial seed =
       and want s price lots =
         call (Printf.sprintf "want %s %d %d" (side s) price lots)
           (fun n -> N.want n s ~price ~lots) (fun t -> want t.w s ~price ~lots)
+      and discard () = call "discard" (fun n -> N.discard n) (fun t -> discard t.w)
       and update limit =
         call (Printf.sprintf "update %d" limit)
           (fun n -> N.update n ~limit) (fun t -> update t.w ~limit)
@@ -194,14 +195,22 @@ let trial seed =
       if anchor then begin place Buy (-3) 2; take (); accepted 0 2 end;
       let random_price () = match draw 25 with 0 -> min_int | 1 -> max_int | _ -> draw 7 - 3 in
       let random_lots () = draw 9 - 1 in
+      (* Working takes a shortcut when a ladder is the same as the last one, so
+         ask for the same again more often than not. *)
+      let levels = ref [] and limit = ref no_limit in
       let quote () =
-        for _ = 1 to draw 8 do
-          let s = if draw 2 = 0 then Buy else Sell in
-          let price = if draw 12 = 0 then random_price ()
-            else if s = Buy then - draw 3 else 1 + draw 3 in
-          want s price (random_lots ())
-        done;
-        update (match draw 12 with 0 -> -2 | 1 | 2 | 3 -> -1 | _ -> draw 12)
+        if draw 5 < 2 then
+          levels := List.init (draw 8) (fun _ ->
+              let s = if draw 2 = 0 then Buy else Sell in
+              let price = if draw 12 = 0 then random_price ()
+                else if s = Buy then - draw 3 else 1 + draw 3 in
+              s, price, random_lots ());
+        if draw 3 = 0 then
+          limit := (match draw 12 with 0 -> -2 | 1 | 2 | 3 -> -1 | _ -> draw 12);
+        let ask () = List.iter (fun (s, price, lots) -> want s price lots) !levels in
+        if draw 12 = 0 then begin ask (); discard () end;
+        ask ();
+        update !limit
       in
       verify t;
       (match seed with
