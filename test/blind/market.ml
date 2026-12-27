@@ -22,9 +22,15 @@ let best book side =
       if m.id >= 0 && m.side = side && better side m.price p then m.price else p) empty !book
 
 let step ?record ?(fill = fun _ -> assert false) book born event =
+  let remove m =
+    Option.iter (fun h -> resized h ~side:m.side ~price:m.price ~by:(-m.qty)) record;
+    drop book m.id
+  in
   let trade m qty =
     if m.id < 0 then fill m
-    else Option.iter (fun h -> executed h ~side:m.side ~price:m.price ~born:m.born) record;
+    else Option.iter (fun h ->
+        executed h ~side:m.side ~price:m.price ~born:m.born ~lots:qty;
+        resized h ~side:m.side ~price:m.price ~by:(-qty)) record;
     m.qty <- m.qty - qty
   in
   let enter id side price lots =
@@ -42,16 +48,18 @@ let step ?record ?(fill = fun _ -> assert false) book born event =
           if m.id >= 0 then left := !left - qty
         end) (List.sort priority (List.filter eligible !book));
     if !left > 0 then begin
-      Option.iter (fun h -> rested h ~side ~price) record;
+      Option.iter (fun h ->
+          rested h ~side ~price ~lots:!left;
+          resized h ~side ~price ~by:!left) record;
       book := { id; side; price; born; qty = !left } :: !book
     end
   in
   (match event with
    | Add (side, p, q) -> enter born side p q
-   | Cancel id -> drop book id
+   | Cancel id -> remove (List.find (fun m -> m.id = id) !book)
    | Replace (id, p, q) ->
        let m = List.find (fun m -> m.id = id) !book in
-       drop book id;
+       remove m;
        enter id m.side p q
    | Auction price ->
        List.iter (fun (m : order) ->
