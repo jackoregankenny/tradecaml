@@ -80,7 +80,7 @@ let split r ~from : #(_ * _) @ unique =
 
 (* One side's order, as the exchange has it and as the strategy knows it.
 
-   Messages on their way are a queue of (arrival event, price), oldest first,
+   Messages on their way are a queue of (sending event, price), oldest first,
    from [head] to [tail] in a ring. A cancel's price is [none]. While [resting] is
    [none] the oldest message, if any, is a new order; otherwise it replaces or
    cancels the one resting. So when that order goes, every message up to and
@@ -91,7 +91,7 @@ type working = {
   mutable resting : int;
   mutable fills : int;  (* the event that will fill it, or Hindsight.never *)
   mutable wanted : int;
-  mutable arrivals : int array;
+  mutable sent_at : int array;
   mutable prices : int array;
   mutable head : int;
   mutable tail : int;
@@ -141,14 +141,24 @@ module Result = struct
 end
 
 module Log = struct
-  type t = { mutable events : int array; mutable trades : int array; mutable n : int }
+  type buffer = { mutable events : int array; mutable trades : int array; mutable n : int }
   (* trades.(2i) is the price. trades.(2i + 1) is 1 if a sale, plus 2 if
      taken. *)
 
-  let create () = { events = [||]; trades = [||]; n = 0 }
-  let[@zero_alloc] length t = t.n
+  (* Publish only complete runs. A failed strategy leaves the old log intact. *)
+  type t = { mutable current : buffer; mutable pending : buffer }
+
+  let buffer () = { events = [||]; trades = [||]; n = 0 }
+  let create () = { current = buffer (); pending = buffer () }
+  let[@zero_alloc] length t = t.current.n
+
+  let publish t =
+    let old = t.current in
+    t.current <- t.pending;
+    t.pending <- old
 
   let[@zero_alloc] add t event (side : Hindsight.side) price ~taken =
+    let t = t.pending in
     if t.n = Array.length t.events then begin
       let size = Int.max 16 (2 * t.n) in
       t.events <- Colstore.Grow.ints_keep t.events size ~fill:0;
@@ -159,35 +169,35 @@ module Log = struct
     t.trades.((2 * t.n) + 1) <- (match side with Buy -> 0 | Sell -> 1) lor if taken then 2 else 0;
     t.n <- t.n + 1
 
-  let[@inline] check t i = if i < 0 || i >= t.n then invalid_arg "Blind.Log"
-  let[@zero_alloc] event t i = check t i; t.events.(i)
-  let[@zero_alloc] price t i = check t i; t.trades.(2 * i)
+  let[@inline] check t i = if i < 0 || i >= t.current.n then invalid_arg "Blind.Log"
+  let[@zero_alloc] event t i = check t i; t.current.events.(i)
+  let[@zero_alloc] price t i = check t i; t.current.trades.(2 * i)
 
   let[@zero_alloc] side t i : Hindsight.side =
     check t i;
-    if t.trades.((2 * i) + 1) land 1 = 0 then Buy else Sell
+    if t.current.trades.((2 * i) + 1) land 1 = 0 then Buy else Sell
 
-  let[@zero_alloc] taken t i = check t i; t.trades.((2 * i) + 1) >= 2
+  let[@zero_alloc] taken t i = check t i; t.current.trades.((2 * i) + 1) >= 2
 end
 
 let working side none =
   { side; none; resting = none; fills = Hindsight.never; wanted = none;
-    arrivals = Array.make 8 0; prices = Array.make 8 0; head = 0; tail = 0 }
+    sent_at = Array.make 8 0; prices = Array.make 8 0; head = 0; tail = 0 }
 
-let[@inline] slot w i = i land (Array.length w.arrivals - 1)
+let[@inline] slot w i = i land (Array.length w.sent_at - 1)
 
-let[@zero_alloc] send w ~arrival price =
-  let size = Array.length w.arrivals in
+let[@zero_alloc] send w ~event price =
+  let size = Array.length w.sent_at in
   if w.tail - w.head = size then begin
-    let arrivals = Colstore.Grow.ints (2 * size) and prices = Colstore.Grow.ints (2 * size) in
+    let sent_at = Colstore.Grow.ints (2 * size) and prices = Colstore.Grow.ints (2 * size) in
     for i = w.head to w.tail - 1 do
-      arrivals.(i land ((2 * size) - 1)) <- w.arrivals.(slot w i);
+      sent_at.(i land ((2 * size) - 1)) <- w.sent_at.(slot w i);
       prices.(i land ((2 * size) - 1)) <- w.prices.(slot w i)
     done;
-    w.arrivals <- arrivals;
+    w.sent_at <- sent_at;
     w.prices <- prices
   end;
-  w.arrivals.(slot w w.tail) <- arrival;
+  w.sent_at.(slot w w.tail) <- event;
   w.prices.(slot w w.tail) <- price;
   w.tail <- w.tail + 1;
   w.wanted <- price
@@ -229,9 +239,11 @@ let[@zero_alloc] trade tally log (p : _ Past.t) w event price ~taken =
 
 let[@inline] opposite : Hindsight.side -> Hindsight.side = function Buy -> Sell | Sell -> Buy
 
-(* Messages arriving just after event [i] take effect, oldest first. *)
-let[@zero_alloc] deliver tally log (p : _ Past.t) w i ~post_only =
-  while w.head < w.tail && w.arrivals.(slot w w.head) = i do
+let[@inline] oldest w =
+  if w.head = w.tail then max_int else w.sent_at.(slot w w.head)
+
+let[@zero_alloc] deliver tally log (p : _ Past.t) w i event ~post_only =
+  if oldest w = event then begin
     let price = w.prices.(slot w w.head) and h = p.day.hindsight in
     w.head <- w.head + 1;
     w.resting <- price;
@@ -239,34 +251,36 @@ let[@zero_alloc] deliver tally log (p : _ Past.t) w i ~post_only =
     if w.fills = Hindsight.marketable then
       if post_only then (tally.refused <- tally.refused + 1; gone w)
       else trade tally log p w i (Hindsight.best h ~at:i ~side:(opposite w.side)) ~taken:true
-  done
+  end
 
 let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
   if delay < 0 then invalid_arg "Blind.run: negative delay";
-  (match log with None -> () | Some (log : Log.t) -> log.n <- 0);
+  (match log with None -> () | Some (log : Log.t) -> log.pending.n <- 0);
   let { Day.first; stop; times; hindsight; _ } = day in
   let buy = working Buy no_bid and sell = working Sell no_ask in
   let p = { Past.day; at = first; position = 0; cash = 0; buy; sell } in
   let tally = { bought = 0; sold = 0; taken = 0; refused = 0; sent = 0; last = 0 } in
   let state = s.start () in
-  (* The last event an order sent now arrives after. Never moves back. *)
-  let arrival = ref first in
+  (* Equal delays preserve send order, even across sides in a gap. *)
+  let rec deliver_due i =
+    let event = Int.min (oldest buy) (oldest sell) in
+    if event <> max_int &&
+       (i + 1 = stop || (times.(event) <= max_int - delay && times.(event) + delay < times.(i + 1)))
+    then begin
+      deliver tally log p buy i event ~post_only;
+      deliver tally log p sell i event ~post_only;
+      deliver_due i
+    end
+  in
   for i = first to stop - 1 do
     if buy.fills = i then trade tally log p buy i buy.resting ~taken:false;
     if sell.fills = i then trade tally log p sell i sell.resting ~taken:false;
     p.at <- i;
     let #(bid, ask) = s.step state p in
     if bid >= ask then invalid_arg "Blind.run: bid at or above ask";
-    if bid <> buy.wanted || ask <> sell.wanted then begin
-      let time = times.(i) in
-      let by = if time > max_int - delay then max_int else time + delay in
-      arrival := Int.max !arrival i;
-      while !arrival + 1 < stop && times.(!arrival + 1) <= by do incr arrival done;
-      if bid <> buy.wanted then (tally.sent <- tally.sent + 1; send buy ~arrival:!arrival bid);
-      if ask <> sell.wanted then (tally.sent <- tally.sent + 1; send sell ~arrival:!arrival ask)
-    end;
-    deliver tally log p buy i ~post_only;
-    deliver tally log p sell i ~post_only
+    if bid <> buy.wanted then (tally.sent <- tally.sent + 1; send buy ~event:i bid);
+    if ask <> sell.wanted then (tally.sent <- tally.sent + 1; send sell ~event:i ask);
+    deliver_due i
   done;
   let mark =
     if p.position = 0 || stop = first then 0
@@ -276,6 +290,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
       if best = min_int || best = max_int then tally.last else best
     end
   in
+  (match log with None -> () | Some log -> Log.publish log);
   { Result.bought = tally.bought; sold = tally.sold; taken = tally.taken; refused = tally.refused;
     sent = tally.sent; cash = p.cash; mark }
 
