@@ -138,8 +138,8 @@ module Count = struct
     a.(i + 1) <- at;
     a.(i + 2)
 
-  let[@zero_alloc] add t h ~at price lots =
-    let n = get t h ~at price in
+  let[@zero_alloc] add t h ~at price ~least lots =
+    let n = Int.max least (get t h ~at price) in
     t.data.(slot t.data price + 2) <- n + lots
 end
 
@@ -461,24 +461,25 @@ let[@zero_alloc] rec find h w at limit price lots ~take =
   if lots = 0 || not (crosses w limit price) then 0
   else begin
     let n = Int.min lots (offered h w at price) in
-    if take then Count.add w.gone h ~at price n;
+    if take then Count.add w.gone h ~at price ~least:0 n;
     n + find h w at limit (Hindsight.next h ~at ~side:w.opposite ~price) (lots - n) ~take
   end
 
 (* What reached an order also reached every older one. So older ones trade
    first, and any that they had beyond what reached this one were for people
-   ahead of it, who still wait. Returns the lots traded, and how many people
-   were waiting ahead of the last order. *)
+   ahead of it, who still wait. Returns the lots traded, and how many were
+   waiting ahead of the last order reached. *)
 let[@zero_alloc] rec fill t (p : _ Past.t) w i ~stale ~used ~ahead =
   let o = w.orders.(i) in
   if o.born < 0 then #(used, ahead)
   else
-    let next = o.next and ahead = o.behind and h = p.day.hindsight in
+    let next = o.next and h = p.day.hindsight in
     let came = Hindsight.fill_lots h ~at:o.born ~event:p.at ~side:w.side ~price:o.price - stale in
-    if came = 0 && used = 0 then #(0, 0)
+    if came = 0 && used = 0 then #(0, ahead)
     else begin
-      let spare = came - used - ahead in
+      let spare = came - used - o.behind in
       let lots = Int.max 0 (Int.min o.left spare) in
+      let ahead = o.behind in
       o.behind <- Int.max 0 (-spare);
       if lots > 0 then trade t p w o o.price lots ~taken:false;
       if o.left = 0 then retire w i o;
@@ -486,7 +487,8 @@ let[@zero_alloc] rec fill t (p : _ Past.t) w i ~stale ~used ~ahead =
     end
 
 (* Lots that came to rest did so after trading with us and with those we
-   made wait, none of which the record knows. *)
+   made wait, which the record doesn't know. In place of each of those who
+   traded, somebody else now waits. *)
 let[@zero_alloc] passive t (p : _ Past.t) w =
   let h = p.day.hindsight and at = p.at and price = (first w).price in
   let rests = Hindsight.rest_lots h ~event:at ~side:w.side ~price in
@@ -494,7 +496,7 @@ let[@zero_alloc] passive t (p : _ Past.t) w =
   let fresh = find rests ~take:false in
   let #(lots, ahead) = fill t p w w.orders.(0).next ~stale:(rests - fresh) ~used:0 ~ahead:0 in
   ignore (find (Int.min fresh (lots + ahead)) ~take:true : int);
-  if lots > 0 then Count.add w.waiting h ~at price lots;
+  if lots + ahead > 0 then Count.add w.waiting h ~at price ~least:ahead lots;
   schedule h w at
 
 let[@zero_alloc] rec take t (p : _ Past.t) w (o : order) price post_only =
@@ -510,7 +512,7 @@ let[@zero_alloc] rec take t (p : _ Past.t) w (o : order) price post_only =
       end else begin
         let n = Int.min o.left lots in
         trade t p w o price n ~taken:true;
-        Count.add w.gone h ~at:p.at price n
+        Count.add w.gone h ~at:p.at price ~least:0 n
       end
     end;
     if o.left > 0 && price <> o.price then

@@ -132,6 +132,18 @@ let () =
   let _, trades = play (day (start @ [ more; sell; sell; sell ])) [ 10, 1; 10, 2; 10, 2 ] in
   assert (trades = [ 2, 10, 1, false; 5, 10, 1, false; 6, 10, 1, false ])
 
+(* Ours, A, ours. The first sell trades with us and shows an empty price. Two
+   of B's join. The next sell is A's here and one of B's in the record, so when
+   B cancels what is showing, one more still waits: behind our second, ahead of
+   our third. The last two sells are our second and that one. *)
+let () =
+  let shown by = [ show Buy 10 by ], 10, no_ask in
+  let start = [ quiet no_bid no_ask; shown 1; [ trade Buy 10 ~born:1 1 ], no_bid, no_ask; shown 2;
+                [ trade Buy 10 ~born:3 1 ], 10, no_ask; [ show Buy 10 (-1) ], no_bid, no_ask;
+                [ show Buy 9 5 ], 9, no_ask; [ trade Buy 9 ~born:6 2 ], 9, no_ask ] in
+  let _, trades = play (day start) [ 10, 1; 10, 2; 10, 1; 10, 1; 10, 2 ] in
+  assert (trades = [ 2, 10, 1, false; 7, 10, 1, false ])
+
 (* We trade ahead of somebody at 10 and join again behind them. They cancel
    nothing we can see, so the sell that comes to rest at 9 was theirs and is
    gone. The next at 10 is ours. Then neither can be taken. *)
