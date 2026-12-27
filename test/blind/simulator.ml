@@ -11,8 +11,8 @@ type view = {
   bid_size : int;
   ask : int;
   ask_size : int;
-  can_buy : int * int * int;
-  can_sell : int * int * int;
+  can_buy : int * int * int * int * int;
+  can_sell : int * int * int * int * int;
 }
 
 (* The client keeps each order it has sent. Both instructions and the
@@ -24,7 +24,6 @@ type ticket = {
   mutable total : int;
   mutable filled : int;
   mutable refused : bool;
-  mutable ahead : order list;
 }
 
 type request = New of int * int | Reduce_to of int | Move of int * int | Withdraw
@@ -65,7 +64,7 @@ let run events ~first ~stop ~post_only ~delay decide =
         left := !left - keep) (List.rev (active side));
     if !left > 0 then begin
       let t = { number = -1 - !sent; direction = side; limit = price;
-                total = !left; filled = 0; refused = false; ahead = [] } in
+                total = !left; filled = 0; refused = false } in
       tickets := t :: !tickets;
       post t (New (price, !left))
     end
@@ -80,11 +79,16 @@ let run events ~first ~stop ~post_only ~delay decide =
         | New (_, lots) when m.ticket.direction = side -> n + lots
         | _ -> n) 0 flight in
     let held = if side = Buy then !bought - !sold else !sold - !bought in
-    let worst = held + resting + incoming in
+    let worst = Int64.add (Int64.of_int held) (Int64.of_int (resting + incoming)) in
     let can limit =
-      if worst > limit then limit - worst else limit - worst + snd (quote side)
+      let limit = Int64.of_int limit in
+      if limit < Int64.add worst (Int64.of_int min_int) then min_int
+      else
+        let spare = Int64.sub limit worst in
+        let reuse = if spare < 0L then 0 else snd (quote side) in
+        Int64.to_int (min (Int64.of_int max_int) (Int64.add spare (Int64.of_int reuse)))
     in
-    can 0, can 3, can 20
+    can min_int, can 0, can 3, can 20, can max_int
   in
   let fill e t price lots on_arrival =
     assert (lots > 0 && not t.refused);
@@ -112,6 +116,11 @@ let run events ~first ~stop ~post_only ~delay decide =
   in
   (* Copies of the public orders that missed their trades in our queue. *)
   let waiting = ref [] in
+  let behind x m = m.id < 0 && m.side = x.side && m.price = x.price && priority x m < 0 in
+  let prune () =
+    waiting := List.filter (fun x -> x.qty > 0 &&
+        (showing book x.side x.price > 0 || List.exists (behind x) book.orders)) !waiting
+  in
   let ticket m = List.find (fun t -> t.number = m.id) !tickets in
   let market e action =
     let executions = ref [] and rests = ref [] in
@@ -138,34 +147,30 @@ let run events ~first ~stop ~post_only ~delay decide =
                   if opposite = Buy then compare q p else compare p q) in
           let public = List.filter (fun m -> m.side = side) !executions in
           let left = ref (sum (fun m -> m.qty) public + sum (fun (_, n, _) -> n) offers) in
-          let filled = ref 0 and missed = ref [] and blocked_here = ref false in
-          let missing = sum (fun (_, n, q) -> q - n) offers in
-          (* Each order saw its own queue on arrival. Let the displaced
-             entries in that snapshot trade out of the volume reaching it.
-             Two snapshots can include the same people. *)
-          let rec through lots = function
-            | [] -> lots, []
-            | m :: rest when lots >= m.qty -> through (lots - m.qty) rest
-            | m :: rest -> 0, { m with qty = m.qty - lots } :: rest
-          in
+          let filled = ref 0 and ours_filled = ref false in
+          let extra = ref (sum (fun (_, n, q) -> q - n) offers) and blocked_here = ref false in
+          (* Run the incoming lots down a single queue. Only public orders
+             executed in the record can be reached. Put back what they missed
+             in their original places. *)
+          let line = List.filter (fun x -> List.exists (behind x) ours) !waiting in
           List.iter (fun m ->
-              if m.id >= 0 then begin
-                let q = min m.qty !left in
-                left := !left - q;
-                if q < m.qty && m.price = price then
-                  missed := { m with qty = m.qty - q } :: !missed
-              end else begin
-                let t = ticket m in
-                if !missed <> [] then incr between;
-                let lots, ahead = through !left (t.ahead @ !missed) in
-                t.ahead <- ahead;
-                let q = min lots m.qty in
-                if q > 0 then trade m q;
-                left := !left - q;
+              let q = min !left m.qty in
+              left := !left - q;
+              if m.id < 0 then begin
+                if q > 0 then begin trade m q; ours_filled := true end;
                 filled := !filled + q;
-                if m.qty > 0 && missing > sum (fun x -> x.qty) ahead then blocked_here := true
-              end) (List.sort priority (public @ ours));
-          waiting := !missed @ !waiting;
+                if !extra > 0 && m.qty > 0 then blocked_here := true
+              end else if List.memq m public then begin
+                if q < m.qty && m.price = price then begin
+                  extra := max 0 (!extra - (m.qty - q));
+                  if !ours_filled && List.exists (behind m) ours then incr between;
+                  waiting := { m with qty = m.qty - q } :: !waiting
+                end
+              end else begin
+                m.qty <- m.qty - q;
+                filled := !filled + q;
+                extra := max 0 (!extra - m.qty)
+              end) (List.sort priority (line @ public @ ours));
           if !blocked_here then incr blocked;
           List.iter (fun (p, n, _) ->
               let q = min !filled n in
@@ -178,11 +183,13 @@ let run events ~first ~stop ~post_only ~delay decide =
              List.iter (fun m ->
                  if m.id < 0 && better s m.price p then trade m m.qty) (queue book s))
            [Buy; Sell]
-     | Allot (s, p, _) -> if List.exists (fun m -> m.id < 0 && m.side = s && m.price = p) book.orders then sweep s
+     | Allot (s, p, _) ->
+         if List.exists (fun m -> m.id < 0 && m.side = s && m.price = p) book.orders then sweep s
      | Add _ | Replace _ | Reopen | Batch _ -> sweep Buy; sweep Sell
      | Halt | Cancel _ | Reduce _ -> ());
     book.orders <- List.filter (fun m -> m.qty > 0) book.orders;
-    waiting := List.filter (fun x -> showing book x.side x.price > 0) !waiting
+    (* Emptying the price releases future arrivals only. *)
+    prune ()
   in
   let deliver e { ticket = t; request; _ } =
     let side = t.direction in
@@ -201,8 +208,7 @@ let run events ~first ~stop ~post_only ~delay decide =
             end) offers;
         if !left > 0 then begin
           let m = { id = t.number; side; price; born = e; qty = !left } in
-          t.ahead <- List.filter (fun x -> x.side = side && x.price = price) !waiting;
-          if t.ahead <> [] then incr waited;
+          if List.exists (fun x -> behind x m) !waiting then incr waited;
           book.orders <- m :: book.orders
         end
       end
@@ -247,7 +253,8 @@ let run events ~first ~stop ~post_only ~delay decide =
             (let { arrival; _ } = Queue.peek flight in
              if event + 1 = stop then arrival <= Int64.of_int time
              else arrival < Int64.of_int (fst events.(event + 1))) do
-        deliver event (Queue.take flight)
+        deliver event (Queue.take flight);
+        prune ()
       done
     end
   done;

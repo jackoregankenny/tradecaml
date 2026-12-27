@@ -161,7 +161,7 @@ let passive book r event e h =
            offer o.price o.qty (shown (queue book o.side o.price))
        | Reopened _ -> walk book h price (fun p n -> offer p n n; true)
        | _ -> ());
-      let used = ref 0 in
+      let used = ref 0 and ahead = ref 0 in
       List.iter (fun (o : order) ->
           match o.newest with
           | None -> ()
@@ -171,6 +171,7 @@ let passive book r event e h =
               let left = reached - !used in
               if left < 0 then r.between <- r.between + 1;
               let n = min o.left (max 0 (left - o.ahead)) in
+              if reached > 0 then ahead := o.ahead;
               o.ahead <- max 0 (o.ahead - left);
               if n > 0 then begin
                 fill r event h o price n false;
@@ -178,20 +179,26 @@ let passive book r event e h =
               end) h.orders;
       if !used > 0 then begin
         if e.cross <> None then r.auctions <- r.auctions + 1;
-        prune h;
-        if not (Ints.is_empty (queue book h.side price)) then
-          Hashtbl.replace h.waiting price (count h.waiting price + !used);
-        List.iter (fun (p, lots) ->
-            let n = min lots !used in
-            if n > 0 then Hashtbl.replace h.had p (gone h p + n);
-            used := !used - n) (List.rev !offers)
+        prune h
       end;
+      (* Even if only a displaced order trades, its place is taken by
+         somebody else when the trade goes to them in the recording. *)
+      if !used + !ahead > 0 && not (Ints.is_empty (queue book h.side price)) then
+        Hashtbl.replace h.waiting price (max !ahead (count h.waiting price) + !used);
+      let left = ref (!used + !ahead) in
+      List.iter (fun (p, lots) ->
+          let n = min lots !left in
+          if n > 0 then Hashtbl.replace h.had p (gone h p + n);
+          left := !left - n) (List.rev !offers);
       if !missing > 0 && List.exists (fun o -> o.newest <> None && o.ahead < !missing) h.orders
       then r.blocked <- r.blocked + 1
 
 let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing; _ } =
   if reducing && o.left > 0 && o.left < cut then r.late <- r.late + 1;
   o.left <- max 0 (o.left - cut);
+  if o.ahead > 0 && (o.left = 0 || o.price <> price) &&
+     not (Ints.is_empty (queue book h.side o.price)) then
+    Hashtbl.replace h.waiting o.price (max o.ahead (count h.waiting o.price));
   if o.left > 0 && (o.newest = None || o.price <> price) then begin
     o.price <- price;
     o.newest <- Some book.newest;
@@ -211,6 +218,9 @@ let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing
         end;
         o.left > 0);
     o.ahead <- count h.waiting price;
+    List.iter (fun (older : order) ->
+        if older != o && older.newest <> None && older.price = price then
+          o.ahead <- max o.ahead older.ahead) h.orders;
     if o.left > 0 && o.ahead > 0 then r.waited <- r.waited + 1;
     if !levels > 1 then r.walks <- r.walks + 1
   end;
