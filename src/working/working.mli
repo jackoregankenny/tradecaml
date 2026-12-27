@@ -159,9 +159,10 @@ val closed : t -> int -> unit [@@zero_alloc]
 
 val found : t -> int -> price:int -> left:int -> unit [@@zero_alloc]
 (** This is how it stands, and nothing sent about it is still on its way: after a
-    lost connection, say. Messages about it not yet taken are dropped. Report any
-    fills you missed first. At a new price it counts as the last sent there. With
-    [left:0] this is {!closed}. O(m + n), as {!rejected}.
+    lost connection, say. Messages about it not yet taken are dropped. Fills you
+    have yet to report count as [left] here, so report them after this. At a new
+    price it counts as the last sent there. With [left:0] this is {!closed}.
+    O(m + n), as {!rejected}.
     @raise Invalid_argument if [left < 0], or for a price {!place} would refuse. *)
 
 (** {1 Where you stand} *)

@@ -160,34 +160,27 @@ let trial ~ladder seed =
             Option.iter (enqueue replies) reply);
         due replies deliver
       in
+      (* The unreported fills go last. An increase they followed may have been
+         lost, and without it they could look like the end of the order. *)
       let disconnect () =
-        (* A fill that exhausts the last known size would finish a still
-           live order if we lost the intervening increase. Deliver the
-           shortest prefix that avoids this before losing the connection. *)
-        let would_finish (o : X.order) =
-          let missed = Queue.fold (fun n -> function
-              | _, X.Filled (id, _, q) when id = o.id -> n + q
-              | _ -> n) 0 replies in
-          missed > 0 && missed >= left w o.id
-        in
-        while List.exists would_finish x.book do
-          deliver (snd (Queue.take replies));
-          check ()
-        done;
         log "disconnect";
+        let missed = Queue.fold (fun fills -> function
+            | _, (X.Filled _ as a) -> a :: fills
+            | _ -> fills) [] replies |> List.rev in
         Queue.clear flight;
-        Queue.iter (function
-            | _, (X.Filled _ as a) -> deliver a; check ~recovering:true ()
-            | _ -> ()) replies;
         Queue.clear replies;
         List.iter (fun id ->
             let price, left = match X.find x id with
               | None -> price w id, 0
               | Some o -> o.price, o.left
             in
+            let left = List.fold_left (fun n -> function
+                | X.Filled (i, _, lots) when i = id -> n + lots
+                | _ -> n) left missed in
             note "found %d %d %d" id price left;
             found w id ~price ~left;
             check ~recovering:true ()) (live_ids w);
+        List.iter (fun a -> deliver a; check ~recovering:true ()) missed;
         check ()
       in
       set_limit !limit;
