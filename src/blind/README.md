@@ -9,7 +9,7 @@ browser, or read [that page's market maker](../../demo/blind_market.ml).
 
 Link `(libraries tradecaml.blind)` and open nothing but
 [`Pure`](../pure/pure.ml). A strategy is a function from the past to a quote:
-the bid and the ask it wants working now. From
+the bid and the ask it wants working now, and how many lots of each. From
 [the example](../../examples/blind_example.ml):
 
 ```ocaml
@@ -17,12 +17,12 @@ open Pure
 
 type seen = { bid : int; ask : int }
 
-(* Join both sides of the market, holding at most [limit] either way. *)
-let joiner ~limit =
+(* Join both sides with [size] lots, never holding more than [limit] either way. *)
+let joiner ~size ~limit =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
     let { bid; ask } = Blind.Past.seen past in
-    #{ bid; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
-       ask; ask_size = Int.min 1 (Blind.Past.can_sell past ~limit) })
+    #{ bid; bid_size = Int.min size (Blind.Past.can_buy past ~limit);
+       ask; ask_size = Int.min size (Blind.Past.can_sell past ~limit) })
 ```
 
 Record a day as it happens, with whatever your strategies may look at. Then
@@ -30,9 +30,11 @@ study part of it, and keep the rest sealed for one test:
 
 ```ocaml
 let #(morning, afternoon) = Blind.split recorder ~from:noon in
-let result = Blind.run morning ~delay ~post_only:true (joiner ~limit:3) in
+let result = Blind.run morning ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
 (* …try as many as you like… *)
-let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~limit:3) in
+let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
+(* 0.30 cents a share to take, 0.20 back for resting. *)
+Blind.(Result.profit verdict ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
 ```
 
 ## What does not compile
@@ -92,23 +94,38 @@ take about a second.
 
 ## How orders trade
 
-Orders trade when [`Hindsight`](../hindsight/README.md)
-says a real one would have: after everyone ahead of it in the queue. That
-takes O(log n) however long it rests, so a run costs little more than calling
-the strategy.
+Say what you want working after each event, and `Blind` sends the messages
+that turn what you have into that:
+
+| You ask for | What happens |
+|---|---|
+| The same price and size | Nothing is sent, and nothing loses its place |
+| Fewer lots | They come off the back. The rest keep their place |
+| More lots | The extra ones are a new order at the back |
+| A new price | Every order moves, to the back of the new queue |
+
+An order trades when [`Hindsight`](../hindsight/README.md) says a real one
+would have: after everyone ahead of it in the queue, and only as many lots as
+got that far. Looking that up doesn't depend on how long the order rests, so
+a run costs little more than calling the strategy.
 
 - **`delay`** is the time from an event to your reaction reaching the
   exchange. The market moves on meanwhile.
-- **A new price means the back of the queue.** Keeping the same one costs
-  nothing.
-- **Too late is too late.** If your order trades before your cancel gets
-  there, you own it. So a cancelled order and the next one can both trade.
-  `Past.can_buy` and `Past.can_sell` allow for that when enforcing
-  [a position limit](../../examples/sweep.ml).
+- **Too late is too late.** Lots that trade before your cancel gets there are
+  yours. So a cancelled order and the next one can both trade, and a limit that
+  only looks at the position gets broken. `Past.can_buy` and `Past.can_sell`
+  count everything that could still trade, so a strategy that never asks for
+  more than they say can't break it, whatever the delay.
+- **Taking** goes through the book a price at a time, as far as your own price,
+  and the rest waits there. The recorded market doesn't notice, so `Blind`
+  remembers which lots you have had and won't sell them to you twice. With
+  `post_only` an order that would take is refused instead.
 - **The day ends with its last event.** An order that would arrive after it
-  never does. What is still held is priced by walking the remaining book.
-- **`post_only`** orders are refused if they would trade on arrival. Others
-  take the price that is showing.
+  never does. What you still hold is closed against the book that is left,
+  best price first.
+- **Fees** differ for lots that rested and lots that took, by the lot or by
+  value. `Result.worth` is before them and `Result.profit` after. Closing pays
+  to take.
 
 A finished day never changes, so many strategies can use it at once:
 [`Cores.map`](../cores/README.md) spreads them over the machine.
@@ -121,8 +138,9 @@ A finished day never changes, so many strategies can use it at once:
   and running the program again unseals it.
 - What you record for an event is up to you. `Blind` checks that it was
   recorded when the event happened, not that it was true then.
-- Orders are tiny and nobody reacts to them. Hidden orders aren't seen.
-  `Result.worth` is before fees and `Result.profit` takes them off.
+- Nobody reacts to your orders, however large. The bigger they are next to
+  what the market shows, the less a result means. Hidden orders aren't seen.
+- There is one bid and one ask, not several of each.
 - If one event fills your bid and your ask, the bid counts first.
 - Money is an `int` of ticks. In JavaScript that stops at 2³¹, and a run that
   gets there raises an exception.
