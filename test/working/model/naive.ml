@@ -214,6 +214,8 @@ let want w s ~price ~lots =
     w.wants <- (s, price, lots) :: w.wants
   end
 
+let discard w = w.wants <- []
+
 let priority s a b = if s = Buy then compare b a else compare a b
 
 let levels wants s =
