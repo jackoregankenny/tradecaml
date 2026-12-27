@@ -1,3 +1,5 @@
+@@ stateless
+
 (** A growable float column stored in fixed-size chunks.
 
     Growing at either end allocates new chunks and never moves existing

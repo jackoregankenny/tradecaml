@@ -1,3 +1,5 @@
+open Pure
+
 (* Chunked float column: see the interface. Chunks are allocated on first
    reservation, and the directory is the only thing ever copied. A chunk id
    is the position's arithmetic shift, so negative positions just work;
@@ -13,8 +15,6 @@ type t = {
   bits : int;
   mask : int;
 }
-
-let no_chunk = Float.Array.create 0
 
 let create ?(bits = 12) () =
   if bits < 0 || bits >= Sys.int_size - 1 || 1 lsl bits > Sys.max_floatarray_length then
@@ -39,7 +39,7 @@ let grow_dir c first last =
   let span = last - first + 1 in
   if span <= 0 || span > Sys.max_array_length then invalid_arg "Column.reserve_raw: span";
   let room = Int.min (Int.max 4 (span / 2)) ((Sys.max_array_length - span) / 2) in
-  let dir = Array.make (room + span + room) no_chunk in
+  let dir = Array.make (room + span + room) (Float.Array.create 0) in
   let base = room - first in
   if c.ca < c.cb then Array.blit c.dir (c.ca + c.base) dir (c.ca + base) (c.cb - c.ca);
   c.dir <- dir;
@@ -88,4 +88,8 @@ let prepend c k =
 let origin c = c.origin
 
 let footprint c =
-  Array.fold_left (fun f chunk -> f + (8 * Float.Array.length chunk)) 0 c.dir
+  let bytes = ref 0 in
+  for i = 0 to Array.length c.dir - 1 do
+    bytes := !bytes + (8 * Float.Array.length c.dir.(i))
+  done;
+  !bytes
