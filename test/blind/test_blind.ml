@@ -550,7 +550,8 @@ let allocation () =
   in
   ignore (measure ());
   let words = measure () in
-  if words > 256. then Printf.ksprintf failwith "Blind.run allocated %.0f words" words
+  (* Setting up takes about 320 words. Even one word for each trade would be 100,000. *)
+  if words > 512. then Printf.ksprintf failwith "Blind.run allocated %.0f words" words
 
 let () =
   if not model_only then one_level ();

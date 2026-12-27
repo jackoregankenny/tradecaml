@@ -318,12 +318,13 @@ module Log = struct
   let[@zero_alloc] lots t i = get t i 3
 end
 
-(* Slot 0 links the ends of the exchange queue, best price first, then
-   oldest. An order goes at its Working.slot plus one. *)
+(* What the exchange knows. Slot 0 links the ends of its queue, best price
+   first, then oldest. An order goes at its Working.slot plus one. *)
 type order = {
   mutable next : int;
   mutable prev : int;
   mutable id : int;
+  mutable total : int;
   mutable left : int;
   mutable born : int;
   mutable behind : int;  (* lots that must reach it first *)
@@ -332,7 +333,7 @@ type order = {
   mutable spare : int;  (* lots that reached it less those we already traded *)
 }
 
-let empty () = { next = 0; prev = 0; id = 0; left = 0; born = 0; behind = 0; price = 0; fresh = 0; spare = 0 }
+let empty () = { next = 0; prev = 0; id = 0; total = 0; left = 0; born = 0; behind = 0; price = 0; fresh = 0; spare = 0 }
 
 type queue = {
   side : Hindsight.side;
@@ -353,11 +354,13 @@ let queue side opposite none =
 type message = {
   mutable event : int;
   mutable id : int;
+  mutable slot : int;
+  mutable is_new : bool;
   mutable price : int;
   mutable total : int;
 }
 
-let message () = { event = 0; id = 0; price = 0; total = 0 }
+let message () = { event = 0; id = 0; slot = 0; is_new = false; price = 0; total = 0 }
 
 type tally = {
   hindsight : Hindsight.t;
@@ -394,10 +397,12 @@ let[@inline] message_at t i = t.messages.(i land (Array.length t.messages - 1))
 let[@zero_alloc] send t (p : _ Past.t) =
   while Working.unsent p.orders > 0 do
     if t.sent - t.head = Array.length t.messages then grow_messages t;
-    let #{ Working.id; price; total; _ } = Working.take p.orders in
+    let #{ Working.id; action; price; total; _ } = Working.take p.orders in
     let m = message_at t t.sent in
     m.event <- p.at;
     m.id <- id;
+    m.slot <- Working.slot p.orders id + 1;
+    m.is_new <- action = New;
     m.price <- price;
     m.total <- total;
     t.sent <- add t.sent 1
@@ -565,28 +570,31 @@ let[@zero_alloc] rec take t (p : _ Past.t) w (o : order) price post_only =
       take t p w o (Hindsight.next h ~at:p.at ~side:w.opposite ~price) post_only
   end
 
+(* Messages about an order that has finished come too late, even if
+   another has its slot by now. *)
 let[@zero_alloc] deliver t (p : _ Past.t) (m : message) post_only =
-  if Working.live p.orders m.id then begin
-    let w = match Working.side m.id with Buy -> t.buy | Sell -> t.sell in
-    let i = Working.slot p.orders m.id + 1 in
-    if i >= Array.length w.orders then grow_orders w i;
-    let o = w.orders.(i) in
-    let h = t.hindsight and arriving = o.id <> m.id in
-    let left = Int.max 0 (m.total - Working.traded p.orders m.id) in
+  let w = match Working.side m.id with Buy -> t.buy | Sell -> t.sell in
+  if m.slot >= Array.length w.orders then grow_orders w m.slot;
+  let o = w.orders.(m.slot) in
+  if m.is_new || (o.id = m.id && o.left > 0) then begin
+    let h = t.hindsight in
+    (* Lots traded already count towards the total. *)
+    let left = if m.is_new then m.total else Int.max 0 (m.total - (o.total - o.left)) in
     Working.accepted p.orders m.id ~price:m.price ~left;
-    let placed = left > 0 && (arriving || o.price <> m.price) in
-    let leaving = not arriving && (placed || left = 0) in
+    let placed = left > 0 && (m.is_new || o.price <> m.price) in
+    let leaving = not m.is_new && (placed || left = 0) in
     let oldest = leaving && (o.prev = 0 || w.orders.(o.prev).price <> o.price) in
     if leaving then begin
       if o.behind > 0 then Waiting.remember w.waiting h ~at:p.at o.price ~least:o.behind 0;
       unlink w o
     end;
+    o.total <- m.total;
     o.left <- left;
     if placed then begin
       o.id <- m.id;
       o.born <- p.at;
       o.price <- m.price;
-      place w i o;
+      place w m.slot o;
       let #(ahead, _) = Waiting.ahead w.waiting h ~at:p.at m.price in
       o.behind <- Int.max ahead w.orders.(o.prev).behind;
       take t p w o (Hindsight.best h ~side:w.opposite ~at:p.at) post_only;
