@@ -204,6 +204,7 @@ let[@inline] check_closed t =
   if t.recording then invalid_arg "Hindsight: unfinished event"
 
 let[@zero_alloc] length t = check_closed t; t.count
+let[@zero_alloc] frozen t = t.frozen
 let[@zero_alloc] freeze t = check_closed t; if not t.frozen then t.frozen <- true
 
 (* Each index holds the other side's prices, complemented for bids. *)

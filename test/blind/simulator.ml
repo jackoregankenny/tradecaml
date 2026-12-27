@@ -9,6 +9,8 @@ type view = {
   cash : int;
   bid : int;
   ask : int;
+  buying : int;
+  selling : int;
 }
 
 type quote = { id : int; price : int; root : int }
@@ -81,6 +83,10 @@ let run events data ~first ~stop ~post_only ~delay decide =
           enter q
         end
   in
+  let live side =
+    List.length (List.filter (fun (m : order) -> m.id < 0 && m.side = side) !book)
+    + Queue.fold (fun n m -> match m with { side = s; request = New _; _ } when s = side -> n + 1 | _ -> n) 0 flight
+  in
   let price empty = function None -> empty | Some q -> q.price in
   for event = 0 to stop - 1 do
     let time, action = events.(event) in
@@ -91,7 +97,8 @@ let run events data ~first ~stop ~post_only ~delay decide =
     step ~fill book event action;
     if event >= first then begin
       let v = { event; time; seen = data.(event); position = !bought - !sold;
-                cash = !cash; bid = price min_int !bid; ask = price max_int !ask } in
+                cash = !cash; bid = price min_int !bid; ask = price max_int !ask;
+                buying = live Buy; selling = live Sell } in
       views := v :: !views;
       let #(b, a) = decide v in
       send time Buy b min_int;

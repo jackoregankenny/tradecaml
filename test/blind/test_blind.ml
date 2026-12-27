@@ -29,7 +29,8 @@ let observer (seed : int) (expected : view list) (prefix : seen list) =
   Blind.strategy ~start:(fun () -> ref seed, ref expected, ref prefix) (fun (state, rest, history) p ->
       let open Past in
       let v = { event = event p; time = time p; seen = seen p; position = position p;
-                cash = cash p; bid = bid p; ask = ask p } in
+                cash = cash p; bid = bid p; ask = ask p;
+                buying = buying p; selling = selling p } in
       (match !rest with
        | [] -> failwith "extra step"
        | want :: tail ->
@@ -61,8 +62,8 @@ let observer (seed : int) (expected : view list) (prefix : seen list) =
 let entries = Boundaries.contents
 
 let show v =
-  Printf.sprintf "event %d time %d position %d cash %d bid %d ask %d"
-    v.event v.time v.position v.cash v.bid v.ask
+  Printf.sprintf "event %d time %d position %d cash %d bid %d ask %d buying %d selling %d"
+    v.event v.time v.position v.cash v.bid v.ask v.buying v.selling
 
 let summary (r : Result.t) =
   Printf.sprintf "bought %d sold %d taken %d refused %d sent %d cash %d mark %d"
@@ -139,6 +140,39 @@ let arrival_order () =
   assert (run day ~delay:3 ~post_only:false s = result);
   assert (entries log = [1, Hindsight.Sell, 5, true; 1, Hindsight.Buy, 6, true])
 
+(* Going by the position alone, an order whose cancel is still on its way can
+   trade as well as the next one. Counting it holds the limit. *)
+let limits () =
+  let quoter ~limit ~count (seed : int) =
+    let open Pure in
+    strategy ~start:(fun () -> ref seed) (fun state p ->
+        let open Past in
+        let held = position p in
+        if count && (held > limit || held < -limit) then failwith "over the limit";
+        state := (!state * 1664525 + 1013904223) land max_int;
+        let x = !state lsr 8 in
+        let q = x mod 9 - 4 in
+        let room held live quoting =
+          if count then held + live + (if quoting then 0 else 1) <= limit else held < limit
+        in
+        #((if x land 64 = 0 && room held (buying p) (bid p <> no_bid) then q else no_bid),
+          if x land 128 = 0 && room (-held) (selling p) (ask p <> no_ask) then q + 1 else no_ask))
+  in
+  let over = ref 0 and log = Log.create () in
+  for seed = 1 to 500 do
+    let r, _ = replay (generate seed) in
+    let day = finish r and limit = 1 + (seed mod 3) and delay = seed mod 7 in
+    let run count = run ~log day ~delay ~post_only:false (quoter ~limit ~count seed) in
+    assert (abs (Result.position (run true)) <= limit);
+    ignore (run false : Result.t);
+    let held = ref 0 in
+    for i = 0 to Log.length log - 1 do
+      held := !held + (match Log.side log i with Buy -> 1 | Sell -> -1);
+      if abs !held > limit then incr over
+    done
+  done;
+  assert (!over > 0)
+
 let allocation () =
   let h = Hindsight.create () in
   let r = Recorder.create h in
@@ -166,6 +200,7 @@ let allocation () =
 let () =
   Boundaries.check ();
   arrival_order ();
+  limits ();
   cuts ();
   for seed = 1 to 500 do properties seed (generate seed) done;
   allocation ()

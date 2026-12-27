@@ -145,10 +145,20 @@ module Float = struct
     type t = floatarray
 
     external length : t -> int @@ stateless = "%floatarray_length"
-    external create : int -> t @@ stateless = "caml_floatarray_create"
     external unsafe_get : t -> int -> float @@ stateless = "%floatarray_unsafe_get"
     external unsafe_set : t -> int -> float -> unit @@ stateless = "%floatarray_unsafe_set"
     external unsafe_blit : t -> int -> t -> int -> int -> unit @@ stateless = "caml_floatarray_blit" [@@noalloc]
+
+    open struct
+      external allocate : int -> t @@ stateless = "caml_floatarray_create"
+    end
+
+    (* The standard [create] leaves whatever the memory held before, so
+       reading it would tell a function more than its arguments do. *)
+    let create n =
+      let a = allocate n in
+      for i = 0 to n - 1 do unsafe_set a i 0. done;
+      a
   end
 end
 

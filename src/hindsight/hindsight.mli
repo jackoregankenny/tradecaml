@@ -70,6 +70,8 @@ val freeze : t -> unit [@@zero_alloc]
 (** Refuse any more events. O(1). Queries never write, so a frozen record can
     be read from several domains at once, if they all start after this. *)
 
+val frozen : t -> bool [@@zero_alloc]
+
 (** {2 Queries}
 
     Query between events. All placement events must be closed. *)

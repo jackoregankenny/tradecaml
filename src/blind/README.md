@@ -67,11 +67,11 @@ with at least 50 trades, and tests that one on the afternoon:
 | | Chosen for its morning | Its afternoon |
 |---|---:|---:|
 | AAPL | +1,020 | −254 |
-| SPY | +1,142 | −217 |
+| SPY | +1,147 | −213 |
 | INTC | +329 | −211 |
 | MSFT | +148 | +20 |
-| AMD | −36 | +52 |
-| TSLA | +1,320 | −1,992 |
+| AMD | −44 | +30 |
+| TSLA | +1,320 | −1,999 |
 
 Those are cents before fees, trading one share at a time and reacting in 100
 microseconds. Four of the five that made money in the morning lost money in the
@@ -87,7 +87,7 @@ _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSL
 ```
 
 On an M4 Pro's 12 cores the 270 runs over SPY's 1.35 million morning events
-take 1.4 seconds.
+take about a second.
 
 ## How orders trade
 
@@ -101,7 +101,9 @@ the strategy.
 - **A new price means the back of the queue.** Keeping the same one costs
   nothing.
 - **Too late is too late.** If your order trades before your cancel gets
-  there, you own it.
+  there, you own it. So a cancelled order and the next one can both trade.
+  `Past.buying` and `Past.selling` count every order that still could, which is
+  what [a position limit that holds](../../examples/sweep.ml) has to add up.
 - **The day ends with its last event.** An order that would arrive after it
   never does. What is still held is priced at the best price to close it at.
 - **`post_only`** orders are refused if they would trade on arrival. Others
@@ -120,6 +122,9 @@ A finished day never changes, so many strategies can use it at once:
   recorded when the event happened, not that it was true then.
 - Orders are tiny and nobody reacts to them. Hidden orders aren't seen, and
   there are no fees: `Result` counts trades, so take them off yourself.
+- If one event fills your bid and your ask, the bid counts first.
+- Money is an `int` of ticks. In JavaScript that stops at 2³¹, and a run that
+  gets there raises an exception.
 - Strategies act on events. Between two there is nothing to act on, not even
   the clock.
 - Everything a strategy calls must be marked `stateless`. The standard library
@@ -130,5 +135,6 @@ A finished day never changes, so many strategies can use it at once:
   [`stats`](../stats/README.md) averages, the [`micro`](../micro/README.md)
   measures and the [`ta`](../ta/README.md) kernels can be used inside a
   strategy as they are.
-- `Obj.magic`, `unsafe_` functions and your own `external`s can break any
-  promise a type makes, including these.
+- `Obj.magic`, `unsafe_` functions, your own `external`s and reading a
+  [`Column`](../colstore/column.mli) past what you reserved can break any promise
+  a type makes, including these.

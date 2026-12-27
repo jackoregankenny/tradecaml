@@ -94,7 +94,7 @@ Nor does remembering the last run, recording a live book, or
 aside. What types can't catch is [listed too](src/blind/README.md#limits).
 
 The checks cost nothing at run time, so [270 market makers](examples/sweep.ml)
-get through a real morning in SPY, 1.35 million events, in 1.4 seconds. In five
+get through a real morning in SPY, 1.35 million events, in about a second. In five
 of six stocks the best of them made money that morning. In four of those five
 it lost money the same afternoon.
 
@@ -172,7 +172,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 97 ns | `itch_bench` |
 | Recording a market event for Hindsight | 87 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 1.4 s | [`sweep`](examples/sweep.ml) |
+| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 0.9 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
