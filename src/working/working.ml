@@ -11,7 +11,7 @@ let valid price = price <> min_int && price <> max_int
 let[@zero_alloc] side id = if id land 1 = 0 then Buy else Sell
 let better side a b = match side with Buy -> a > b | Sell -> a < b
 
-(* A compressed binary tree on the bits of a price or order number. Only
+(* A compressed binary tree on the bits of a price or sequence number. Only
    bits distinguishing two keys have branches, most significant first.
    A leaf holds a slot or a size. A branch holds the largest size below it,
    so finding the first price with room for an order takes at most one
@@ -162,6 +162,8 @@ type order = {
   mutable first : int;
   mutable last : int;
   mutable waiting : int;
+  mutable outgoing : int;
+  mutable queued : int;
   mutable largest : int;
   mutable dest : int;
   mutable keep : int;
@@ -169,25 +171,21 @@ type order = {
 
 let order next =
   { id = 0; next; prev = 0; older = 0; younger = 0; price = 0; turn = 0; left = 0; traded = 0;
-    tick = 0; rank = 0; lots = 0; possible = 0; first = 0; last = 0; waiting = 0; largest = 0;
-    dest = 0; keep = 0 }
+    tick = 0; rank = 0; lots = 0; possible = 0; first = 0; last = 0; waiting = 0; outgoing = 0; queued = 0;
+    largest = 0; dest = 0; keep = 0 }
 
-(* [after] is the next message for this order, [next] the next to send
-   across all orders. Taking a message leaves it on the first list. *)
+(* Only the first untaken message of each order needs a place in the
+   send queue. Key it by send time. Then finishing an order can return
+   its whole chain to the pool at once, however the messages interleave. *)
 type pending = {
-  mutable slot : int;
   mutable action : action;
   mutable price : int;
   mutable total : int;
   mutable turn : int;
   mutable after : int;
-  mutable prev : int;
-  mutable next : int;
-  mutable taken : bool;
 }
 
-let pending after =
-  { slot = 0; action = New; price = 0; total = 0; turn = 0; after; prev = 0; next = 0; taken = false }
+let pending after = { action = New; price = 0; total = 0; turn = 0; after }
 
 type level = {
   mutable price : int;
@@ -221,6 +219,7 @@ type t = {
   bids : book;
   asks : book;
   ids : Index.t;
+  sending : Index.t;
   sides : int array;
   mutable issued : int;
   mutable turn : int;
@@ -236,7 +235,8 @@ type t = {
 }
 
 let create () =
-  { bids = book Buy min_int; asks = book Sell max_int; ids = Index.create (); sides = Grow.ints 256;
+  { bids = book Buy min_int; asks = book Sell max_int; ids = Index.create ();
+    sending = Index.create (); sides = Grow.ints 256;
     issued = 0; turn = 0; orders = [|order 0; order 0|]; free = 1; count = 0;
     messages = [|pending 0; pending 0|]; spare = 1; unsent = 0; bought = 0; sold = 0; cash = 0 }
 
@@ -272,6 +272,7 @@ let[@zero_alloc] wanted t side = (on t side).size
 
 let key b price = if b.side = Buy then lnot price else price
 let locate b price = Index.find b.prices (key b price)
+
 let[@zero_alloc] wanted_at t side ~price =
   let b = on t side in
   b.levels.(locate b price).lots
@@ -288,6 +289,7 @@ let ensure b price =
   j
 
 let lookup t n = t.ids.nodes.(Index.find t.ids n).value
+
 let[@zero_alloc] live t id =
   let i = lookup t (id asr 1) in
   i <> 0 && t.orders.(i).id = id
@@ -331,17 +333,19 @@ let known t id error =
   end;
   i
 
-let send t i action price total turn =
+let enqueue t i j =
+  t.orders.(i).outgoing <- j;
+  Index.set t.sending (Index.insert t.sending t.messages.(j).turn) i
+
+let send t i action price total =
   if t.spare = 0 then grow_messages t;
   let j = t.spare and a = t.messages and o = t.orders.(i) in
   let m = a.(j) in
   t.spare <- m.after;
-  m.slot <- i;
   m.action <- action;
   m.price <- price;
   m.total <- total;
-  m.turn <- turn;
-  m.taken <- false;
+  m.turn <- t.turn;
   m.after <- 0;
   if o.first = 0 then o.first <- j else a.(o.last).after <- j;
   o.last <- j;
@@ -349,37 +353,43 @@ let send t i action price total turn =
   (* A fill or drop can answer New on its own. Keep the maximum of
      everything after it so that answer needn't walk the queue. *)
   if action <> New then o.largest <- Int.max o.largest total;
-  m.prev <- a.(0).prev;
-  m.next <- 0;
-  a.(m.prev).next <- j;
-  a.(0).prev <- j;
+  if o.outgoing = 0 then enqueue t i j;
+  o.queued <- o.queued + 1;
   t.unsent <- t.unsent + 1
 
-let unlink t (m : pending) =
-  t.messages.(m.prev).next <- m.next;
-  t.messages.(m.next).prev <- m.prev;
-  t.unsent <- t.unsent - 1
-
 let[@zero_alloc] take t =
-  let j = t.messages.(0).next in
-  if j = 0 then invalid_arg "Working.take: nothing to send";
-  let m = t.messages.(j) in
-  unlink t m;
-  m.taken <- true;
-  let id = t.orders.(m.slot).id in
-  #{ id; action = m.action; side = side id; price = m.price; total = m.total }
+  let k = Index.needing t.sending 1 in
+  if k = 0 then invalid_arg "Working.take: nothing to send";
+  let i = t.sending.nodes.(k).value in
+  let o = t.orders.(i) in
+  let m = t.messages.(o.outgoing) in
+  Index.remove t.sending k;
+  if m.after = 0 then o.outgoing <- 0 else enqueue t i m.after;
+  o.queued <- o.queued - 1;
+  t.unsent <- t.unsent - 1;
+  #{ id = o.id; action = m.action; side = side o.id; price = m.price; total = m.total }
 
 let pop t o =
   let j = o.first in
   let m = t.messages.(j) in
-  if not m.taken then unlink t m;
   o.first <- m.after;
   o.waiting <- o.waiting - 1;
   m.after <- t.spare;
   t.spare <- j
 
-let clear t o =
-  while o.first <> 0 do pop t o done;
+let clear t (o : order) =
+  if o.outgoing <> 0 then begin
+    Index.remove t.sending (Index.find t.sending t.messages.(o.outgoing).turn);
+    t.unsent <- t.unsent - o.queued;
+    o.queued <- 0;
+    o.outgoing <- 0
+  end;
+  if o.first <> 0 then begin
+    t.messages.(o.last).after <- t.spare;
+    t.spare <- o.first;
+    o.first <- 0;
+    o.waiting <- 0
+  end;
   o.largest <- 0
 
 let expose b o lots =
@@ -470,7 +480,7 @@ let top_up t b price lots =
   o.traded <- 0;
   expose b o lots;
   project t b i price o.turn lots;
-  send t i New price lots o.turn;
+  send t i New price lots;
   o.id
 
 let[@zero_alloc] place t side ~price ~lots =
@@ -483,11 +493,12 @@ let[@zero_alloc] place t side ~price ~lots =
 let amend t b i price lots =
   let o = t.orders.(i) in
   let action = if lots = 0 then Cancel else if price = o.tick && lots < o.lots then Reduce else Move in
-  let turn = if action = Move then next_turn t else o.rank in
+  let sent = next_turn t in
+  let turn = if action = Move then sent else o.rank in
   let price = if action = Cancel then o.tick else price in
   expose b o (Int.max lots o.possible);
   project t b i price turn lots;
-  send t i action price (o.traded + lots) turn
+  send t i action price (o.traded + lots)
 
 let[@zero_alloc] change t id ~price ~lots =
   if lots < 0 || not (valid price) then invalid_arg "Working.change: invalid price or lots";
@@ -496,7 +507,7 @@ let[@zero_alloc] change t id ~price ~lots =
     let o = t.orders.(i) and b = on t (side id) in
     if lots <> o.lots || (lots > 0 && price <> o.tick) then begin
       check b o lots "Working.change: too many lots";
-      if lots > 0 && (price <> o.tick || lots > o.lots) && t.turn = max_int then
+      if t.turn = max_int then
         invalid_arg "Working.change: no more turns";
       amend t b i price lots
     end
@@ -549,7 +560,7 @@ let gaps b held limit =
   else if held < 0 then Int.max 0 (clamped limit (-(held + b.exposure)))
   else Int.max 0 (fits - b.exposure)
 
-let moves t b =
+let changes t b =
   let turns = ref 0 in
   for k = 0 to b.length - 1 do
     let l = b.levels.(b.sorted.(k)) in
@@ -563,10 +574,18 @@ let moves t b =
         if dest <> 0 then begin
           let gap = b.prices.nodes.(dest).value in
           o.keep <- Int.min gap o.lots;
-          Index.set b.prices dest (gap - o.keep);
-          incr turns
+          Index.set b.prices dest (gap - o.keep)
         end;
+        incr turns;
         i := o.younger
+      done
+    end else if l.lots > l.target then begin
+      let i = ref l.youngest and excess = ref (l.lots - l.target) in
+      while !excess > 0 do
+        let o = t.orders.(!i) in
+        excess := !excess - o.lots;
+        incr turns;
+        i := o.older
       done
     end
   done;
@@ -576,16 +595,16 @@ let moves t b =
    free room until its answer arrives. *)
 let plan t b held limit =
   let room = gaps b held limit in
-  let turns = moves t b in
-  let extra = ref 0 and news = ref 0 in
+  let turns = changes t b in
+  let extra = ref 0 and orders = ref 0 in
   for k = 0 to b.length - 1 do
     let j = b.sorted.(k) in
     let l = b.levels.(j) in
     l.extra <- Int.min (room - !extra) b.prices.nodes.(j).value;
     extra := !extra + l.extra;
-    if l.extra > 0 then incr news
+    if l.extra > 0 then incr orders
   done;
-  #(!extra <= max_int - b.exposure, !news, turns + !news)
+  #(!extra <= max_int - b.exposure, !orders, turns + !orders)
 
 let apply t b =
   for k = 0 to b.length - 1 do
@@ -624,7 +643,7 @@ let[@zero_alloc] update t ~limit =
   let held = position t in
   let #(buy, nb, tb) = plan t bids held limit in
   let #(sell, ns, ts) = plan t asks (-held) limit in
-  if not (buy && sell) || nb + ns > (max_int lsr 1) - t.issued || tb + ts > max_int - t.turn then begin
+  if not (buy && sell) || nb + ns > (max_int lsr 1) - t.issued || tb > max_int - t.turn - ts then begin
     finish bids;
     finish asks;
     invalid_arg "Working.update: too many lots, ids or turns"
@@ -662,7 +681,7 @@ let answering t id unknown empty =
   let i = known t id unknown in
   if i <> 0 then begin
     let o = t.orders.(i) in
-    if o.first = 0 || not t.messages.(o.first).taken then invalid_arg empty
+    if o.first = o.outgoing then invalid_arg empty
   end;
   i
 
@@ -709,7 +728,7 @@ let reported t id unknown untaken =
   let i = known t id unknown in
   if i <> 0 then begin
     let o = t.orders.(i) in
-    if o.left = 0 && not t.messages.(o.first).taken then invalid_arg untaken
+    if o.left = 0 && o.first = o.outgoing then invalid_arg untaken
   end;
   i
 
