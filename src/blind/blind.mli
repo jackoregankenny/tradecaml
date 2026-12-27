@@ -153,7 +153,7 @@ module Past : sig @@ stateless
       reducing or cancelling them arrives, so this counts them. If the orders
       already sent could pass [limit], how far below zero says by how much.
       A strategy that never bids for more than this never holds more than
-      [limit], whatever its delay. *)
+      [limit], whatever its delay. [max_int] is no limit. *)
 
   val can_sell : 'e t @ local -> limit:int -> int [@@zero_alloc]
   (** The same for the ask, and a position below [-limit]. *)
@@ -288,9 +288,10 @@ module Log : sig
 end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
-(** Starts flat, with no orders. O(n + m log n) for [n] events and [m]
-    messages and trades, however long orders rest. Clears [log], then adds each trade as it
-    happens, so if the strategy raises it holds those until then.
+(** Starts flat, with no orders. O(1) for an event that changes nothing. Each
+    message and trade is about O(log n), however long orders rest, plus the
+    prices an arriving order walks through. Clears [log], then adds each trade
+    as it happens, so if the strategy raises it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the

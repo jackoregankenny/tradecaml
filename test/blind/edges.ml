@@ -47,3 +47,22 @@ let () =
   in
   let result = run (finish r) ~delay:1 ~post_only:false buyer in
   assert (result.sent = 3 && result.taken = 1 && result.cash = -2)
+
+(* With no limit there is always room, short or with a bid working. *)
+let () =
+  let h = Hindsight.create () in
+  let r = Recorder.create h in
+  for time = 0 to 2 do
+    ignore (Hindsight.begin_event h : int);
+    if time = 0 then Hindsight.resized h ~side:Buy ~price:1 ~by:5;
+    Hindsight.touch h ~bid:1 ~ask:no_ask;
+    Recorder.see r ~time ()
+  done;
+  let seller =
+    let open Pure in
+    strategy ~start:(fun () -> ()) (fun () p ->
+        let buy = Past.can_buy p ~limit:max_int and sell = Past.can_sell p ~limit:max_int in
+        if buy <> max_int || sell <> max_int + Past.position p then failwith "no limit";
+        #{ bid = 0; bid_size = 7; ask = 1; ask_size = (if Past.event p = 0 then 2 else 0) })
+  in
+  assert (Result.position (run (finish r) ~delay:0 ~post_only:false seller) = -2)

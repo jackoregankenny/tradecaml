@@ -204,10 +204,14 @@ module Past = struct
   let[@zero_alloc] bid_size (p @ local) = p.buy.size
   let[@zero_alloc] ask_size (p @ local) = p.sell.size
 
+  (* A limit near [max_int] means no limit, so stop there. *)
+  let[@inline] clamped a b =
+    let sum = a + b in
+    if (a lxor sum) land (b lxor sum) >= 0 then sum else if a < 0 then min_int else max_int
+
   let[@inline] room held w limit =
-    let worst = add held w.exposure in
-    let spare = add limit (-worst) in
-    if spare < 0 then spare else add spare w.size
+    let spare = clamped limit (-add held w.exposure) in
+    if spare < 0 then spare else clamped spare w.size
 
   let[@zero_alloc] [@inline always] can_buy (p @ local) ~limit = room p.position p.buy limit
   let[@zero_alloc] [@inline always] can_sell (p @ local) ~limit = room (-p.position) p.sell limit
