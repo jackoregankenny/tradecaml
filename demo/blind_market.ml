@@ -14,8 +14,8 @@ let maker { limit; thin; lean } =
     let join size other position =
       position < limit && size > 0 && 100 * size >= (thin + lean * position) * other
     in
-    #( (if join bids asks held then bid else Blind.no_bid),
-       if join asks bids (-held) then ask else Blind.no_ask ))
+    #{ bid; bid_size = (if join bids asks held then 1 else 0);
+       ask; ask_size = (if join asks bids (-held) then 1 else 0) })
 
 (* Compress a simulated day to one event every two seconds, 09:00–15:00.
    Keep the quotes outside the strategy for marking positions on the chart. *)
@@ -39,15 +39,16 @@ let record seed =
     next := stop;
     if stop = Array.length quotes then Some (recorder, quotes) else None
 
-(* Mark each position at the price to close it, just as Result.worth does.
+(* Mark at the touch during the day and use the exact closing trade at the end.
    Log.event still counts from the open when we test the afternoon. *)
-let line quotes log ~first ~length =
+let line quotes log result ~first ~length =
   let module Log = Blind.Log in
   let trade = ref 0 and held = ref 0 and cash = ref 0 and last = ref 0 in
   Array.init length (fun i ->
       let event_id = first + i in
       while !trade < Log.length log && Log.event log !trade = event_id do
-        let qty = match Log.side log !trade with Buy -> 1 | Sell -> -1 in
+        let lots = Log.lots log !trade in
+        let qty = match Log.side log !trade with Buy -> lots | Sell -> -lots in
         last := Log.price log !trade;
         held := !held + qty;
         cash := !cash - qty * !last;
@@ -56,7 +57,7 @@ let line quotes log ~first ~length =
       let q = quotes.(event_id) in
       let mark = if !held > 0 then q.bid else q.ask in
       let mark = if mark = Blind.no_bid || mark = Blind.no_ask then !last else mark in
-      !cash + !held * mark)
+      if i + 1 = length then Blind.Result.worth result else !cash + !held * mark)
 
 (* The rejected array read never runs, but Blind can't tell where an immutable
    list came from. So capture the quotes from one minute on, and join a side
@@ -69,18 +70,18 @@ let dishonest (quotes : quote array) =
   Blind.strategy ~start:(fun () -> ref later) (fun later past ->
     let now = Blind.Past.seen past and held = Blind.Past.position past in
     match !later with
-    | [] -> #(Blind.no_bid, Blind.no_ask)
+    | [] -> #{ bid = Blind.no_bid; bid_size = 0; ask = Blind.no_ask; ask_size = 0 }
     | soon :: rest ->
         later := rest;
-        #( (if held < 3 && soon.bid >= now.bid then now.bid else Blind.no_bid),
-           if held > -3 && soon.ask <= now.ask then now.ask else Blind.no_ask ))
+        #{ bid = now.bid; bid_size = (if held < 3 && soon.bid >= now.bid then 1 else 0);
+           ask = now.ask; ask_size = (if held > -3 && soon.ask <= now.ask then 1 else 0) })
 
 let comparison (recorder, quotes) =
   let day = Blind.finish recorder in
   let replay strategy =
     let log = Blind.Log.create () in
-    ignore (Blind.run ~log day ~delay:0 ~post_only:true strategy);
-    line quotes log ~first:0 ~length:(Blind.Day.length day)
+    let result = Blind.run ~log day ~delay:0 ~post_only:true strategy in
+    line quotes log result ~first:0 ~length:(Blind.Day.length day)
   in
   replay (maker { limit = 3; thin = 0; lean = 0 }), replay (dishonest quotes)
 
@@ -114,8 +115,8 @@ let run ?log day rule =
 
 let morning day rule =
   let log = Blind.Log.create () in
-  ignore (run ~log day rule);
-  line day.quotes log ~first:0 ~length:noon
+  let result = run ~log day rule in
+  line day.quotes log result ~first:0 ~length:noon
 
 let test day rule =
   match Once.take day.afternoon with
@@ -123,7 +124,7 @@ let test day rule =
   | Some afternoon ->
       let log = Blind.Log.create () in
       let result = Blind.test ~log afternoon ~delay:0 ~post_only:true (maker rule) in
-      Some (result, line day.quotes log ~first:noon ~length:noon)
+      Some (result, line day.quotes log result ~first:noon ~length:noon)
 
 (* One more day, a step at a time so the page can yield: find the best of
    [rules] that morning, then test it that afternoon. *)

@@ -79,12 +79,12 @@ open Pure
 
 let quote (prices : int array) =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    #(prices.(Blind.Past.event past + 1), Blind.no_ask))
+    #{ bid = prices.(Blind.Past.event past + 1); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
 ```
 
 ```
-5 |     #(prices.(Blind.Past.event past + 1), Blind.no_ask))
-          ^^^^^^
+5 |     #{ bid = prices.(Blind.Past.event past + 1); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^
 Error: This value is "immutable"
          because it is used inside the function [...]
          which is expected to be "stateless".

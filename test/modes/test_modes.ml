@@ -45,7 +45,7 @@ let maker () =
     let price = float_of_int (Blind.Past.seen past) in
     Stats.Ewm.add e ~at:(Float_u.of_float at) (Float_u.of_float price);
     let mid = int_of_float (Float_u.to_float (Stats.Ewm.mean e)) in
-    #(mid - 1, mid + 1))
+    #{ bid = mid - 1; bid_size = 1; ask = mid + 1; ask_size = 1 })
 
 let replay () =
   let h = Hindsight.create () in
