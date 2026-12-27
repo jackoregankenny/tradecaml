@@ -8,12 +8,25 @@ let () =
   let at = begin_event h in
   touch h ~bid:min_int ~ask:max_int;
   let born = begin_event h in
-  rested h ~side:Sell ~price:low;
+  rested h ~side:Sell ~price:low ~lots:max_int;
+  resized h ~side:Sell ~price:low ~by:max_int;
+  (match resized h ~side:Sell ~price:low ~by:1 with
+   | exception Invalid_argument _ -> ()
+   | () -> assert false);
   touch h ~bid:min_int ~ask:low;
   let trade = begin_event h in
-  executed h ~side:Sell ~price:low ~born;
-  rested h ~side:Buy ~price:high;
+  executed h ~side:Sell ~price:low ~born ~lots:max_int;
+  resized h ~side:Sell ~price:low ~by:(-max_int);
+  rested h ~side:Buy ~price:high ~lots:3;
+  resized h ~side:Buy ~price:high ~by:3;
   touch h ~bid:high ~ask:max_int;
+  assert (size h ~at:born ~side:Sell ~price:low = max_int);
+  assert (size h ~at:trade ~side:Sell ~price:low = 0);
+  assert (next h ~at:trade ~side:Buy ~price:high = min_int);
+  assert (next h ~at:born ~side:Sell ~price:low = max_int);
+  assert (fill_after h ~at ~after:born ~side:Sell ~price:low = trade);
+  assert (fill_lots h ~at ~event:trade ~side:Sell ~price:low = max_int);
+  assert (fill_lots h ~at:born ~event:trade ~side:Sell ~price:low = 3);
   assert (fill h ~at ~side:Buy ~price:low = born);
   assert (fill h ~at:born ~side:Sell ~price:high = trade);
   assert (fill h ~at:trade ~side:Sell ~price:high = marketable);

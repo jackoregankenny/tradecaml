@@ -41,7 +41,9 @@ val create : ?tick:int -> ?hindsight:Hindsight.t -> unit -> t
 (** O(1). [hindsight] must be empty, and fed only through this stock. Its
     prices are ITCH's divided by [tick] (default 1, $0.0001): 100 makes them
     cents. A price between ticks is recorded so that every order on a tick
-    still fills exactly when it should. {!book} keeps ITCH's prices.
+    still fills exactly when it should. Bids round down and asks up.
+    Displayed shares at the same tick add up, including while halted.
+    {!book} keeps ITCH's prices.
     @raise Invalid_argument if [tick < 1] or [hindsight] has events. *)
 
 val apply : t -> Decoder.t -> bool [@@zero_alloc]
@@ -56,12 +58,14 @@ val apply : t -> Decoder.t -> bool [@@zero_alloc]
 
     Costs what {!Md.Orders} and {!Hindsight} cost, plus O(log orders) for an
     order shown late, O(k log levels) for a reopening's print with k levels
-    priced through it, and a scan of the orders shown late since that print, at
-    or through its price, for a message that may settle it. Buffer growth aside, allocates nothing.
+    priced through it, O(n log n) for n levels when matching resumes, and
+    a scan of the orders shown late since that print, at or through its
+    price, for a message that may settle it. Buffer growth aside, allocates
+    nothing.
     @raise Invalid_argument before changing anything if the message contradicts
     the book, as when the stream has a gap, if it gives a new order the number
     of an earlier one that was the highest when shown, or if [hindsight] is
-    full or frozen. *)
+    full or frozen, or the shares displayed at a tick would overflow. *)
 
 val events : t -> int [@@zero_alloc]
 

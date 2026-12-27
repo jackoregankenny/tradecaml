@@ -44,3 +44,10 @@
  (modules slice unseen)
  (modes native)
  (libraries itch))
+
+(rule
+ (alias whole_day)
+ (action
+  (progn
+   (run %{exe:real_hindsight.exe} %{env:TRADECAML_DATA=data}/itch/busy.itch 6 20000)
+   (run %{exe:real_hindsight.exe} %{env:TRADECAML_DATA=data}/itch/halts.itch 12 20000))))

@@ -144,7 +144,9 @@ let check seed =
   let events = Array.of_list (List.map (fun s ->
       let m = decode s in
       assert (Itch.Stock.apply stock m && Itch.Stock.apply plain m);
-      Ghost.step slow m) log)
+      let event = Ghost.step slow m in
+      Ghost.check_book h slow.live ~at:(Itch.Stock.events stock - 1) ~tick;
+      event) log)
   in
   let n, early = Auction.check h ~tick raw in
   reopenings := !reopenings + n;
@@ -156,6 +158,7 @@ let check seed =
       List.iter (fun side ->
           for price = 98 / tick to 111 / tick do
             let want = Ghost.fate events ~at ~side ~price:(price * tick) and got = Hindsight.fill h ~at ~side ~price in
+            Ghost.follow h events ~tick ~at ~side ~price ~lots:max_int;
             if want <> got then
               failwith (Printf.sprintf "seed %d: ghost after event %d at %d: followed to %d, Hindsight says %d" seed at price want got)
           done) [ Hindsight.Buy; Sell ]) events
@@ -171,6 +174,23 @@ let follow log =
 let never = Hindsight.never
 let marketable = Hindsight.marketable
 let live = action "T"
+
+let () =
+  let h = Hindsight.create () in
+  let s = Itch.Stock.create ~tick:10 ~hindsight:h () in
+  let say m = assert (Itch.Stock.apply s (decode m)) in
+  List.iter say [ add 1 "S" 8 101; add 2 "S" 3 109; add 3 "S" 7 120;
+                  add 4 "B" 9 99; add 5 "B" 4 80; live; reduce 1 1 ];
+  let lots side price = Hindsight.fill_lots h ~at:4 ~event:6 ~side ~price in
+  assert (lots Buy 11 = 10 && lots Buy 12 = 17);
+  assert (lots Sell 9 = 9 && lots Sell 8 = 13);
+  assert (Hindsight.size h ~at:4 ~side:Sell ~price:11 = 11);
+  say (trade_at 3 5 113);
+  assert (Hindsight.size h ~at:7 ~side:Sell ~price:12 = 2);
+  assert (Hindsight.fill_lots h ~at:6 ~event:7 ~side:Sell ~price:11 = 5);
+  say (cross 1 115);
+  assert (Hindsight.fill_lots h ~at:7 ~event:8 ~side:Buy ~price:12 = max_int);
+  assert (Hindsight.fill_lots h ~at:7 ~event:8 ~side:Sell ~price:11 = max_int)
 
 let () =
   (* Order 5 is shown after 9 but was entered before it, so a bid placed in
