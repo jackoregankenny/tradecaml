@@ -1,3 +1,5 @@
+@@ portable
+
 (** Buffer growth for functions checked with [[@zero_alloc]].
 
     Growth allocates, but buffers grow by half again, so it is amortised

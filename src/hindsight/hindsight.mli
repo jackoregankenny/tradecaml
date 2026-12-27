@@ -1,3 +1,5 @@
+@@ portable
+
 (** First fill of a tiny passive order, anywhere in a recorded day.
     It joins the back of its price queue just after an event and never
     cancels. Assume price-time priority and unchanged order flow.
@@ -64,6 +66,10 @@ val touch : t -> bid:int -> ask:int -> unit [@@zero_alloc]
 (** Close with the best prices after the event, [bid < ask]. Use
     [min_int] for no bid, [max_int] for no ask. *)
 
+val freeze : t -> unit [@@zero_alloc]
+(** Refuse any more events. O(1). Queries never write, so a frozen record can
+    be read from several domains at once, if they all start after this. *)
+
 (** {2 Queries}
 
     Query between events. All placement events must be closed. *)
@@ -71,6 +77,10 @@ val touch : t -> bid:int -> ask:int -> unit [@@zero_alloc]
 val length : t -> int [@@zero_alloc]
 (** Number of closed events, in [0 .. capacity]. O(1). Like {!fill}, raises
     [Invalid_argument] during an unfinished event. *)
+
+val best : t -> at:int -> side:side -> int [@@zero_alloc]
+(** Best price resting on [side] just after a closed event, as given to
+    {!touch}: [min_int] for no bid, [max_int] for no ask. O(log(N+1)). *)
 
 val marketable : int
 (** [-1]. Would take liquidity immediately at placement. *)
