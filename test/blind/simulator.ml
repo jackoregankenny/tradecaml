@@ -36,7 +36,7 @@ let run events ~first ~stop ~post_only ~delay decide =
   let book = ref [] and flight = Queue.create () and tickets = ref [] in
   let sent = ref 0 and bought = ref 0 and sold = ref 0 and cash = ref 0 in
   let refused = ref 0 and taken = ref 0 and last = ref 0 in
-  let trades = ref [] and views = ref [] in
+  let trades = ref [] and steps = ref [] in
   let active side = List.filter (fun t -> t.direction = side && wanted t > 0) !tickets in
   let quote side =
     match active side with
@@ -208,8 +208,8 @@ let run events ~first ~stop ~post_only ~delay decide =
       let bid, bid_size = quote Buy and ask, ask_size = quote Sell in
       let v = { event; time; seen; position = !bought - !sold; cash = !cash;
                 bid; bid_size; ask; ask_size; can_buy = room Buy; can_sell = room Sell } in
-      views := v :: !views;
-      let (#{ bid; bid_size; ask; ask_size } : Blind.quote) = decide v in
+      let (bid, bid_size, ask, ask_size) as q = decide v in
+      steps := (v, q) :: !steps;
       send time Buy bid bid_size;
       send time Sell ask ask_size;
       while not (Queue.is_empty flight) &&
@@ -240,4 +240,4 @@ let run events ~first ~stop ~post_only ~delay decide =
       refused = !refused; sent = !sent; cash = !cash; closing;
       value = value true; taken_value = value false }
   in
-  result, List.rev !trades, List.rev !views
+  result, List.rev !trades, List.rev !steps
