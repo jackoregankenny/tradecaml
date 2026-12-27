@@ -1,3 +1,5 @@
+@@ portable
+
 (** A headless price ladder. Layout changes take effect immediately.
     Call {!sync} before drawing to refresh quantities and row versions.
     All prices are integer ticks. All quantities are integer lots, summed

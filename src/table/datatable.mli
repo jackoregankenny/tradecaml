@@ -1,3 +1,5 @@
+@@ portable
+
 (** Headless view state for a data table: what a browser table and a
     terminal table both render from.
 

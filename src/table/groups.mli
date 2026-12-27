@@ -1,3 +1,5 @@
+@@ portable
+
 (** The group tree.
 
     Group 0 is the whole table. A group at level [l >= 1] holds the rows

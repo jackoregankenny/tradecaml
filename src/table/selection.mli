@@ -1,3 +1,5 @@
+@@ portable
+
 (** The selection and the current row, held by entry rather than by
     position, so they stay on their rows when the table re-sorts or
     filters. Header entries are dropped when the table regroups
