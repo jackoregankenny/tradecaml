@@ -87,9 +87,10 @@ let check () =
   let trades = contents log in
   assert (trades = [0, Hindsight.Buy, 2, true; 1, Hindsight.Sell, 1, true]);
   bounds log;
-  let reject delay s =
+  (* A run refused outright leaves the log. One that fails leaves its trades. *)
+  let reject delay ~leaves s =
     invalid (fun () -> run day delay s);
-    assert (contents log = trades);
+    assert (contents log = leaves);
     invalid (fun () ->
         let h = Hindsight.create () in
         let r = Recorder.create h in
@@ -99,9 +100,9 @@ let check () =
         done;
         let #(_, sealed) = split r ~from:min_int in
         test ~log sealed ~delay ~post_only:false s);
-    assert (contents log = trades);
+    assert (contents log = leaves);
     assert (run day 0 good = result && contents log = trades)
   in
-  reject (-1) good;
-  List.iter (fun bad -> reject 0 (orders bad)) [1; 2; 3; 4; 5];
+  reject (-1) good ~leaves:trades;
+  List.iter (fun bad -> reject 0 (orders bad) ~leaves:[0, Hindsight.Sell, 1, true]) [1; 2; 3; 4; 5];
   assert (run other 0 good = result && contents log = trades)

@@ -151,7 +151,8 @@ val strategy :
     order sent on seeing it reaches the exchange. Orders sent at event [i]
     take effect just after the last event no later than [time i + delay].
     With no delay, that is just after [i] itself or the last event with the
-    same time.
+    same time. Orders arrive in the order sent, the bid first from one event.
+    Those that would arrive later than the last event never do.
 
     {b Changing a quote} sends a message, and a new price goes to the back of
     its queue. Keeping the price sends nothing and keeps the place. If an
@@ -207,7 +208,8 @@ end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
 (** Starts flat, with no orders. O(n + m log n) for [n] events and [m]
-    messages, however long orders rest. Fills [log], first clearing it.
+    messages, however long orders rest. Clears [log], then adds each trade as it
+    happens, so if the strategy raises it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0] or the strategy returns a bid at or
