@@ -1,3 +1,3 @@
 let quote () =
   Blind.strategy ~start:(fun () -> ()) (fun () _ ->
-    #(Random.int 100, Blind.no_ask))
+    #{ bid = Random.int 100; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })

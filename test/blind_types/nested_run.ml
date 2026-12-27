@@ -1,4 +1,4 @@
 let quote day other =
   Blind.strategy ~start:(fun () -> ()) (fun () _ ->
     let result = Blind.run day ~delay:0 ~post_only:true other in
-    #(result.cash, Blind.no_ask))
+    #{ bid = result.cash; bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
