@@ -143,27 +143,41 @@ module Count = struct
     t.data.(slot t.data price + 2) <- n + lots
 end
 
-(* Each side keeps its orders in two queues over one pool, whose slot 0 links
-   the ends of both. [next] and [prev] join all that could trade, oldest first,
-   with those yet to arrive last. [younger] and [older] join those still wanted,
-   which skips any whose cancel is on its way. *)
+(* Slot 0 links the ends of the exchange queue, best price first, then
+   oldest. Orders still on their way have no place in it yet. Independently,
+   [older] and [younger] link orders still wanted at each price. An order
+   can be wanted at one price while trading at another. *)
 type order = {
   mutable next : int;
   mutable prev : int;
   mutable younger : int;
   mutable older : int;
   mutable issued : int;  (* the event it was sent at *)
+  mutable want : int;
   mutable total : int;  (* lots wanted of it, with those [filled] *)
   mutable filled : int;
   mutable left : int;  (* lots at the exchange *)
   mutable born : int;  (* its place in the queue, or -1 before it arrives *)
-  mutable behind : int;  (* lots that must reach it first, no fewer than any older order's *)
+  mutable behind : int;  (* lots that must reach it first *)
   mutable price : int;
+  mutable fresh : int;  (* lots that came to rest in the current event *)
 }
 
 let empty next =
-  { next; prev = 0; younger = 0; older = 0; issued = max_int; total = 0;
-    filled = 0; left = 0; born = -1; behind = 0; price = 0 }
+  { next; prev = 0; younger = 0; older = 0; issued = max_int; want = 0; total = 0;
+    filled = 0; left = 0; born = -1; behind = 0; price = 0; fresh = 0 }
+
+(* The first [count] levels are wanted, best first. During a change they
+   include both old and new prices. [target] is zero between changes. *)
+type level = {
+  mutable tick : int;
+  mutable lots : int;
+  mutable oldest : int;
+  mutable youngest : int;
+  mutable target : int;
+}
+
+let level () = { tick = 0; lots = 0; oldest = 0; youngest = 0; target = 0 }
 
 type working = {
   side : Hindsight.side;
@@ -174,14 +188,27 @@ type working = {
   mutable orders : order array;
   mutable free : int;
   mutable fills : int;
+  mutable levels : level array;
+  mutable count : int;
   mutable wanted : int;
   mutable size : int;
   mutable exposure : int;  (* resting plus incoming new lots *)
+  mutable changed : bool;
 }
 
 let working side opposite none =
   { side; opposite; none; gone = Count.create opposite ~gone:true; waiting = Count.create side ~gone:false;
-    orders = [|empty 0; empty 0|]; free = 1; fills = Hindsight.never; wanted = none; size = 0; exposure = 0 }
+    orders = [|empty 0; empty 0|]; free = 1; fills = Hindsight.never; levels = [|level ()|];
+    count = 0; wanted = none; size = 0; exposure = 0; changed = false }
+
+let[@inline] better side a b = match side with Hindsight.Buy -> a > b | Sell -> a < b
+
+let[@zero_alloc] rec locate w price i =
+  if i = w.count || not (better w.side w.levels.(i).tick price) then i else locate w price (i + 1)
+
+let[@zero_alloc] at_price w price =
+  let i = locate w price 0 in
+  if i < w.count && w.levels.(i).tick = price then w.levels.(i).lots else 0
 
 module Past = struct
   type ('e : immutable_data) t = {
@@ -212,6 +239,9 @@ module Past = struct
   let[@zero_alloc] bid_size (p @ local) = p.buy.size
   let[@zero_alloc] ask_size (p @ local) = p.sell.size
 
+  let[@zero_alloc] bid_at (p @ local) ~price = at_price p.buy price
+  let[@zero_alloc] ask_at (p @ local) ~price = at_price p.sell price
+
   (* A limit near [max_int] means no limit, so stop there. *)
   let[@inline] clamped a b =
     let sum = a + b in
@@ -228,13 +258,64 @@ module Past = struct
   let[@zero_alloc] [@inline always] can_sell (p @ local) ~limit = room (-p.position) p.sell limit
 end
 
+(* Save each side's requests in call order. Repeating them takes a single
+   pass even when the strategy lists prices out of order or more than once.
+   A fill, refusal or limit cut also means we must work out the changes. *)
+module Quotes = struct
+  type requests = {
+    mutable data : int array;
+    mutable stop : int;
+    mutable previous : int;
+    mutable same : bool;
+    mutable sum : int;
+    mutable best : int;
+  }
+
+  type t = { bids : requests; asks : requests; mutable cap : int }
+
+  let requests () = { data = [||]; stop = 0; previous = 0; same = true; sum = 0; best = 0 }
+  let create () = { bids = requests (); asks = requests (); cap = max_int }
+
+  let[@inline] clear r none =
+    r.previous <- r.stop;
+    r.stop <- 0;
+    r.sum <- 0;
+    r.best <- none;
+    r.same <- true
+
+  let[@zero_alloc] request r side price lots =
+    if lots > 0 && price <> no_bid && price <> no_ask then begin
+      let sum = add r.sum lots and i = r.stop in
+      if i = Array.length r.data then r.data <- Grow.ints_keep r.data (Int.max 8 (2 * i)) ~fill:0;
+      if r.data.(i) <> price || r.data.(i + 1) <> lots then begin
+        r.same <- false;
+        r.data.(i) <- price;
+        r.data.(i + 1) <- lots
+      end;
+      r.stop <- i + 2;
+      r.sum <- sum;
+      if better side price r.best then r.best <- price
+    end
+
+  let[@zero_alloc] bid (t @ local) ~price ~lots = request t.bids Buy price lots
+  let[@zero_alloc] ask (t @ local) ~price ~lots = request t.asks Sell price lots
+  let[@zero_alloc] limit (t @ local) n =
+    if n < 0 then invalid_arg "Blind.Quotes.limit: negative limit";
+    t.cap <- n
+end
+
 type ('e : immutable_data) strategy =
   | Strategy : ('e : immutable_data) 's.
       { start : (unit -> 's) @@ stateless portable;
         step : ('s -> 'e Past.t @ local -> quote) @@ stateless portable }
       -> 'e strategy
+  | Ladder : ('e : immutable_data) 's.
+      { start : (unit -> 's) @@ stateless portable;
+        step : ('s -> 'e Past.t @ local -> Quotes.t @ local -> unit) @@ stateless portable }
+      -> 'e strategy
 
 let strategy ~start step = Strategy { start; step }
+let ladder ~start step = Ladder { start; step }
 
 module Fee = struct
   type t = Per_lot of float | Of_value of float
@@ -289,7 +370,7 @@ module Log = struct
 end
 
 (* A single message ring preserves send order even when times repeat.
-   An order slot may be reused: only one new order per side per event,
+   An order slot may be reused: only after the last send of the event,
    so any message older than [issued] belongs to a previous occupant. *)
 type message = {
   mutable event : int;
@@ -344,19 +425,48 @@ let[@zero_alloc] send t (w : working) event slot price total =
   m.total <- total;
   t.sent <- add t.sent 1
 
-let[@zero_alloc] top_up t w event price lots =
-  if w.free = 0 then grow_orders w;
-  let a = w.orders and i = w.free in
-  let o = a.(i) in
-  w.free <- o.next;
-  o.prev <- a.(0).prev;
-  o.next <- 0;
-  a.(o.prev).next <- i;
-  a.(0).prev <- i;
-  o.older <- a.(0).older;
+(* Like the order pool, the level pool grows only by doubling. *)
+let[@zero_alloc assume] [@inline never] grow_levels w =
+  let a = w.levels in
+  w.levels <- Stdlib.Array.init (2 * w.count) (fun i -> if i < w.count then a.(i) else level ())
+
+let[@zero_alloc] request w price lots =
+  let i = locate w price 0 in
+  if i = w.count || w.levels.(i).tick <> price then begin
+    if w.count = Array.length w.levels then grow_levels w;
+    let l = w.levels.(w.count) in
+    for j = w.count downto i + 1 do w.levels.(j) <- w.levels.(j - 1) done;
+    l.tick <- price;
+    w.levels.(i) <- l;
+    w.count <- w.count + 1
+  end;
+  let l = w.levels.(i) in
+  l.target <- l.target + lots
+
+let[@inline] remove_level w i =
+  let l = w.levels.(i) in
+  w.count <- w.count - 1;
+  for j = i to w.count - 1 do w.levels.(j) <- w.levels.(j + 1) done;
+  w.levels.(w.count) <- l
+
+let[@inline] want w l i (o : order) lots =
+  o.want <- l.tick;
+  o.older <- l.youngest;
   o.younger <- 0;
-  a.(o.older).younger <- i;
-  a.(0).older <- i;
+  if l.youngest = 0 then l.oldest <- i else w.orders.(l.youngest).younger <- i;
+  l.youngest <- i;
+  l.lots <- l.lots + lots
+
+let[@inline] unwant w l (o : order) =
+  if o.older = 0 then l.oldest <- o.younger else w.orders.(o.older).younger <- o.younger;
+  if o.younger = 0 then l.youngest <- o.older else w.orders.(o.younger).older <- o.older
+
+let[@zero_alloc] top_up t w event l lots =
+  if w.free = 0 then grow_orders w;
+  let i = w.free in
+  let o = w.orders.(i) in
+  w.free <- o.next;
+  want w l i o lots;
   o.issued <- event;
   o.total <- lots;
   o.filled <- 0;
@@ -364,67 +474,134 @@ let[@zero_alloc] top_up t w event price lots =
   o.born <- -1;
   o.behind <- 0;
   w.exposure <- add w.exposure lots;
-  send t w event i price lots
+  send t w event i l.tick lots
 
-let[@inline] unwant w (o : order) =
-  w.orders.(o.older).younger <- o.younger;
-  w.orders.(o.younger).older <- o.older
-
-(* The oldest orders keep the lots still wanted. *)
-let[@zero_alloc] move t w event price size =
-  let left = ref size and i = ref w.orders.(0).younger in
-  while !i <> 0 do
-    let o = w.orders.(!i) in
-    let keep = Int.min !left (o.total - o.filled) in
-    if keep = 0 then unwant w o;
-    o.total <- o.filled + keep;
-    send t w event !i price o.total;
-    left := !left - keep;
-    i := o.younger
-  done
-
-let[@zero_alloc] reduce t w event lots =
-  let cut = ref lots in
-  while !cut > 0 do
-    let i = w.orders.(0).older in
+let[@zero_alloc] reduce t w event l =
+  while l.lots > l.target do
+    let i = l.youngest in
     let o = w.orders.(i) in
-    let n = Int.min !cut (o.total - o.filled) in
+    let n = Int.min (l.lots - l.target) (o.total - o.filled) in
+    l.lots <- l.lots - n;
     o.total <- o.total - n;
-    if o.total = o.filled then unwant w o;
-    send t w event i w.wanted o.total;
-    cut := !cut - n
+    if o.total = o.filled then unwant w l o;
+    send t w event i l.tick o.total
   done
 
-let[@zero_alloc] change t w event price size =
-  if price <> w.wanted then move t w event price size
-  else if size < w.size then reduce t w event (w.size - size);
-  if size > w.size then top_up t w event price (size - w.size);
-  w.size <- size;
-  w.wanted <- price
+(* Each order can move to only one price. Once a price has enough, all
+   subsequent moves go to worse prices or cancel outright. *)
+let[@zero_alloc] move t w event =
+  let dest = ref 0 in
+  for j = 0 to w.count - 1 do
+    let l = w.levels.(j) in
+    if l.target = 0 then begin
+      while l.oldest <> 0 do
+        let i = l.oldest in
+        let o = w.orders.(i) in
+        unwant w l o;
+        while !dest < w.count && w.levels.(!dest).lots >= w.levels.(!dest).target do incr dest done;
+        if !dest = w.count then o.total <- o.filled
+        else begin
+          let to_ = w.levels.(!dest) in
+          let keep = Int.min (to_.target - to_.lots) (o.total - o.filled) in
+          want w to_ i o keep;
+          o.total <- o.filled + keep
+        end;
+        send t w event i o.want o.total
+      done;
+      l.lots <- 0
+    end
+  done
 
-let[@inline] first w = w.orders.(w.orders.(0).next)
+let[@inline] best_wanted w = if w.count = 0 then w.none else w.levels.(0).tick
 
-let[@zero_alloc] schedule h w after =
-  let o = first w in
-  w.fills <- if o.born < 0 then Hindsight.never
-    else Hindsight.fill_after h ~side:w.side ~price:o.price ~at:o.born ~after
+let[@zero_alloc] change t w event room =
+  for i = 0 to w.count - 1 do
+    let l = w.levels.(i) in
+    if l.target > 0 && l.target < l.lots then reduce t w event l
+  done;
+  move t w event;
+  let spare = ref room in
+  w.size <- 0;
+  w.changed <- false;
+  for i = 0 to w.count - 1 do
+    let l = w.levels.(i) in
+    let n = Int.min !spare (l.target - l.lots) in
+    if n > 0 then top_up t w event l n;
+    spare := !spare - n;
+    if l.lots < l.target then w.changed <- true;
+    l.target <- 0;
+    w.size <- w.size + l.lots
+  done;
+  for i = w.count - 1 downto 0 do if w.levels.(i).lots = 0 then remove_level w i done;
+  w.wanted <- best_wanted w
+
+let[@zero_alloc] one t w event price size =
+  if size > 0 then request w price size;
+  change t w event max_int
+
+let[@zero_alloc] many t w event (r : Quotes.requests) held limit =
+  if w.changed || not r.same || r.stop <> r.previous then begin
+    for i = 0 to r.stop / 2 - 1 do request w r.data.(2 * i) r.data.(2 * i + 1) done;
+    (* Combine opposite signs first. Neither a large short position nor
+       exposure that is still in flight should wrap the allowance. *)
+    let room =
+      if limit = max_int then max_int
+      else if held < 0 then Int.max 0 (Past.clamped limit (-(held + w.exposure)))
+      else Int.max 0 (Int.max 0 (limit - held) - w.exposure)
+    in
+    change t w event room
+  end
 
 (* Only the part still wanted changes the strategy's quote. The exchange
    can fill more while a reduction is on its way. *)
-let[@inline] forget w (o : order) lots =
+let[@zero_alloc] forget w (o : order) lots =
   let wanted = o.total - o.filled in
   if wanted > 0 then begin
-    w.size <- w.size - Int.min lots wanted;
-    if w.size = 0 then w.wanted <- w.none;
-    if lots >= wanted then unwant w o
+    let i = locate w o.want 0 and n = Int.min lots wanted in
+    let l = w.levels.(i) in
+    w.changed <- true;
+    w.size <- w.size - n;
+    l.lots <- l.lots - n;
+    if lots >= wanted then unwant w l o;
+    if l.lots = 0 then begin
+      remove_level w i;
+      w.wanted <- best_wanted w
+    end
   end
 
-let[@zero_alloc] retire w i (o : order) =
+let[@inline] unlink w (o : order) =
   w.orders.(o.prev).next <- o.next;
-  w.orders.(o.next).prev <- o.prev;
+  w.orders.(o.next).prev <- o.prev
+
+let[@inline] retire w i (o : order) =
   o.issued <- max_int;
   o.next <- w.free;
   w.free <- i
+
+(* Delivery is in send order, so a placement goes behind all those at
+   the same price, even when they arrived after the same event. *)
+let[@zero_alloc] place w i (o : order) =
+  let a = w.orders in
+  let prev = ref a.(0).prev in
+  while !prev <> 0 && better w.side o.price a.(!prev).price do prev := a.(!prev).prev done;
+  o.prev <- !prev;
+  o.next <- a.(!prev).next;
+  a.(!prev).next <- i;
+  a.(o.next).prev <- i
+
+(* A late auction allotment can miss a better order. At one price anything
+   reaching a younger order also reaches the oldest. *)
+let[@zero_alloc] schedule h w after =
+  let i = ref w.orders.(0).next and price = ref w.none and fills = ref Hindsight.never in
+  while !i <> 0 do
+    let o = w.orders.(!i) in
+    if o.price <> !price then begin
+      price := o.price;
+      fills := Int.min !fills (Hindsight.fill_after h ~side:w.side ~price:o.price ~at:o.born ~after)
+    end;
+    i := o.next
+  done;
+  w.fills <- !fills
 
 let[@zero_alloc] trade t (p : _ Past.t) (w : working) (o : order) price lots ~taken =
   let buy = w.side = Buy in
@@ -466,38 +643,65 @@ let[@zero_alloc] rec find h w at limit price lots ~take =
     n + find h w at limit (Hindsight.next h ~at ~side:w.opposite ~price) (lots - n) ~take
   end
 
-(* What reached an order also reached every older one. So older ones trade
-   first, and any that they had beyond what reached this one were for people
-   ahead of it, who still wait. Returns the lots traded, and how many were
-   waiting ahead of the last order reached. *)
-let[@zero_alloc] rec fill t (p : _ Past.t) w i ~stale ~used ~ahead =
-  let o = w.orders.(i) in
-  if o.born < 0 then #(used, ahead)
-  else
-    let next = o.next and h = p.day.hindsight in
-    let came = Hindsight.fill_lots h ~at:o.born ~event:p.at ~side:w.side ~price:o.price - stale in
-    if came = 0 && used = 0 then #(0, ahead)
-    else begin
-      let spare = came - used - o.behind in
-      let lots = Int.max 0 (Int.min o.left spare) in
-      let ahead = o.behind in
-      o.behind <- Int.max 0 (-spare);
-      if lots > 0 then trade t p w o o.price lots ~taken:false;
-      if o.left = 0 then retire w i o;
-      fill t p w next ~stale ~used:(used + lots) ~ahead
-    end
-
-(* Lots that came to rest did so after trading with us and with those we
-   made wait, which the record doesn't know. In place of each of those who
-   traded, somebody else now waits. *)
-let[@zero_alloc] passive t (p : _ Past.t) w =
-  let h = p.day.hindsight and at = p.at and price = (first w).price in
+(* A rest can reach several of our prices. Count it separately at each,
+   but don't mark it gone until everyone has had their turn. *)
+let[@zero_alloc] fresh h (w : working) at price =
   let rests = Hindsight.rest_lots h ~event:at ~side:w.side ~price in
-  let find = find h w at price (Hindsight.best h ~at ~side:w.opposite) in
-  let fresh = find rests ~take:false in
-  let #(lots, ahead) = fill t p w w.orders.(0).next ~stale:(rests - fresh) ~used:0 ~ahead:0 in
-  ignore (find (Int.min fresh (lots + ahead)) ~take:true : int);
-  if lots + ahead > 0 then Count.add w.waiting h ~at price ~least:ahead lots;
+  if rests = 0 then #(0, 0)
+  else
+    let lots = find h w at price (Hindsight.best h ~at ~side:w.opposite) rests ~take:false in
+    #(lots, rests - lots)
+
+let[@zero_alloc] fill t (p : _ Past.t) w =
+  let h = p.day.hindsight and at = p.at in
+  let i = ref w.orders.(0).next and price = ref w.none in
+  let best = ref 0 and available = ref 0 and stale = ref 0 in
+  let used = ref 0 and last = ref 0 and ahead = ref 0 in
+  while !i <> 0 do
+    let o = w.orders.(!i) in
+    if o.price <> !price then begin
+      let #(lots, gone) = fresh h w at o.price in
+      if !price = w.none then best := lots;
+      available := lots;
+      stale := gone;
+      price := o.price
+    end;
+    let came = Hindsight.fill_lots h ~at:o.born ~event:at ~side:w.side ~price:o.price in
+    if came > 0 then last := o.behind;
+    ahead := o.behind;
+    let spare = came - !stale - !used in
+    let lots = Int.min o.left (Int.max 0 spare - o.behind) in
+    o.fresh <- !available;
+    o.behind <- Int.max 0 (add o.behind (-spare));
+    if lots > 0 then begin
+      trade t p w o o.price lots ~taken:false;
+      used := !used + lots
+    end;
+    i := o.next
+  done;
+  #(!used, !ahead, Int.min !best (Past.clamped !used !last))
+
+(* Of what traded ahead, the lots that came to rest displaced nobody.
+   In particular, a bid at 99 should not wait because a bid at 100
+   traded with a sell that came to rest at 100. *)
+let[@zero_alloc] settle w gone =
+  let i = ref w.orders.(0).next in
+  while !i <> 0 do
+    let slot = !i in
+    let o = w.orders.(slot) in
+    i := o.next;
+    if o.left = 0 then begin
+      unlink w o;
+      retire w slot o
+    end else if gone > o.fresh then o.behind <- Int.max 0 (o.behind - (gone - o.fresh))
+  done
+
+let[@zero_alloc] passive t (p : _ Past.t) w =
+  let h = p.day.hindsight and at = p.at and price = w.orders.(w.orders.(0).next).price in
+  let #(lots, ahead, gone) = fill t p w in
+  if gone > 0 then ignore (find h w at price (Hindsight.best h ~at ~side:w.opposite) gone ~take:true : int);
+  settle w gone;
+  if lots > 0 || ahead > 0 then Count.add w.waiting h ~at price ~least:ahead lots;
   schedule h w at
 
 let[@zero_alloc] rec take t (p : _ Past.t) w (o : order) price post_only =
@@ -524,21 +728,27 @@ let[@zero_alloc] deliver t (p : _ Past.t) (m : message) post_only =
   let w = match m.side with Buy -> p.buy | Sell -> p.sell in
   let o = w.orders.(m.slot) in
   if m.event >= o.issued then begin
-    let h = p.day.hindsight and head = o.prev = 0 and arriving = o.born < 0 in
+    let h = p.day.hindsight and arriving = o.born < 0 in
     let left = Int.max 0 (m.total - o.filled) in
     let placed = left > 0 && (arriving || o.price <> m.price) in
     if not arriving then w.exposure <- w.exposure - (o.left - left);
-    (* Whoever is ahead of it stays when it leaves. *)
-    if o.behind > 0 && (placed || left = 0) then Count.add w.waiting h ~at:p.at o.price ~least:o.behind 0;
+    if not arriving && (placed || left = 0) then begin
+      if o.behind > 0 then Count.add w.waiting h ~at:p.at o.price ~least:o.behind 0;
+      unlink w o
+    end;
     o.left <- left;
     if placed then begin
       o.born <- p.at;
       o.price <- m.price;
-      o.behind <- Int.max (Count.get w.waiting h ~at:p.at m.price) w.orders.(o.prev).behind;
-      take t p w o (Hindsight.best h ~side:w.opposite ~at:p.at) post_only
+      place w m.slot o;
+      let prev = w.orders.(o.prev) in
+      let ahead = if prev.price = o.price then prev.behind else 0 in
+      o.behind <- Int.max (Count.get w.waiting h ~at:p.at m.price) ahead;
+      take t p w o (Hindsight.best h ~side:w.opposite ~at:p.at) post_only;
+      if o.left = 0 then unlink w o
     end;
     if o.left = 0 then retire w m.slot o;
-    if head && (placed || o.left = 0) then schedule h w p.at
+    if placed || o.left = 0 then schedule h w p.at
   end
 
 (* Cash from closing the position, and the lots it could only guess at. *)
@@ -558,7 +768,22 @@ let[@zero_alloc] closing (p : _ Past.t) last =
   if p.position = 0 then #(0, 0)
   else walk (abs p.position) 0 last (Hindsight.best h ~at ~side:w.opposite) [@nontail]
 
-let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
+let[@inline always] single t (p : _ Past.t) #{ bid; bid_size; ask; ask_size } =
+  let[@inline always] active price size = size > 0 && price <> no_bid && price <> no_ask in
+  let bid = if active bid bid_size then bid else no_bid in
+  let ask = if active ask ask_size then ask else no_ask in
+  if bid >= ask then invalid_arg "Blind.run: bid at or above ask";
+  let bid_size = if bid = no_bid then 0 else bid_size in
+  let ask_size = if ask = no_ask then 0 else ask_size in
+  if bid <> p.buy.wanted || bid_size <> p.buy.size then one t p.buy p.at bid bid_size;
+  if ask <> p.sell.wanted || ask_size <> p.sell.size then one t p.sell p.at ask ask_size
+
+let[@zero_alloc] submit t (p : _ Past.t) (q : Quotes.t) =
+  if q.bids.best >= q.asks.best then invalid_arg "Blind.run: bid at or above ask";
+  many t p.buy p.at q.bids p.position q.cap;
+  many t p.sell p.at q.asks (-p.position) q.cap
+
+let run ?log (day : _ Day.t) ~delay ~post_only strategy =
   if delay < 0 then invalid_arg "Blind.run: negative delay";
   (match log with None -> () | Some (log : Log.t) -> log.n <- 0);
   let { Day.first; stop; times; _ } = day in
@@ -567,7 +792,6 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
   let t = { log; messages = [|message (); message ()|]; head = 0; sent = 0; trades = 0;
             bought = 0; sold = 0; taken = 0; refused = 0; last = 0; flags = 0; event = -1;
             value = #0.; taken_value = #0. } in
-  let state = s.start () in
   let rec arrive i =
     let m = message_at t t.head in
     let sent = times.(m.event) in
@@ -578,21 +802,27 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
       if t.head < t.sent then arrive i
     end
   in
-  for i = first to stop - 1 do
-    p.at <- i;
-    if buy.fills = i then passive t p buy;
-    if sell.fills = i then passive t p sell;
-    let #{ bid; bid_size; ask; ask_size } = s.step state p in
-    let[@inline always] active price size = size > 0 && price <> no_bid && price <> no_ask in
-    let bid = if active bid bid_size then bid else no_bid in
-    let ask = if active ask ask_size then ask else no_ask in
-    if bid >= ask then invalid_arg "Blind.run: bid at or above ask";
-    let bid_size = if bid = no_bid then 0 else bid_size in
-    let ask_size = if ask = no_ask then 0 else ask_size in
-    if bid <> buy.wanted || bid_size <> buy.size then change t buy i bid bid_size;
-    if ask <> sell.wanted || ask_size <> sell.size then change t sell i ask ask_size;
-    if t.head < t.sent then arrive i
-  done;
+  let[@inline always] replay step =
+    for i = first to stop - 1 do
+      p.at <- i;
+      if buy.fills = i then passive t p buy;
+      if sell.fills = i then passive t p sell;
+      step ();
+      if t.head < t.sent then arrive i
+    done
+  in
+  (match strategy with
+   | Strategy s ->
+       let state = s.start () in
+       replay (fun () -> single t p (s.step state p))
+   | Ladder s ->
+       let state = s.start () and q = Quotes.create () in
+       replay (fun () ->
+           Quotes.clear q.bids no_bid;
+           Quotes.clear q.asks no_ask;
+           q.cap <- max_int;
+           s.step state p q;
+           submit t p q));
   let #(closing, unclosed) = closing p t.last in
   { Result.trades = t.trades; bought = t.bought; sold = t.sold; taken = t.taken; refused = t.refused;
     sent = t.sent; cash = p.cash; closing; unclosed;
