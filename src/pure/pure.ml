@@ -151,13 +151,14 @@ module Float = struct
 
     open struct
       external allocate : int -> t @@ stateless = "caml_floatarray_create"
+      external fill : t -> int -> int -> float -> unit @@ stateless = "caml_array_fill"
     end
 
     (* The standard [create] leaves whatever the memory held before, so
        reading it would tell a function more than its arguments do. *)
     let create n =
       let a = allocate n in
-      for i = 0 to n - 1 do unsafe_set a i 0. done;
+      fill a 0 n 0.;
       a
   end
 end
