@@ -422,3 +422,41 @@ let () =
   assert (ids w = [a] && unsent w = 0 && best w Buy = min_int);
   filled w a ~price:10 ~lots:2;
   assert (count w = 0 && cash w = 20)
+
+(* Two orders with messages both taken and untaken. After the first
+   rejection its later messages can still have answers. *)
+let () =
+  let w = create () in
+  let a = rest w Buy 3 2 in
+  let b = rest w Buy 4 3 in
+  change w a ~price:2 ~lots:12;
+  change w b ~price:4 ~lots:1;
+  change w a ~price:1 ~lots:7;
+  change w b ~price:5 ~lots:9;
+  change w a ~price:1 ~lots:4;
+  assert (could_buy w = 21 && wanted w Buy = 13);
+  assert (expect w Move Buy 2 12 = a);
+  assert (expect w Reduce Buy 4 1 = b);
+  assert (expect w Move Buy 1 7 = a);
+  rejected w a;
+  assert (could_buy w = 16 && price w a = 3 && wanted_at w Buy ~price:1 = 4);
+  accepted w a ~left:7;
+  assert (price w a = 1 && left w a = 7 && unanswered w a = 1);
+  filled w b ~price:4 ~lots:3;
+  assert (could_buy w = 7 && unsent w = 1);
+  assert (expect w Reduce Buy 1 4 = a);
+  accepted w a ~left:4;
+  assert (could_buy w = 4 && wanted w Buy = 4 && unsent w = 0)
+
+let () =
+  let w = create () in
+  let a = place w Buy ~price:3 ~lots:2 in
+  assert (expect w New Buy 3 2 = a);
+  for price = 4 to 500 do change w a ~price ~lots:price done;
+  let b = place w Sell ~price:501 ~lots:1 in
+  assert (unanswered w a = 498 && unsent w = 498);
+  rejected w a;
+  assert (unsent w = 1 && expect w New Sell 501 1 = b);
+  change w b ~price:500 ~lots:3;
+  assert (expect w Move Sell 500 3 = b);
+  assert (unsent w = 0 && could_buy w = 0 && could_sell w = 3)
