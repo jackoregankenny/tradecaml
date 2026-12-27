@@ -1,3 +1,5 @@
+@@ portable
+
 (** Float text that reads back exactly, without Printf. *)
 
 val to_string : float -> string

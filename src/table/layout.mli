@@ -1,3 +1,5 @@
+@@ portable
+
 (** Where and whether each column is shown.
 
     Columns are always named by their index in the schema; the layout only

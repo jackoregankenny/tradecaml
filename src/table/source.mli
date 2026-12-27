@@ -1,3 +1,5 @@
+@@ portable
+
 module Checked : sig
   (** Where a table's rows come from.
 
