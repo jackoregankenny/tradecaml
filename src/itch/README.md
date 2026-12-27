@@ -80,6 +80,12 @@ let s = Itch.Stock.create ~tick:100 ~hindsight:h () in
 if Itch.Stock.apply s m then (* an event: note Itch.timestamp m *)
 ```
 
+The record keeps every displayed size change, even during halts. A trade
+at a different price still removes shares where they were shown. On a
+coarser grid, bids round down and offers round up. When matching resumes,
+a large waiting order can meet several levels, so the recorder reports
+the whole remaining book once.
+
 It knows three things about Nasdaq that a naive reading gets wrong, all found
 by checking `Hindsight` against real orders:
 
@@ -138,7 +144,9 @@ levels against summed live orders. The sample ends before regular hours.
 `Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
 halts and reopenings, and on the real sample. Both compare `Hindsight` with
 [a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
-library's books. It does share the rules above, so reopenings are also checked
+library's books. It follows partial fills and checks past sizes and
+the order of levels against the orders it saw. It does share the rules
+above, so reopenings are also checked
 [against the outcome](../../test/itch/auction.ml), knowing the whole day.
 Wherever in the halt it was placed, an order better than the printed price must
 fill by the print and a worse one must not. From then to the last late report,
@@ -157,22 +165,25 @@ day=data/itch/12302019.NASDAQ_ITCH50.gz bin=_build/default/test/itch
 gunzip -c $day | $bin/slice.exe data/itch/busy.itch TSLA AAPL MSFT SPY AMD INTC
 gunzip -c $day | $bin/slice.exe data/itch/halts.itch \
   ARDS CETXP FVEVV MBOT MKD QUIK SLGL WKEY WRLS YI ZJZZT ZWZZT
-$bin/real_hindsight.exe data/itch/busy.itch 6 20000
-$bin/real_hindsight.exe data/itch/halts.itch 12 20000
+TRADECAML_DATA="$PWD/data" JOBS=2 scripts/build.sh @test/itch/whole_day
 gunzip -c $day | $bin/unseen.exe SPY TSLA
 ```
 
 `JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, over the sample's
 2,299,781 messages and a book for every stock, including making and growing
-the books:
+the books. Times are the mean of two runs.
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 16.17 | 0.0000 |
-| and keep `Md.Orders` | 96.52 | 0.5976 |
-| and follow with `Itch.Stock` instead | 117.41 | 3.0292 |
-| and record `Hindsight` too | 198.42 | 8.5728 |
+| Decode, check and read the header | 10.70 | 0.0000 |
+| and keep `Md.Orders` | 63.21 | 0.5976 |
+| and follow with `Itch.Stock` instead | 79.67 | 3.0369 |
+| and record `Hindsight` too | 243.87 | 18.9310 |
 
-The words are buffer growth. File mapping and the table of stocks are outside
-the timing. With no file, or with `--generated`, it makes adds, partial fills
-and deletes up first.
+Of those messages, 2,066,551 were stock events. Subtracting the run
+with just `Stock`, recording cost about 183 ns per event, allocated
+141.50 bytes and kept 92.20 bytes live after collection. This includes
+creating the records and growing their buffers. File mapping and the
+table of stocks are outside the timing. With no file, or with
+`--generated`, the benchmark makes adds, partial fills and deletes up
+first.
