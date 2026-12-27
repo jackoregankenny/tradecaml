@@ -319,7 +319,8 @@ let () =
   assert (sold w = 3 && bought w = 1 && position w = -2 && cash w = 16);
   assert (count w = 1 && unsent w = 0 && could_buy w = 1 && could_sell w = 0);
   List.iter (fun (name, f) -> invalid name (fun () -> f w a))
-    ["slot", slot; "price", price; "left", left; "traded", traded; "unanswered", unanswered]
+    ["slot", slot; "price", price; "left", left; "traded", traded; "could_trade", could_trade;
+     "unanswered", unanswered]
 
 let () =
   let w = create () in

@@ -78,6 +78,7 @@ let verify t =
       compare "price" N.price price;
       compare "left" N.left left;
       compare "traded" N.traded traded;
+      compare "could_trade" N.could_trade could_trade;
       compare "unanswered" N.unanswered unanswered;
       match read "slot" N.slot slot with
       | None -> ()

@@ -1,5 +1,7 @@
 (* Nasdaq OUCH 5.0, sections 2 and 3. One port, visible day orders, no
-   optional fields. A lot is one share and a tick is $0.0001. *)
+   optional fields. A lot is one share and a tick is $0.0001. Nasdaq doesn't
+   answer a cancel that self-match prevention has left nothing to do, and this
+   doesn't notice. *)
 open Working
 
 let put b i n = Bytes.set_int32_be b i (Int32.of_int n)

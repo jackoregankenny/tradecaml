@@ -21,8 +21,8 @@ let check w ~last order ~price ~lots =
       match order with
       | Place side -> fit (room w side)
       | Change id when not (live w id) -> Error "Order finished"
-      (* Only credit the lots the exchange has confirmed on this order. *)
-      | Change id -> fit (room w (side id) + left w id)
+      (* The change replaces what this order could do. *)
+      | Change id -> fit (room w (side id) + could_trade w id)
 
 let send w ~last order ~price ~lots =
   let ( let* ) = Result.bind in
