@@ -6,7 +6,9 @@
      per execution event. Those of levels hold sizes, and prices lists the
      same levels in order of priority, worst first.
    - Births are maker events, -1 for a rest, -2 for an auction clear.
-     A row holds all reports to one side in one event. The range ends
+     A row holds all reports to one side in one event. Each nonzero
+     block entry is one past the last row in 32 consecutive events.
+     The range of reports ends
      at ends.(row), exclusive. pending is the lowest reach in the open
      event, max_int if none. A ghost fills strictly above it.
      In the reach tree every complete aligned interval [lo, hi) of
@@ -45,6 +47,7 @@ type index = {
   mutable ordered : bool;
   mutable pending : int;
   mutable events : int array;
+  mutable blocks : int array;
   mutable tree : int array;
   mutable rows : int;
 }
@@ -57,7 +60,7 @@ let directory () = { tapes = Array.init 16 (fun _ -> tape ()); used = 0 }
 
 let index () =
   { queues = directory (); touch = tape (); levels = directory (); prices = [||]; ends = [||]; thresholds = [||]; births = [||]; lots = [||];
-    reports = 0; ordered = true; pending = max_int; events = [||]; tree = [||]; rows = 0 }
+    reports = 0; ordered = true; pending = max_int; events = [||]; blocks = [||]; tree = [||]; rows = 0 }
 
 let create () = { buys = index (); sells = index (); count = 0; recording = false; frozen = false }
 let[@inline] own t = function Buy -> t.buys | Sell -> t.sells
@@ -77,13 +80,24 @@ let[@inline] append a key value =
   a.values.(a.n) <- value;
   a.n <- a.n + 1
 
-let[@zero_alloc] upper (keys : int array) n at =
-  let lo = ref 0 and hi = ref n in
+let[@zero_alloc] upper_from (keys : int array) first n at =
+  let lo = ref first and hi = ref n in
   while !lo < !hi do
-    let mid = !lo + ((!hi - !lo) lsr 1) in
+    let mid = (!lo + !hi) lsr 1 in
     if keys.(mid) <= at then lo := mid + 1 else hi := mid
   done;
   !lo
+
+let[@inline] upper keys n at = upper_from keys 0 n at
+
+(* A fill, its size and its last maker all need the same search.
+   With at most one row per event, the block end bounds both ends. *)
+let[@zero_alloc] after_event s at =
+  let block = at lsr 5 in
+  if block < Array.length s.blocks && s.blocks.(block) > 0 then
+    let stop = s.blocks.(block) in
+    upper_from s.events (Int.max 0 (stop - 32)) stop at
+  else upper s.events s.rows at
 
 let[@zero_alloc] slot tapes price =
   let mask = Array.length tapes - 1 and x = price * 0x4f6cdd1d in
@@ -237,6 +251,11 @@ let[@zero_alloc] prepare s p =
 let[@zero_alloc] close s event p =
   if changed s.touch p then append s.touch event p;
   if has_reports s then begin
+    (* Sparse records need not allocate an index over empty events. *)
+    let block = event lsr 5 in
+    if block >= Array.length s.blocks && block <= s.rows then
+      s.blocks <- Grow.ints_keep s.blocks (Int.max 8 (2 * block)) ~fill:0;
+    if block < Array.length s.blocks then s.blocks.(block) <- s.rows + 1;
     s.events.(s.rows) <- event;
     s.ends.(s.rows) <- s.reports;
     let pos = ref (2 * s.rows) and step = ref 1 in
@@ -336,7 +355,7 @@ let[@zero_alloc] sized t =
   t.count = 0 || (valid t.buys t.sells.levels && valid t.sells t.buys.levels)
 
 let[@zero_alloc] volume s at event p ~rests =
-  let row = upper s.events s.rows event - 1 in
+  let row = after_event s event - 1 in
   if row < 0 || s.events.(row) <> event then 0
   else begin
     let start = if row = 0 then 0 else s.ends.(row - 1) and sum = ref 0 in
@@ -361,7 +380,7 @@ let[@zero_alloc] worst_traded t ~event ~side =
   check_closed t;
   check_at t event;
   let s = own t side in
-  let row = upper s.events s.rows event - 1 and worst = ref max_int in
+  let row = after_event s event - 1 and worst = ref max_int in
   if row >= 0 && s.events.(row) = event then begin
     let start = if row = 0 then 0 else s.ends.(row - 1) in
     for i = start to s.ends.(row) - 1 do
@@ -370,9 +389,20 @@ let[@zero_alloc] worst_traded t ~event ~side =
   end;
   priority side (if !worst = max_int then min_int else !worst)
 
+(* Start at the first possible row instead of descending from the root
+   on every placement. The low bit gives the largest aligned interval
+   starting here. Each miss at least doubles the next interval. *)
+let[@zero_alloc] rec next_reach s start p =
+  if start = s.rows then s.rows
+  else
+    let width = if start = 0 then Array.length s.events else start land (-start) in
+    let stop = start + width in
+    if stop <= s.rows && s.tree.(start + stop - 1) >= p then next_reach s stop p
+    else first s start s.rows p start stop
+
 let[@inline] by_reach s p after by_queue =
-  let start = upper s.events s.rows after in
-  let j = if start = s.rows then s.rows else first s start s.rows p 0 (Array.length s.events) in
+  let start = after_event s after in
+  let j = next_reach s start p in
   if j = s.rows then by_queue else Int.min by_queue s.events.(j)
 
 let[@zero_alloc] fill_after t ~at ~after ~side ~price =

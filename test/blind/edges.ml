@@ -339,3 +339,44 @@ let () =
       Quotes.limit q 0;
       Quotes.ask q ~price:1 ~lots:max_int;
       Quotes.ask q ~price:2 ~lots:1)
+
+(* We bid 10 and get the sale recorded at 9. The displaced bid is at
+   9, so emptying 10 cannot free our new bid at 9. A new bid at 8
+   must wait too, even though no one has traded at 8. *)
+let () =
+  let start = [ quiet no_bid no_ask; [ show Buy 9 2 ], 9, no_ask; [ trade Buy 9 ~born:1 1 ], 9, no_ask ] in
+  let sell = [ trade Buy 7 ~born:4 1 ], 7, no_ask in
+  let events = start @ [ [ show Buy 9 (-1) ], no_bid, no_ask; [ show Buy 7 3 ], 7, no_ask; sell; sell ] in
+  List.iter (fun price ->
+      let _, trades = play (day events) [ 10, 1; 10, 1; price, 1 ] in
+      assert (trades = [ 2, 10, 1, false; 6, price, 1, false ])) [ 9; 8 ]
+
+(* Conversely, the maker we displaced at 9 is behind a fresh 10.
+   Counting that maker at our own price would cost us the second sale. *)
+let () =
+  let events =
+    [ [ show Buy 9 3 ], 9, no_ask;
+      [ trade Buy 9 ~born:0 1; show Buy 10 1 ], 10, no_ask;
+      [ trade Buy 10 ~born:1 1; trade Buy 9 ~born:0 1 ], 9, no_ask ]
+  in
+  let _, trades = play (day events) [ 10, 1; 10, 1 ] in
+  assert (trades = [ 1, 10, 1, false; 2, 10, 1, false ])
+
+(* A clipped request may be repeated verbatim. It needs another look
+   after the old ask's cancel arrives, even if nothing has traded. *)
+let () =
+  let step =
+    let open Pure in
+    fun () p (q @ local) ->
+      Quotes.limit q 0;
+      Quotes.limit q 3;
+      if Past.event p = 0 then Quotes.ask q ~price:4 ~lots:3
+      else if Past.event p >= 2 then begin
+        Quotes.ask q ~price:6 ~lots:3;
+        Quotes.ask q ~price:5 ~lots:1;
+        if Past.event p = 4 && Past.ask_size p <> 0 then failwith "cancel still in flight";
+        if Past.event p = 5 && (Past.ask p <> 5 || Past.ask_at p ~price:6 <> 2) then failwith "room freed"
+      end
+  in
+  let r, _ = layers ~delay:2 (List.init 7 (fun _ -> quiet no_bid no_ask)) step in
+  assert (r.sent = 4)
