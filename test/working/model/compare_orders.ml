@@ -100,28 +100,52 @@ let send t =
       if expected <> got then
         Printf.ksprintf failwith "expected %s, got %s" (message expected) (message got)
 
+let replay ~checking steps =
+  let t = create () in
+  List.iter (fun (_, op) ->
+      op t;
+      if checking then verify t) steps;
+  for _ = 1 to N.unsent t.n do send t done
+
+(* Drop irrelevant calls from a failing run. Keep a deletion only if the
+   same error survives, including any ids and quantities in the error. *)
+let shorten steps exn =
+  let same xs =
+    try replay ~checking:true xs; false with e -> Printexc.to_string e = Printexc.to_string exn
+  in
+  let rec trim kept = function
+    | [] -> List.rev kept
+    | op :: rest ->
+        if same (List.rev_append kept rest) then trim kept rest
+        else trim (op :: kept) rest
+  in
+  if same steps then trim [] steps else steps
+
 let trial seed =
   run "comparison" seed (fun draw log ->
       let t = create () and history = ref [] in
       let n = t.n in
-      let step ?(taking = false) line f =
+      let step line f =
         log line;
-        let before = N.unsent n in
+        history := (line, f) :: !history;
         let previous = t.ids in
-        f t;
-        if previous != t.ids then
-          List.iter (fun (i, j) ->
-              if not (List.mem_assoc i previous) then log (Printf.sprintf "id %d (Working %d)" i j))
-            (List.rev t.ids);
-        verify t;
-        (* Replay to inspect even the messages lost to found or closure,
-           without taking them early in the run under test. *)
-        if not taking && N.unsent n < before then begin
-          let copy = create () in
-          List.iter (fun op -> op copy) (List.rev !history);
-          for _ = 1 to before do send copy done
-        end;
-        history := f :: !history
+        try
+          f t;
+          if previous != t.ids then
+            List.iter (fun (i, j) ->
+                if not (List.mem_assoc i previous) then log (Printf.sprintf "id %d (Working %d)" i j))
+              (List.rev t.ids);
+          verify t;
+          (* Inspect even messages later lost to found or closure, without
+             taking them early in the run under test. *)
+          if N.unsent n > 0 then replay ~checking:false (List.rev !history)
+        with exn ->
+          let short = shorten (List.rev !history) exn in
+          if List.length short < List.length !history then begin
+            log "shorter replay (model ids)";
+            List.iter (fun (line, _) -> log line) short
+          end;
+          raise exn
       in
       let call line a b =
         step line (fun t ->
@@ -145,7 +169,7 @@ let trial seed =
       and update limit =
         call (Printf.sprintf "update %d" limit)
           (fun n -> N.update n ~limit) (fun t -> update t.w ~limit)
-      and take () = step ~taking:true "take" send in
+      and take () = step "take" send in
       let report i fmt a b =
         call (Printf.sprintf "%s %d" fmt i) (fun n -> a n i) (fun t -> b t.w (actual t i))
       in
@@ -197,6 +221,14 @@ let trial seed =
        | 5 ->
            want Buy 1 4; want Sell 1 1; update 6; update 6;
            want Buy 0 2; update (-2); update 6
+       | 6 ->
+           place Buy 0 3; take (); accepted 0 3;
+           change 0 1 4; change 0 1 2; take (); report 0 "rejected" N.rejected rejected;
+           report 0 "rejected" N.rejected rejected;
+           call "found 0 2 left=3" (fun n -> N.found n 0 ~price:2 ~left:3)
+             (fun t -> found t.w (actual t 0) ~price:2 ~left:3)
+       | 7 ->
+           want Buy 0 max_int; want Buy 0 1; update 3; drain ()
        | _ -> ());
       for _ = 1 to (if anchor then 130 else 48) do
         let selectable id = not anchor || id <> 0 in

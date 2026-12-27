@@ -39,9 +39,14 @@ let volume w s = sum (fun (d, _, n) -> if d = s then n else 0) w.fills
 let bought w = volume w Buy
 let sold w = volume w Sell
 let position w = bought w - sold w
-let cash w =
-  List.fold_left (fun n (s, p, q) ->
-      if s = Buy then n - p * q else n + p * q) 0 w.fills
+let balance n (s, p, q) =
+  let ticks = p * q in
+  if ticks / q <> p then invalid_arg "ticks";
+  let result = if s = Buy then n - ticks else n + ticks in
+  if (if s = Buy then ticks > 0 else ticks < 0) <> (result < n) then invalid_arg "cash";
+  result
+
+let cash w = List.fold_left balance 0 (List.rev w.fills)
 
 let lookup w id = List.find_opt (fun o -> o.id = id) w.orders
 let live w id = Option.is_some (lookup w id)
@@ -84,7 +89,12 @@ let best w s =
   List.fold_left (fun p o ->
       let q, n, _ = future o in if n > 0 then better p q else p) empty (on_side w s)
 
-let put w o = w.orders <- List.map (fun x -> if x.id = o.id then o else x) w.orders
+(* Check quantity totals before publishing a change. *)
+let put w o =
+  ignore (add o.traded o.left);
+  let orders = List.map (fun x -> if x.id = o.id then o else x) w.orders in
+  ignore (sum possible (List.filter (fun x -> side x.id = side o.id) orders));
+  w.orders <- orders
 let known w id = if not (List.mem id w.ids) then invalid_arg "id"
 
 let place w s ~price ~lots =
@@ -108,7 +118,6 @@ let change w id ~price ~lots =
       let p, n, _ = future o in
       if lots <> n || (lots > 0 && price <> p) then begin
         let total = add o.traded lots in
-        ignore (add (could w (side id) - possible o) lots);
         (* A cancel refers to the order where it was going to rest. *)
         let action, price =
           if lots = 0 then Cancel, p
@@ -125,9 +134,10 @@ let waiting w =
 
 let unsent w = List.length (waiting w)
 let take w : message =
-  let m, id = match List.sort (fun (a, _) (b, _) -> compare a.sent b.sent) (waiting w) with
-  | [] -> invalid_arg "take"
-  | first :: _ -> first
+  let m, id =
+    match List.sort (fun (a, _) (b, _) -> compare a.sent b.sent) (waiting w) with
+    | [] -> invalid_arg "take"
+    | first :: _ -> first
   in
   w.taken <- m.sent;
   #{ id; action = m.action; side = side id; price = m.price; total = m.total }
@@ -136,6 +146,7 @@ let closed w id =
   known w id;
   w.orders <- List.filter (fun o -> o.id <> id) w.orders
 
+(* Compare with the confirmed price. Unanswered moves are being discarded. *)
 let found w id ~price ~left =
   known w id;
   if not (valid price) || left < 0 then invalid_arg "found";
@@ -144,8 +155,8 @@ let found w id ~price ~left =
       let since = if price = o.price then o.since else next w in
       put w { o with price; since; left; pending = [] }) (lookup w id)
 
-(* Late reports on finished ids are harmless. A positive found establishes
-   the order even if we had not taken its New. *)
+(* Check the report's arguments even for a finished id. Then only a fill
+   matters. A positive found establishes the order even before take. *)
 let report w id f =
   known w id;
   Option.iter (fun o ->
@@ -177,11 +188,16 @@ let remove w id lots trade =
         | { action = New; total; _ } :: pending -> { o with left = total; pending }
         | _ -> o
       in
+      (* Even a larger fill is authoritative. Never clip the trade. *)
       if lots >= o.left then closed w id
       else put w { o with left = o.left - lots;
                           traded = if trade then add o.traded lots else o.traded })
 
 let filled w id ~price ~lots =
+  if lots > 0 then begin
+    ignore (add (volume w (side id)) lots);
+    ignore (balance (cash w) (side id, price, lots))
+  end;
   remove w id lots true;
   w.fills <- (side id, price, lots) :: w.fills
 
