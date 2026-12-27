@@ -106,6 +106,11 @@ val best : t -> at:int -> side:side -> int [@@zero_alloc]
 val size : t -> at:int -> side:side -> price:int -> int [@@zero_alloc]
 (** Lots showing at a price, by {!resized}. O(log N). *)
 
+val fewest : t -> from:int -> until:int -> side:side -> price:int -> int [@@zero_alloc]
+(** The fewest lots showing at a price after any of the events [from] to
+    [until], which are closed and in order. O(log N + c) for [c] changes there
+    between them. *)
+
 val next : t -> at:int -> side:side -> price:int -> int [@@zero_alloc]
 (** The best price strictly worse than [price] with anything showing, or the
     empty value of {!best} when there is none. To walk the book start from
