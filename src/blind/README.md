@@ -71,7 +71,7 @@ afternoon:
 | | Chosen for its morning | Its afternoon |
 |---|---:|---:|
 | AAPL | +$9,038 | −$269 |
-| SPY | +$7,947 | −$3,740 |
+| SPY | +$7,883 | −$3,761 |
 | INTC | +$2,802 | −$1,989 |
 | MSFT | +$559 | +$1,080 |
 | AMD | +$354 | −$67 |
@@ -93,7 +93,7 @@ _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSL
 ```
 
 On an M4 Pro's 12 cores the 270 runs over SPY's 1.35 million morning events
-take 1.1 seconds.
+take 1.2 seconds, or longer if the machine is doing anything else.
 
 ## How orders trade
 
@@ -137,6 +137,22 @@ a run costs little more than calling the strategy.
 
 A finished day never changes, so many strategies can use it at once:
 [`Cores.map`](../cores/README.md) spreads them over the machine.
+
+## How it's tested
+
+Two slower models work the trades out for themselves, without asking `Blind` or
+`Hindsight`. They have to agree on every one: when, which side, what price, how
+many lots, and whether they rested or took. That checks the code against the
+rules above, not the rules against an exchange.
+
+- [A market with everyone in it](../../test/blind/simulator.ml) puts your
+  orders in a queue with the recorded ones and moves them one at a time. It
+  runs on [made-up markets](../../test/blind/market.ml) with halts, auctions
+  and late reports. `scripts/build.sh @test/blind/runtest`
+- [A plain replay](../../test/itch/naive.ml) follows 114 runs over the whole of
+  30 December 2019 in 18 stocks, 12 of which had halts: 1,155,304 trades. With
+  [the data](../itch/README.md#tests-and-measurement),
+  `TRADECAML_DATA="$PWD/data" scripts/build.sh @test/itch/whole_day`
 
 ## Limits
 

@@ -189,7 +189,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 1.1 s | [`sweep`](examples/sweep.ml) |
+| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 1.2 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
@@ -294,7 +294,9 @@ Most libraries are checked against a second, deliberately simple version of
 themselves: thousands of random operations go through both, and every visible
 result must match. The matching engine also survives a stress run that fails
 its memory allocations on purpose. The connection code is run through 4,000
-random schedules of drops, gaps and stalls.
+random schedules of drops, gaps and stalls. `blind` agrees with a separate
+replay on [every one of 1.16 million trades](src/blind/README.md#how-its-tested)
+in 18 stocks over a real Nasdaq day.
 
 ## Status
 
