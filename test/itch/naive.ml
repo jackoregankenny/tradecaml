@@ -10,12 +10,14 @@ type order = {
   mutable newest : int option;  (* highest reference at arrival, None in flight *)
   mutable left : int;
   mutable wanted : int;
+  mutable ahead : int;
 }
 
 type half = {
   side : Hindsight.side;
   mutable orders : order list;
   mutable quote : int;
+  waiting : (int, int) Hashtbl.t;
   had : (int, int) Hashtbl.t; (* from the other side *)
 }
 
@@ -37,12 +39,16 @@ type run = {
   mutable partial : int;
   mutable auctions : int;
   mutable late : int;
+  mutable waited : int;
+  mutable between : int;
+  mutable blocked : int;
 }
 
 let create params =
-  let half side quote = { side; orders = []; quote; had = Hashtbl.create 32 } in
+  let half side quote = { side; orders = []; quote; waiting = Hashtbl.create 32; had = Hashtbl.create 32 } in
   { params; buy = half Buy min_int; sell = half Sell max_int; flight = Queue.create ();
-    added = 0; sent = 0; refused = 0; position = 0; cash = 0; log = []; walks = 0; partial = 0; auctions = 0; late = 0 }
+    added = 0; sent = 0; refused = 0; position = 0; cash = 0; log = []; walks = 0; partial = 0; auctions = 0; late = 0;
+    waited = 0; between = 0; blocked = 0 }
 
 let decide params event { best_bid; best_ask } position bid x ask y buy sell =
   let open Pure in
@@ -60,13 +66,14 @@ let decide params event { best_bid; best_ask } position bid x ask y buy sell =
     let a = size (mix r) and b = size (mix (r + 1)) in
     let back = 100 * (1 + r mod 5) in
     let bid, x, ask, y =
-      match (r lsr 12) mod 12 with
+      match (r lsr 12) mod 16 with
       | 0 -> bid, 0, ask, 0
       | 1 | 2 -> bid, x / 2, ask, y / 2
       | 3 | 4 -> bid, x + a, ask, y + b
       | 5 -> Int.max 1 (best_bid - back), a, best_ask + back, b
       | 6 | 7 -> best_ask + back, a, ask, 0
       | 8 | 9 -> bid, 0, Int.max 1 (best_bid - back), b
+      | 12 | 13 -> best_bid, x + a, best_ask, y + b
       | _ -> best_bid, a, best_ask, b
     in
     let cap n room held = Int.max 0 (Int.min room (if held > 0 then n / 2 else n)) in
@@ -94,7 +101,7 @@ let send r time h price size =
       end) h.orders;
   h.quote <- price;
   if !more > 0 then begin
-    let o = { price; newest = None; left = !more; wanted = !more } in
+    let o = { price; newest = None; left = !more; wanted = !more; ahead = 0 } in
     r.added <- r.added + 1;
     h.orders <- h.orders @ [o];
     post o 0
@@ -113,14 +120,18 @@ let fill r event h o price n taken =
     | log -> (event, h.side, price, n, taken) :: log
 
 let prune h = h.orders <- List.filter (fun o -> o.left > 0) h.orders
-let gone h p = Option.value ~default:0 (Hashtbl.find_opt h.had p)
+let count table p = Option.value ~default:0 (Hashtbl.find_opt table p)
+let gone h p = count h.had p
 let shown q = Ints.fold (fun _ n sum -> sum + n) q 0
 
 (* Only a removal can lower the running minimum. Look at the final
    queue, so a replacement at the same price is one atomic change. *)
 let shrink book runs (old : Ghost.order) =
-  let q = lazy (shown (queue book old.side old.price)) in
+  let level = queue book old.side old.price in
+  let q = lazy (shown level) in
   Array.iter (fun r ->
+      if Ints.is_empty level then
+        Hashtbl.remove (if old.side = Buy then r.buy else r.sell).waiting old.price;
       let h = if old.side = Buy then r.sell else r.buy in
       let n = gone h old.price in
       if n > 0 && Lazy.force q < n then Hashtbl.replace h.had old.price (Lazy.force q)) runs
@@ -135,43 +146,48 @@ let walk book h limit visit =
   if book.matching then
     loop (if h.side = Buy then Ints.to_seq book.asks else Ints.to_rev_seq book.bids)
 
-(* Each message is its own event. The lots reaching a younger order
-   include any already spent on our older ones in this event. *)
 let passive book r event e h =
-  let used = ref 0 in
-  let rec sweep (orders : order list) =
-    match orders with
-    | [] -> ()
-    | o :: rest ->
-        match o.newest with
-        | None -> ()
-        | Some newest ->
-            let n = min o.left (available newest h.side o.price e - !used) in
-            if n > 0 then begin
-              fill r event h o o.price n false;
-              used := !used + n;
-              if o.left = 0 then sweep rest
-            end
-  in
   match h.orders with
-  | [] -> ()
+  | [] | { newest = None; _ } :: _ -> ()
   | first :: _ ->
-      sweep h.orders;
+      let price = first.price and missing = ref 0 and offers = ref [] in
+      let offer p lots total =
+        let n = min lots (total - gone h p) in
+        missing := !missing + lots - n;
+        offers := (p, n) :: !offers
+      in
+      (match e.offered with
+       | One o when o.side <> h.side && not (better h.side o.price price) ->
+           offer o.price o.qty (shown (queue book o.side o.price))
+       | Reopened _ -> walk book h price (fun p n -> offer p n n; true)
+       | _ -> ());
+      let used = ref 0 in
+      List.iter (fun (o : order) ->
+          match o.newest with
+          | None -> ()
+          | Some newest ->
+              let reached = available newest h.side price e - !missing in
+              (* Older orders took any excess from somebody in between. *)
+              let left = reached - !used in
+              if left < 0 then r.between <- r.between + 1;
+              let n = min o.left (max 0 (left - o.ahead)) in
+              o.ahead <- max 0 (o.ahead - left);
+              if n > 0 then begin
+                fill r event h o price n false;
+                used := !used + n
+              end) h.orders;
       if !used > 0 then begin
         if e.cross <> None then r.auctions <- r.auctions + 1;
         prune h;
-        let remember p lots total =
-          let n = min lots !used in
-          Hashtbl.replace h.had p (min total (gone h p + n));
-          used := !used - n;
-          !used > 0
-        in
-        match e.offered with
-        | One o when o.side <> h.side && not (better h.side o.price first.price) ->
-            ignore (remember o.price o.qty (shown (queue book o.side o.price)))
-        | Reopened _ -> walk book h first.price (fun p n -> remember p n n)
-        | _ -> ()
-      end
+        if not (Ints.is_empty (queue book h.side price)) then
+          Hashtbl.replace h.waiting price (count h.waiting price + !used);
+        List.iter (fun (p, lots) ->
+            let n = min lots !used in
+            if n > 0 then Hashtbl.replace h.had p (gone h p + n);
+            used := !used - n) (List.rev !offers)
+      end;
+      if !missing > 0 && List.exists (fun o -> o.newest <> None && o.ahead < !missing) h.orders
+      then r.blocked <- r.blocked + 1
 
 let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing; _ } =
   if reducing && o.left > 0 && o.left < cut then r.late <- r.late + 1;
@@ -194,6 +210,8 @@ let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing
           end
         end;
         o.left > 0);
+    o.ahead <- count h.waiting price;
+    if o.left > 0 && o.ahead > 0 then r.waited <- r.waited + 1;
     if !levels > 1 then r.walks <- r.walks + 1
   end;
   if o.left = 0 then prune h
@@ -244,4 +262,4 @@ let closing book r =
       cost := !cost + p * n;
       left := !left - n;
       !left > 0);
-  (!cost + !left * !last) * (if r.position > 0 then 1 else -1)
+  (!cost + !left * !last) * (if r.position > 0 then 1 else -1), !left

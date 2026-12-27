@@ -11,9 +11,9 @@ let decide seed =
   fun v ->
     let p = draw 11 - 5 and size = 1 + draw 14 in
     let b = v.bid and a = v.ask and x = v.bid_size and y = v.ask_size in
-    match draw 18 with
+    match draw 27 with
     | 0 -> b, x, a, y
-    | 1 | 2 -> b, x + size, a, y + size
+    | 1 | 2 | 18 | 19 | 20 -> b, x + size, a, y + size
     | 3 | 4 -> b, x / 2, a, y / 2
     | 5 -> b, size, a, draw 10
     | 6 | 7 -> p, x, p + 1, y
@@ -22,7 +22,9 @@ let decide seed =
     | 11 -> b, x, no_ask, 0
     | 12 | 13 -> 6, 20, no_ask, 0
     | 14 | 15 -> no_bid, 0, -6, 20
-    | 16 -> v.seen.bid, size, v.seen.ask, size
+    | 21 | 22 -> 8, size, no_ask, 0
+    | 23 | 24 -> no_bid, 0, -8, size
+    | 16 | 25 | 26 -> v.seen.bid, size, v.seen.ask, size
     | _ -> p, size, p + 1, 1 + draw 12
 
 exception Difference of view * view
@@ -77,8 +79,8 @@ let show v =
     v.bid v.bid_size v.ask v.ask_size (room v.can_buy) (room v.can_sell)
 
 let summary (r : Result.t) =
-  Printf.sprintf "trades %d bought %d sold %d taken %d refused %d sent %d cash %d closing %d value %g taken_value %g"
-    r.trades r.bought r.sold r.taken r.refused r.sent r.cash r.closing r.value r.taken_value
+  Printf.sprintf "trades %d bought %d sold %d taken %d refused %d sent %d cash %d closing %d unclosed %d value %g taken_value %g"
+    r.trades r.bought r.sold r.taken r.refused r.sent r.cash r.closing r.unclosed r.value r.taken_value
 
 let describe trades =
   String.concat " " (List.map (fun (e, side, p, n, taken) ->
@@ -156,9 +158,10 @@ let quiet = Add (Buy, -20, 1)
 let priority () =
   (* Four first, then a public five. Two trade, leaving two ahead of
      the public three. Add four behind them and cut that four to one.
-     The next three sells get our two. Only the last sell gets the one. *)
+     The next three sells get our two and one public lot. Four of
+     the public five still wait, so only 5 - 4 reaches our last one. *)
   let events = at_times [| quiet; Add (Buy, 10, 5); Add (Sell, 10, 2); quiet;
-                           Add (Sell, 10, 3); Add (Sell, 10, 1) |] in
+                           Add (Sell, 10, 3); Add (Sell, 10, 5) |] in
   let r = case events (fun v ->
       match v.event with
       | 0 -> bid 10 4
