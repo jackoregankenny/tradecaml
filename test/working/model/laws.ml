@@ -34,7 +34,7 @@ let settled w (x : X.t) =
 let trial ~ladder seed =
   run (if ladder then "ladders" else "individual orders") seed (fun draw log ->
       let note fmt = Printf.ksprintf log fmt in
-      let w = create () and x = X.create () in
+      let w = create () and x = X.create ~named:(seed mod 4 < 2) in
       let flight = Queue.create () and replies = Queue.create () in
       let now = ref 0 and limit = ref (3 + draw 14) in
       let bounds = [Buy, ref !limit; Sell, ref !limit] in
@@ -132,7 +132,8 @@ let trial ~ladder seed =
             change_one id price (draw 8)
       in
       let deliver = function
-        | X.Accepted (id, left) -> note "accepted %d %d" id left; accepted w id ~left
+        | X.Accepted (id, price, left) ->
+            note "accepted %d %d %d" id price left; accepted w id ~price ~left
         | X.Rejected id -> note "rejected %d" id; rejected w id
         | X.Filled (id, price, lots) ->
             note "filled %d %d %d" id price lots; filled w id ~price ~lots

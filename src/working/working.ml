@@ -702,8 +702,8 @@ let answered t b i =
   expose b o (Int.max o.left (o.largest - o.traded));
   project t b i !price !turn lots
 
-let[@zero_alloc] accepted t id ~left =
-  if left < 0 then invalid_arg "Working.accepted: negative lots";
+let[@zero_alloc] accepted t id ~price ~left =
+  if left < 0 || not (valid price) then invalid_arg "Working.accepted: invalid price or lots";
   let i = answering t id "Working.accepted: unknown id" "Working.accepted: nothing awaiting an answer" in
   if i <> 0 then begin
     let o = t.orders.(i) and b = on t (side id) in
@@ -711,7 +711,8 @@ let[@zero_alloc] accepted t id ~left =
     else begin
       check b o left "Working.accepted: too many lots";
       let m = t.messages.(o.first) in
-      if m.action = Move then begin o.price <- m.price; o.turn <- m.turn end;
+      if m.action = Move || price <> o.price then o.turn <- m.turn;
+      o.price <- price;
       o.left <- left;
       answered t b i
     end

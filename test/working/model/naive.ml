@@ -71,12 +71,14 @@ let could w s = sum possible (on_side w s)
 let could_buy w = could w Buy
 let could_sell w = could w Sell
 
-(* Each request names its own price and lifetime total, even if an earlier
-   move failed. Only New and Move give up time priority. *)
+(* Only New and Move change the price or give up time priority. *)
 let future o =
-  List.fold_left (fun (_, _, since) m ->
-      let time = match m.action with New | Move -> m.sent | _ -> since in
-      m.price, max 0 (m.total - o.traded), time)
+  List.fold_left (fun (price, _, since) m ->
+      let price, since = match m.action with
+        | New | Move -> m.price, m.sent
+        | Reduce | Cancel -> price, since
+      in
+      price, max 0 (m.total - o.traded), since)
     (o.price, o.left, o.since) o.pending
 
 let size o = let _, n, _ = future o in n
@@ -170,13 +172,16 @@ let answer w id f =
       | m :: pending when m.sent <= w.taken -> f { o with pending } m
       | _ -> invalid_arg "no question")
 
-let accepted w id ~left =
-  if left < 0 then invalid_arg "left";
+let accepted w id ~price ~left =
+  if left < 0 || not (valid price) then invalid_arg "accepted";
   answer w id (fun o m ->
       if left = 0 then closed w id
       else
-        let since = match m.action with New | Move -> m.sent | _ -> o.since in
-        put w { o with price = m.price; since; left })
+        let since = match m.action with
+          | Reduce | Cancel when price = o.price -> o.since
+          | _ -> m.sent
+        in
+        put w { o with price; since; left })
 
 let rejected w id =
   answer w id (fun o m -> if m.action = New then closed w id else put w o)
