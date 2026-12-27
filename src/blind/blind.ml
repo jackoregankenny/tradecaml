@@ -141,14 +141,24 @@ module Result = struct
 end
 
 module Log = struct
-  type t = { mutable events : int array; mutable trades : int array; mutable n : int }
+  type buffer = { mutable events : int array; mutable trades : int array; mutable n : int }
   (* trades.(2i) is the price. trades.(2i + 1) is 1 if a sale, plus 2 if
      taken. *)
 
-  let create () = { events = [||]; trades = [||]; n = 0 }
-  let[@zero_alloc] length t = t.n
+  (* Publish only complete runs. A failed strategy leaves the old log intact. *)
+  type t = { mutable current : buffer; mutable pending : buffer }
+
+  let buffer () = { events = [||]; trades = [||]; n = 0 }
+  let create () = { current = buffer (); pending = buffer () }
+  let[@zero_alloc] length t = t.current.n
+
+  let publish t =
+    let old = t.current in
+    t.current <- t.pending;
+    t.pending <- old
 
   let[@zero_alloc] add t event (side : Hindsight.side) price ~taken =
+    let t = t.pending in
     if t.n = Array.length t.events then begin
       let size = Int.max 16 (2 * t.n) in
       t.events <- Colstore.Grow.ints_keep t.events size ~fill:0;
@@ -159,15 +169,15 @@ module Log = struct
     t.trades.((2 * t.n) + 1) <- (match side with Buy -> 0 | Sell -> 1) lor if taken then 2 else 0;
     t.n <- t.n + 1
 
-  let[@inline] check t i = if i < 0 || i >= t.n then invalid_arg "Blind.Log"
-  let[@zero_alloc] event t i = check t i; t.events.(i)
-  let[@zero_alloc] price t i = check t i; t.trades.(2 * i)
+  let[@inline] check t i = if i < 0 || i >= t.current.n then invalid_arg "Blind.Log"
+  let[@zero_alloc] event t i = check t i; t.current.events.(i)
+  let[@zero_alloc] price t i = check t i; t.current.trades.(2 * i)
 
   let[@zero_alloc] side t i : Hindsight.side =
     check t i;
-    if t.trades.((2 * i) + 1) land 1 = 0 then Buy else Sell
+    if t.current.trades.((2 * i) + 1) land 1 = 0 then Buy else Sell
 
-  let[@zero_alloc] taken t i = check t i; t.trades.((2 * i) + 1) >= 2
+  let[@zero_alloc] taken t i = check t i; t.current.trades.((2 * i) + 1) >= 2
 end
 
 let working side none =
@@ -245,7 +255,7 @@ let[@zero_alloc] deliver tally log (p : _ Past.t) w i event ~post_only =
 
 let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
   if delay < 0 then invalid_arg "Blind.run: negative delay";
-  (match log with None -> () | Some (log : Log.t) -> log.n <- 0);
+  (match log with None -> () | Some (log : Log.t) -> log.pending.n <- 0);
   let { Day.first; stop; times; hindsight; _ } = day in
   let buy = working Buy no_bid and sell = working Sell no_ask in
   let p = { Past.day; at = first; position = 0; cash = 0; buy; sell } in
@@ -280,6 +290,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
       if best = min_int || best = max_int then tally.last else best
     end
   in
+  (match log with None -> () | Some log -> Log.publish log);
   { Result.bought = tally.bought; sold = tally.sold; taken = tally.taken; refused = tally.refused;
     sent = tally.sent; cash = p.cash; mark }
 
