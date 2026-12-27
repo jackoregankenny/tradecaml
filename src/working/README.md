@@ -16,7 +16,7 @@ let () =
   let #{ id; action; side; price; total } = Working.take w in
   assert (action = New && side = Buy && price = 99 && total = 10);
   (* … send it, and hear back. *)
-  Working.accepted w id ~left:10;
+  Working.accepted w id ~price:99 ~left:10;
   Working.filled w id ~price:99 ~lots:4;
   assert (Working.position w = 4 && Working.could_buy w = 6)
 ```
@@ -32,7 +32,7 @@ let () =
   changes on their way. Lowering a limit cannot recall a fill.
 - Report fills and answers in arrival order. Answers for one order must
   follow send order. A fill counts even after the order finishes.
-  After a disconnect, report missing fills before calling `found`.
+  After a disconnect, call `found` first and report the fills you missed after.
   [The interface](working.mli) gives the message and recovery rules.
 - Totals must fit an `int` (32 bits in JavaScript). Overflow raises
   `Invalid_argument`. One instance can issue `max_int / 2` orders and

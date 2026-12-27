@@ -7,7 +7,7 @@ let () =
   let #{ id; action; side; price; total } = Working.take w in
   assert (action = New && side = Buy && price = 99 && total = 10);
   (* … send it, and hear back. *)
-  Working.accepted w id ~left:10;
+  Working.accepted w id ~price:99 ~left:10;
   Working.filled w id ~price:99 ~lots:4;
   assert (Working.position w = 4 && Working.could_buy w = 6)
 
@@ -32,7 +32,7 @@ let expect w what dir tick lots =
 let rest w dir price lots =
   let id = place w dir ~price ~lots in
   assert (expect w New dir price lots = id);
-  accepted w id ~left:lots;
+  accepted w id ~price ~left:lots;
   id
 
 let quote ?(limit = no_limit) w bids asks =
@@ -124,12 +124,12 @@ let () =
   let b = rest w Buy 9 3 in
   change w a ~price:9 ~lots:5;
   assert (expect w Move Buy 9 5 = a);
-  accepted w a ~left:5;
+  accepted w a ~price:9 ~left:5;
   change w b ~price:9 ~lots:2;
   change w b ~price:8 ~lots:2;
   assert (expect w Reduce Buy 9 2 = b);
   assert (expect w Move Buy 8 2 = b);
-  accepted w b ~left:2;
+  accepted w b ~price:9 ~left:2;
   let c = rest w Buy 9 1 in
   rejected w b;
   quote w [9, 1] [];
@@ -148,13 +148,28 @@ let () =
   assert (expect w Reduce Sell 11 2 = a);
   rejected w a;
   assert (best w Sell = 10 && wanted w Sell = 2 && could_sell w = 4);
-  accepted w a ~left:2;
+  accepted w a ~price:10 ~left:2;
   assert (price w a = 10 && left w a = 2);
   quote w [] [11, 2];
   assert (expect w Move Sell 11 2 = a);
   rejected w a;
   quote w [] [11, 2];
   assert (expect w Move Sell 11 2 = a)
+
+(* Or at the price it named, ahead of anything sent there since. *)
+let () =
+  let w = create () in
+  let a = rest w Sell 10 4 in
+  change w a ~price:11 ~lots:4;
+  change w a ~price:11 ~lots:2;
+  ignore (expect w Move Sell 11 4 : int);
+  ignore (expect w Reduce Sell 11 2 : int);
+  let b = rest w Sell 11 1 in
+  rejected w a;
+  accepted w a ~price:11 ~left:2;
+  assert (price w a = 11 && wanted_at w Sell ~price:11 = 3 && best w Sell = 11);
+  quote w [] [11, 2];
+  assert (expect w Cancel Sell 11 0 = b)
 
 (* A request for more at the same price leaves the old order alone. *)
 let () =
@@ -166,7 +181,7 @@ let () =
   quote w [3, 4] [];
   assert (expect w Reduce Buy 3 2 = b);
   rejected w b;
-  accepted w b ~left:2;
+  accepted w b ~price:3 ~left:2;
   assert (not (live w b) && wanted w Buy = 2 && could_buy w = 2)
 
 (* Best prices have first call on the limit. A cancellation doesn't
@@ -178,7 +193,7 @@ let () =
   let b = expect w New Buy 9 2 in
   let c = expect w New Sell 12 4 in
   let d = expect w New Sell 13 1 in
-  List.iter (fun (id, left) -> accepted w id ~left) [a, 3; b, 2; c, 4; d, 1];
+  List.iter (fun (id, price, left) -> accepted w id ~price ~left) [a, 10, 3; b, 9, 2; c, 12, 4; d, 13, 1];
   quote ~limit:2 w [9, 4; 10, 3] [13, 4; 12, 4];
   assert (expect w Reduce Buy 10 2 = a);
   assert (expect w Cancel Buy 9 0 = b);
@@ -189,7 +204,7 @@ let () =
   quote ~limit:5 w [10, 5] [12, 7];
   let e = expect w New Sell 12 2 in
   assert (unsent w = 0 && could_sell w = 7 && position w = 2);
-  accepted w a ~left:2;
+  accepted w a ~price:10 ~left:2;
   rejected w e;
   quote ~limit:5 w [10, 5] [12, 7];
   ignore (expect w New Buy 10 1 : int);
@@ -214,7 +229,7 @@ let () =
   assert (expect w Reduce Buy 11 5 = a);
   filled w a ~price:10 ~lots:1;
   assert (could_buy w = 7 && wanted w Buy = 2 && left w a = 3 && unanswered w a = 2);
-  accepted w a ~left:6;
+  accepted w a ~price:11 ~left:6;
   assert (price w a = 11 && left w a = 6 && could_buy w = 6 && wanted w Buy = 2);
   filled w a ~price:11 ~lots:3;
   assert (wanted w Buy = 0 && best w Buy = min_int && could_buy w = 3);
@@ -227,7 +242,7 @@ let () =
   assert (wanted w Buy = 3);
   quote w [] [];
   assert (expect w Cancel Buy 11 6 = a);
-  accepted w a ~left:0;
+  accepted w a ~price:11 ~left:0;
   assert (count w = 0 && could_buy w = 0 && cash w = -61)
 
 let () =
@@ -293,7 +308,7 @@ let () =
   closed w a;
   let b = rest w Buy 5 2 in
   assert (slot w b = s && s = 0 && side a = Sell && b > a);
-  accepted w a ~left:2;
+  accepted w a ~price:7 ~left:2;
   rejected w a;
   dropped w a ~lots:2;
   found w a ~price:4 ~left:1;
@@ -316,19 +331,20 @@ let () =
     invalid "found" (fun () -> found w id ~price:1 ~left:1);
     invalid "filled" (fun () -> filled w id ~price:1 ~lots:1);
     invalid "dropped" (fun () -> dropped w id ~lots:1);
-    invalid "accepted" (fun () -> accepted w id ~left:1);
+    invalid "accepted" (fun () -> accepted w id ~price:1 ~left:1);
     invalid "rejected" (fun () -> rejected w id)
   in
   List.iter bad [min_int; -1; 0; a lxor 1; a + 2; max_int];
   invalid "filled" (fun () -> filled w a ~price:1 ~lots:1);
   invalid "dropped" (fun () -> dropped w a ~lots:1);
   let no_answer () =
-    invalid "accepted" (fun () -> accepted w a ~left:1);
+    invalid "accepted" (fun () -> accepted w a ~price:1 ~left:1);
     invalid "rejected" (fun () -> rejected w a)
   in
   no_answer ();
   assert (expect w New Buy 0 1 = a);
-  invalid "accepted" (fun () -> accepted w a ~left:(-1));
+  invalid "accepted" (fun () -> accepted w a ~price:0 ~left:(-1));
+  invalid "accepted" (fun () -> accepted w a ~price:max_int ~left:0);
   invalid "found" (fun () -> found w a ~price:0 ~left:(-1));
   invalid "change" (fun () -> change w a ~price:0 ~lots:(-1));
   List.iter (fun price ->
@@ -338,12 +354,11 @@ let () =
       invalid "filled" (fun () -> filled w a ~price:0 ~lots);
       invalid "dropped" (fun () -> dropped w a ~lots)) [0; -1];
   assert (unanswered w a = 1 && left w a = 0 && position w = 0);
-  accepted w a ~left:2;
+  accepted w a ~price:0 ~left:2;
   no_answer ();
   change w a ~price:0 ~lots:1;
   no_answer ();
   closed w a;
-  bad (a lxor 1);
   assert (count w = 0 && unsent w = 0 && cash w = 0)
 
 (* The second side overflows. Even the first must have sent nothing. *)
@@ -368,7 +383,7 @@ let () =
   let a = rest w Sell 0 1 in
   let b = place w Sell ~price:1 ~lots:(max_int - 1) in
   assert (expect w New Sell 1 (max_int - 1) = b);
-  invalid "accepted" (fun () -> accepted w b ~left:max_int);
+  invalid "accepted" (fun () -> accepted w b ~price:1 ~left:max_int);
   invalid "found" (fun () -> found w b ~price:2 ~left:max_int);
   invalid "change" (fun () -> change w a ~price:0 ~lots:2);
   assert (unanswered w b = 1 && price w b = 1 && left w b = 0 && could_sell w = max_int);
@@ -440,12 +455,12 @@ let () =
   assert (expect w Move Buy 1 7 = a);
   rejected w a;
   assert (could_buy w = 16 && price w a = 3 && wanted_at w Buy ~price:1 = 4);
-  accepted w a ~left:7;
+  accepted w a ~price:1 ~left:7;
   assert (price w a = 1 && left w a = 7 && unanswered w a = 1);
   filled w b ~price:4 ~lots:3;
   assert (could_buy w = 7 && unsent w = 1);
   assert (expect w Reduce Buy 1 4 = a);
-  accepted w a ~left:4;
+  accepted w a ~price:1 ~left:4;
   assert (could_buy w = 4 && wanted w Buy = 4 && unsent w = 0)
 
 let () =

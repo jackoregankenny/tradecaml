@@ -14,8 +14,8 @@ let ladder w bid =
   update w ~limit:50
 
 let answer w =
-  let #{ id; total; _ } = take w in
-  accepted w id ~left:total;
+  let #{ id; price; total; _ } = take w in
+  accepted w id ~price ~left:total;
   id
 
 let () =

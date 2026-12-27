@@ -173,9 +173,16 @@ let trial seed =
       let report i fmt a b =
         call (Printf.sprintf "%s %d" fmt i) (fun n -> a n i) (fun t -> b t.w (actual t i))
       in
-      let accepted i left =
-        report i (Printf.sprintf "accepted left=%d" left)
-          (fun w id -> N.accepted w id ~left) (fun w id -> accepted w id ~left)
+      let accepted_at i price left =
+        report i (Printf.sprintf "accepted %d left=%d" price left)
+          (fun w id -> N.accepted w id ~price ~left) (fun w id -> accepted w id ~price ~left)
+      in
+      let asked i = match N.lookup n i with
+        | Some { pending = m :: _; _ } -> m.price
+        | Some o -> o.price
+        | None -> 0
+      in
+      let accepted i left = accepted_at i (asked i) left
       and filled i price lots =
         report i (Printf.sprintf "filled %d lots=%d" price lots)
           (fun w id -> N.filled w id ~price ~lots) (fun w id -> filled w id ~price ~lots)
@@ -259,7 +266,7 @@ let trial seed =
               | Some { pending = m :: _; traded; _ } when draw 5 <> 0 -> max 0 (m.total - traded)
               | _ -> lots
             in
-            accepted i left
+            accepted_at i (match draw 6 with 0 -> price | 1 -> current | _ -> asked i) left
         | 22 | 23 | 24 -> filled i current lots
         | 25 | 26 ->
             report i (Printf.sprintf "dropped lots=%d" lots)

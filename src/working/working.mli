@@ -14,7 +14,7 @@
       let #{ id; action; side; price; total } = Working.take w in
       assert (action = New && side = Buy && price = 99 && total = 10);
       (* … send it, and hear back. *)
-      Working.accepted w id ~left:10;
+      Working.accepted w id ~price:99 ~left:10;
       Working.filled w id ~price:99 ~lots:4;
       assert (Working.position w = 4 && Working.could_buy w = 6)
     ]}
@@ -90,7 +90,7 @@ val change : t -> int -> price:int -> lots:int -> unit [@@zero_alloc]
     cancelled. Nothing happens if that is how it will be anyway, or if it has
     finished.
     @raise Invalid_argument for negative [lots], a price {!place} would refuse,
-    or an id never given out. *)
+    or an id above any given out. *)
 
 (** {1 What to send}
 
@@ -107,7 +107,11 @@ type message = #{ id : int; action : action; side : side; price : int; total : i
 (** [total] counts what has already traded, as FIX's [OrderQty] and OUCH's
     [Quantity] do. So if lots trade while the message is on its way, there are
     fewer left, not more traded. OUCH also counts any lots it {!dropped}, so
-    there you add those. *)
+    there you add those.
+
+    [price] is where the order should then rest. If an exchange turned down an
+    earlier move, a [Reduce] may leave the order where it was or put it there. The
+    answer says which. *)
 
 val unsent : t -> int [@@zero_alloc]
 
@@ -123,20 +127,22 @@ val take : t -> message [@@zero_alloc]
 
     The exchange is always right. Once an order has finished, late answers about
     it change nothing, but a fill always counts.
-    @raise Invalid_argument for an id never given out. All but {!closed} and
+    @raise Invalid_argument for an id above any given out. All but {!closed} and
     {!found} also raise it for an order whose first message hasn't been taken. *)
 
-val accepted : t -> int -> left:int -> unit [@@zero_alloc]
-(** Its oldest unanswered message took effect, and [left] lots are now working.
-    With none left, it has finished. O(m) for [m] messages about it unanswered.
-    @raise Invalid_argument if [left < 0], or if every message taken has its
-    answer. *)
+val accepted : t -> int -> price:int -> left:int -> unit [@@zero_alloc]
+(** Its oldest unanswered message took effect, and [left] lots are now working
+    at [price]. With none left, it has finished. Pass on the price the exchange
+    reports. If it reports none for a [Reduce], that is {!price}. If it isn't the
+    price you asked for, the next {!update} asks again. O(m + n) for [m] messages
+    about it unanswered and [n] orders at its price.
+    @raise Invalid_argument if [left < 0], for a price {!place} would refuse, or
+    if every message taken has its answer. *)
 
 val rejected : t -> int -> unit [@@zero_alloc]
 (** Its oldest unanswered message was turned down, and changed nothing. A new
     order has finished. Any other is as it was, so the next {!update} asks again:
-    if an exchange keeps saying no, stop asking. O(m + n) for [n] orders at its
-    price.
+    if an exchange keeps saying no, stop asking. O(m + n), as {!accepted}.
 
     Some exchanges then ignore whatever was sent after it, as OUCH does after a
     rejected replace. Use {!found} there instead.
@@ -162,7 +168,7 @@ val found : t -> int -> price:int -> left:int -> unit [@@zero_alloc]
     lost connection, say. Messages about it not yet taken are dropped. Fills you
     have yet to report count as [left] here, so report them after this. At a new
     price it counts as the last sent there. With [left:0] this is {!closed}.
-    O(m + n), as {!rejected}.
+    O(m + n), as {!accepted}.
     @raise Invalid_argument if [left < 0], or for a price {!place} would refuse. *)
 
 (** {1 Where you stand} *)
