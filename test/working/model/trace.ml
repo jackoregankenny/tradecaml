@@ -6,14 +6,15 @@ let action = function New -> "new" | Move -> "move" | Reduce -> "reduce" | Cance
 let message (id, a, s, p, n) =
   Printf.sprintf "%s %d %s %d total %d" (action a) id (side s) p n
 
-let run name seed test =
+let run name seed (test : (int -> int) -> (string -> unit) -> unit) =
   let history = Queue.create () and step = ref 0 in
   let log line =
-      incr step;
-      Queue.add (Printf.sprintf "%d %s" !step line) history;
-      if Queue.length history > 32 then ignore (Queue.take history)
+    incr step;
+    Queue.add (Printf.sprintf "%d %s" !step line) history;
+    if Queue.length history > 32 then ignore (Queue.take history)
   in
-  let draw = Random.State.int (Random.State.make [| seed |]) in
+  let rng = Random.State.make [| seed |] in
+  let draw n = Random.State.int rng n in
   try test draw log with exn ->
     Printf.eprintf "%s seed %d\n" name seed;
     Queue.iter (Printf.eprintf "  %s\n") history;
