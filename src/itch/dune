@@ -1,0 +1,7 @@
+; Nasdaq TotalView-ITCH 5.0: the decoder, and one stock's book from it.
+(library
+ (name itch)
+ (public_name tradecaml.itch)
+ (modes native)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70))
+ (libraries colstore md hindsight))

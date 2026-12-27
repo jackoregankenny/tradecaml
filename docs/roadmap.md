@@ -674,7 +674,9 @@ source you own.
 In this order, each feeding the next.
 What phases 1 and 2 change is that each one lands with views ready for it.
 
-**`feed`** (native).
+**`feed`** (native). Started: Nasdaq ITCH decodes in
+[`itch`](../src/itch/README.md), and [`Md.Orders`](../src/md/orders.mli) is the
+order-by-order book it fills. Sequencing, pcap and the other venues remain.
 
 - Decoders read from a `Bigstring` at an offset into a reusable mutable
   message, the same shape as `Lob`'s trade buffer: no closures, no
