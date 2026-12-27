@@ -15,6 +15,13 @@ let[@inline] multiply price lots =
   let product = price * lots in
   if lots > 1 && product / lots <> price then too_much () else product
 
+let grow_history times seen e =
+  let n = Array.length times in
+  let size = Int.max 16 (2 * n) in
+  let copy = Array.make size e in
+  Stdlib.Array.blit seen 0 copy 0 n;
+  #(Colstore.Grow.ints_keep times size ~fill:0, copy)
+
 (* What each of a Hindsight record's events looked like when it happened, in
    the first [n] entries. *)
 module Recorder = struct
@@ -36,10 +43,8 @@ module Recorder = struct
     if t.n > 0 && time < t.times.(t.n - 1) then invalid_arg "Blind.Recorder.see: time ran backwards";
     if not (Hindsight.sized t.hindsight) then invalid_arg "Blind.Recorder.see: no size at best price";
     if t.n = Array.length t.times then begin
-      let size = Int.max 16 (2 * t.n) in
-      let seen = Array.make size e in
-      Stdlib.Array.blit t.seen 0 seen 0 t.n;
-      t.times <- Colstore.Grow.ints_keep t.times size ~fill:0;
+      let #(times, seen) = grow_history t.times t.seen e in
+      t.times <- times;
       t.seen <- seen
     end;
     t.times.(t.n) <- time;
@@ -191,8 +196,8 @@ end
 
 module Past = struct
   type ('e : immutable_data) t = {
-    times : int array;
-    seen : 'e array;
+    mutable times : int array;
+    mutable seen : 'e array;
     mutable at : int;
     orders : Working.t @@ global;
   }
@@ -610,21 +615,51 @@ let[@zero_alloc] closing t (p : _ Past.t) =
   if position = 0 then #(0, 0)
   else walk (abs position) 0 t.last (Hindsight.best h ~at ~side:w.opposite) [@nontail]
 
-let[@zero_alloc] single orders #{ bid; bid_size; ask; ask_size } =
+let[@zero_alloc] single orders limit #{ bid; bid_size; ask; ask_size } =
   Working.want orders Buy ~price:bid ~lots:bid_size;
   Working.want orders Sell ~price:ask ~lots:ask_size;
-  Working.update orders ~limit:Working.no_limit
+  Working.update orders ~limit
 
-let start (p : _ Past.t) = function
+let tighter limit cap =
+  if limit = Working.no_limit then cap
+  else if cap = Working.no_limit then limit
+  else Int.min limit cap
+
+let steps (p : _ Past.t) ~limit = function
   | Strategy s ->
       let state = s.start () in
-      fun () -> single p.orders (s.step state p)
+      fun () -> single p.orders limit (s.step state p)
   | Ladder s ->
       let state = s.start () and q = { Quotes.orders = p.orders; cap = Working.no_limit } in
       fun () ->
         q.cap <- Working.no_limit;
         s.step state p q;
-        Working.update p.orders ~limit:q.cap
+        Working.update p.orders ~limit:(tighter limit q.cap)
+
+module Live = struct
+  type ('e : immutable_data) t = { past : 'e Past.t; step : unit -> unit }
+
+  let start strategy orders ~limit =
+    if limit < Working.no_limit then invalid_arg "Blind.Live.start: negative limit";
+    let past = { Past.orders; times = [||]; seen = [||]; at = -1 } in
+    { past; step = steps past ~limit strategy }
+
+  let see t ~time e =
+    let p = t.past in
+    if p.at >= 0 && time < p.times.(p.at) then invalid_arg "Blind.Live.see: time ran backwards";
+    let i = p.at + 1 in
+    if i = Array.length p.times then begin
+      let #(times, seen) = grow_history p.times p.seen e in
+      p.times <- times;
+      p.seen <- seen
+    end;
+    p.times.(i) <- time;
+    p.seen.(i) <- e;
+    p.at <- i;
+    try t.step () with exn ->
+      Working.discard p.orders;
+      raise exn
+end
 
 let run ?log (day : _ Day.t) ~delay ~post_only strategy =
   if delay < 0 then invalid_arg "Blind.run: negative delay";
@@ -646,7 +681,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only strategy =
       if t.head < t.sent then arrive i
     end
   in
-  let step = start p strategy in
+  let step = steps p ~limit:Working.no_limit strategy in
   for i = first to stop - 1 do
     p.at <- i;
     if buy.fills = i then passive t p buy;

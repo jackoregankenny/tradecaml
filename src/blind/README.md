@@ -46,12 +46,40 @@ study part of it, and keep the rest sealed for one test:
 
 ```ocaml
 let #(morning, afternoon) = Blind.split recorder ~from:noon in
-let result = Blind.run morning ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
+let join = joiner ~size:3 ~limit:6 in
+let result = Blind.run morning ~delay ~post_only:true join in
 (* …try as many as you like… *)
-let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
+let verdict = Blind.test afternoon ~delay ~post_only:true join in
 (* 0.30 cents a share to take, 0.20 back for resting. *)
 Blind.(Result.profit verdict ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
 ```
+
+## At an exchange
+
+Keep the strategy you just tested. Give it a fresh
+[`Working.t`](../working/README.md) and a limit of four lots. Here the
+exchange accepts both orders, then fills the bid.
+
+```ocaml
+let orders = Working.create () in
+let live = Blind.Live.start join orders ~limit:4 in
+Blind.Live.see live ~time:0 { bid = 100; ask = 101 };
+let #{ Working.id; price; total; _ } = Working.take orders in
+Working.accepted orders id ~price ~left:total;
+let #{ Working.id = ask; _ } = Working.take orders in
+Working.accepted orders ask ~price:101 ~left:3;
+Working.filled orders id ~price ~lots:3;
+Blind.Live.see live ~time:1 { bid = 100; ask = 101 };
+let #{ Working.side; total; _ } = Working.take orders in
+assert (side = Buy && total = 1)
+```
+
+Only one more lot can fit. A `stateless` strategy can't reach the connection
+or get round that limit. Send the messages in order and tell `Working` what
+the exchange says as you hear it. In a run, the strategy sees a resting order’s
+fill with the event that caused it. Live, the fill usually comes later on a separate
+connection. `Live.see` keeps every event and its time for `Past`, so memory
+grows with the length of the feed.
 
 ## What does not compile
 
