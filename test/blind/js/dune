@@ -1,0 +1,9 @@
+(executable
+ (name blind_js)
+ (modes js byte)
+ (libraries tradecaml.blind))
+
+(rule
+ (alias js)
+ (deps blind_js.bc.js)
+ (action (run node blind_js.bc.js)))

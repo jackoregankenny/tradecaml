@@ -1,0 +1,107 @@
+open Blind
+
+let invalid f =
+  match f () with
+  | exception Invalid_argument _ -> ()
+  | _ -> failwith "expected Invalid_argument"
+
+let close h =
+  ignore (Hindsight.begin_event h : int);
+  Hindsight.touch h ~bid:1 ~ask:2
+
+let split_at_zero r =
+  let #(_, _) = split r ~from:0 in
+  ()
+
+let recorder split_day =
+  let h = Hindsight.create () in
+  let r = Recorder.create h in
+  let see time = Recorder.see r ~time time in
+  invalid (fun () -> see 0);
+  ignore (Hindsight.begin_event h : int);
+  invalid (fun () -> see 1);
+  invalid (fun () -> finish r);
+  Hindsight.touch h ~bid:1 ~ask:2;
+  invalid (fun () -> Recorder.create h);
+  invalid (fun () -> finish r);
+  invalid (fun () -> split_at_zero r);
+  see 1;
+  invalid (fun () -> see 1);
+  close h;
+  invalid (fun () -> see 0);
+  see 2;
+  let day =
+    if split_day then (let #(d, _) = split r ~from:3 in d) else finish r
+  in
+  invalid (fun () -> see 3);
+  invalid (fun () -> finish r);
+  invalid (fun () -> split_at_zero r);
+  invalid (fun () -> Hindsight.begin_event h);
+  assert (Day.length day = 2 && Hindsight.length h = 2);
+  day
+
+let skipped () =
+  let h = Hindsight.create () in
+  let r = Recorder.create h in
+  close h; close h;
+  invalid (fun () -> Recorder.see r ~time:0 ());
+  invalid (fun () -> Recorder.see r ~time:0 ());
+  assert (Hindsight.length h = 2)
+
+let contents log =
+  List.init (Log.length log) (fun i ->
+      Log.event log i, Log.side log i, Log.price log i, Log.taken log i)
+
+let bounds log =
+  let before = contents log in
+  List.iter (fun i ->
+      invalid (fun () -> Log.event log i);
+      invalid (fun () -> Log.side log i);
+      invalid (fun () -> Log.price log i);
+      invalid (fun () -> Log.taken log i);
+      assert (contents log = before)) [min_int; -1; Log.length log; max_int]
+
+let orders (bad : int) =
+  let open Pure in
+  strategy ~start:(fun () -> ()) (fun () p ->
+      let open Past in
+      if seen p <> event p + 1 || time p <> seen p then failwith "recorder changed";
+      if event p = 0 then (if bad = 0 then #(2, no_ask) else #(no_bid, 1))
+      else
+        match bad with
+        | 1 -> #(1, 1)
+        | 2 -> #(3, 1)
+        | 3 -> #(ago p (-1), no_ask)
+        | 4 -> #(ago p 2, no_ask)
+        | 5 -> #(as_of p ~time:3, no_ask)
+        | _ -> #(no_bid, 1))
+
+let check () =
+  skipped ();
+  let day = recorder false and other = recorder true in
+  let log = Log.create () in
+  bounds log;
+  let good = orders 0 in
+  let run day delay s = run day ~log ~delay ~post_only:false s in
+  let result = run day 0 good in
+  let trades = contents log in
+  assert (trades = [0, Hindsight.Buy, 2, true; 1, Hindsight.Sell, 1, true]);
+  bounds log;
+  let reject delay s =
+    invalid (fun () -> run day delay s);
+    assert (contents log = trades);
+    invalid (fun () ->
+        let h = Hindsight.create () in
+        let r = Recorder.create h in
+        for time = 1 to 2 do
+          close h;
+          Recorder.see r ~time time
+        done;
+        let #(_, sealed) = split r ~from:min_int in
+        test ~log sealed ~delay ~post_only:false s);
+    assert (contents log = trades);
+    assert (run day 0 good = result && contents log = trades)
+  in
+  reject (-1) good;
+  List.iter (fun bad -> reject 0 (orders bad)) [1; 2; 3; 4; 5];
+  assert (run other 0 good = result && contents log = trades)
