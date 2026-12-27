@@ -187,7 +187,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
-| Recording a market event with fills and displayed sizes | 187 ns | `hindsight_bench` |
+| Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 0.9 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
