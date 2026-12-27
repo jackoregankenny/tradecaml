@@ -108,6 +108,13 @@ Error: This value is "local" to the parent region
        but is expected to be "global"
          because it is contained (via constructor "Some") in the value at file "save_past.ml", line 5, characters 16-25
          which is expected to be "global".
+File "save_quotes.ml", line 5, characters 21-27:
+5 |     previous := Some quotes)
+                         ^^^^^^
+Error: This value is "local" to the parent region
+       but is expected to be "global"
+         because it is contained (via constructor "Some") in the value at file "save_quotes.ml", line 5, characters 16-27
+         which is expected to be "global".
 File "shared_start.ml", line 5, characters 35-39:
 5 |   Blind.strategy ~start:(fun () -> last) (fun state _ ->
                                        ^^^^

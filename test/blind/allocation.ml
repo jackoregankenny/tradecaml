@@ -20,18 +20,25 @@ let join =
   strategy ~start:(fun () -> ()) (fun () _ ->
       #{ bid = 2; bid_size = 2; ask = no_ask; ask_size = 0 })
 
-let measure n =
+let five =
+  let open Pure in
+  ladder ~start:(fun () -> ()) (fun () _ q ->
+      for price = 2 downto -2 do Quotes.bid q ~price ~lots:2 done)
+
+let measure strategy levels n =
   let day = day n and log = Log.create () in
-  let play () = run ~log day ~delay:0 ~post_only:false join in
+  let play () = run ~log day ~delay:0 ~post_only:false strategy in
   ignore (play () : Result.t);
   let before = Gc.allocated_bytes () in
   let result = play () in
   let words = (Gc.allocated_bytes () -. before) /. float (Sys.word_size / 8) in
-  assert (result.bought = n && result.taken = 0 && result.sent = n + 1 && Log.length log = n);
-  Printf.printf "Blind: %d passive fills and top-ups, %.0f words with a warm log\n%!" n words;
+  assert (result.bought = n && result.taken = 0 && result.sent = n + levels && Log.length log = n);
+  Printf.printf "Blind: %d prices, %d passive fills and top-ups, %.0f words with a warm log\n%!" levels n words;
   words
 
-let () =
-  let short = measure 100 in
-  let long = measure 100_000 in
+let check strategy levels =
+  let short = measure strategy levels 100 in
+  let long = measure strategy levels 100_000 in
   assert (long <= short +. 16.)
+
+let () = check join 1; check five 5
