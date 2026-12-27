@@ -234,7 +234,8 @@ type working = {
   waiting : Waiting.t;
   mutable orders : order array;
   mutable free : int;
-  mutable fills : int;
+  mutable fills : int;  (* the next event that reaches one of [orders] *)
+  mutable stale : bool;  (* [fills] needs working out again *)
   mutable levels : level array;
   mutable count : int;
   mutable wanted : int;
@@ -245,7 +246,7 @@ type working = {
 
 let working side opposite none =
   { side; opposite; none; gone = Gone.create opposite; waiting = Waiting.create side;
-    orders = [|empty 0; empty 0|]; free = 1; fills = Hindsight.never; levels = [|level ()|];
+    orders = [|empty 0; empty 0|]; free = 1; fills = Hindsight.never; stale = false; levels = [|level ()|];
     count = 0; wanted = none; size = 0; exposure = 0; changed = false }
 
 let[@zero_alloc] rec locate w price i =
@@ -659,7 +660,8 @@ let[@zero_alloc] schedule h w after =
     end;
     i := o.next
   done;
-  w.fills <- !fills
+  w.fills <- !fills;
+  w.stale <- false
 
 let[@zero_alloc] trade t (p : _ Past.t) (w : working) (o : order) price lots ~taken =
   let buy = w.side = Buy in
@@ -817,8 +819,8 @@ let[@zero_alloc] deliver t (p : _ Past.t) (m : message) post_only =
       if o.left = 0 then unlink w o
     end;
     if o.left = 0 then retire w m.slot o;
-    if oldest then schedule h w p.at
-    else if placed && o.left > 0 && (o.prev = 0 || w.orders.(o.prev).price <> o.price) then
+    if oldest then w.stale <- true
+    else if placed && o.left > 0 && not w.stale && (o.prev = 0 || w.orders.(o.prev).price <> o.price) then
       w.fills <- Int.min w.fills (Hindsight.fill_after h ~side:w.side ~price:o.price ~at:p.at ~after:p.at)
   end
 
@@ -879,7 +881,11 @@ let run ?log (day : _ Day.t) ~delay ~post_only strategy =
       if buy.fills = i then passive t p buy;
       if sell.fills = i then passive t p sell;
       step i;
-      if t.head < t.sent then arrive i
+      if t.head < t.sent then begin
+        arrive i;
+        if buy.stale then schedule day.hindsight buy i;
+        if sell.stale then schedule day.hindsight sell i
+      end
     done
   in
   (match strategy with
