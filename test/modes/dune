@@ -1,0 +1,4 @@
+(test
+ (name test_modes)
+ (modes native)
+ (libraries pure blind hindsight colstore scale downsample market ta engine lob md micro ui cal stats keys table itch))

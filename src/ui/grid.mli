@@ -1,3 +1,5 @@
+@@ portable
+
 (** Screen geometry shared by dense row views. All coordinates are device
     pixels, left/top inclusive, right/bottom exclusive. Sizes and scale
     factors are finite and positive unless noted. *)

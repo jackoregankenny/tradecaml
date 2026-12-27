@@ -1,3 +1,5 @@
+@@ portable
+
 (** The vocabulary of a table: its columns, and the terms its view is
     stated in (filters, sort directions, aggregates, pins). *)
 

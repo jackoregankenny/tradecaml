@@ -4,4 +4,4 @@
  (name micro)
  (public_name tradecaml.micro)
  (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
- (libraries colstore md))
+ (libraries pure colstore md))

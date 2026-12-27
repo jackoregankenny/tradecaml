@@ -87,6 +87,7 @@ external ( -. ) : (float[@local_opt]) -> (float[@local_opt]) -> (float[@local_op
 external ( *. ) : (float[@local_opt]) -> (float[@local_opt]) -> (float[@local_opt]) @@ stateless = "%mulfloat"
 external ( /. ) : (float[@local_opt]) -> (float[@local_opt]) -> (float[@local_opt]) @@ stateless = "%divfloat"
 external ( ** ) : float -> float -> float @@ stateless = "caml_power_float" "pow" [@@unboxed] [@@noalloc]
+external abs_float : (float[@local_opt]) -> (float[@local_opt]) @@ stateless = "%absfloat"
 external sqrt : float -> float @@ stateless = "caml_sqrt_float" "sqrt" [@@unboxed] [@@noalloc]
 external exp : float -> float @@ stateless = "caml_exp_float" "exp" [@@unboxed] [@@noalloc]
 external log : float -> float @@ stateless = "caml_log_float" "log" [@@unboxed] [@@noalloc]
@@ -108,6 +109,10 @@ module Float = struct
   external ceil : float -> float @@ stateless = "caml_ceil_float" "ceil" [@@unboxed] [@@noalloc]
   external expm1 : float -> float @@ stateless = "caml_expm1_float" "caml_expm1" [@@unboxed] [@@noalloc]
 
+  external log : float -> float @@ stateless = "caml_log_float" "log" [@@unboxed] [@@noalloc]
+  external sqrt : float -> float @@ stateless = "caml_sqrt_float" "sqrt" [@@unboxed] [@@noalloc]
+  external sign_bit : (float[@unboxed]) -> bool @@ stateless = "caml_signbit_float" "caml_signbit" [@@noalloc]
+
   external ( = ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%equal"
   external ( <> ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%notequal"
   external ( < ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%lessthan"
@@ -116,9 +121,42 @@ module Float = struct
   external ( >= ) : (float[@local_opt]) -> (float[@local_opt]) -> bool @@ stateless = "%greaterequal"
   external compare : (float[@local_opt]) -> (float[@local_opt]) -> int @@ stateless = "%compare"
 
+  let infinity = infinity
+  let neg_infinity = neg_infinity
+  let nan = nan
+  let min_float = Stdlib.Float.min_float
   let[@inline] is_nan x = x <> x
   let[@inline] is_finite x = x -. x = 0.
+  let[@inline] is_infinite x = 1. /. x = 0.
   let[@inline] equal a b = Int.equal (compare a b) 0
+
+  (* As in the standard Float: NaN if either is, and -0. below +0. *)
+  let[@inline] min x y =
+    if y > x || (not (sign_bit y) && sign_bit x) then
+      if is_nan y then y else x
+    else if is_nan x then x else y
+
+  let[@inline] max x y =
+    if y > x || (not (sign_bit y) && sign_bit x) then
+      if is_nan x then x else y
+    else if is_nan y then y else x
+
+  module Array = struct
+    type t = floatarray
+
+    external length : t -> int @@ stateless = "%floatarray_length"
+    external create : int -> t @@ stateless = "caml_floatarray_create"
+    external unsafe_get : t -> int -> float @@ stateless = "%floatarray_unsafe_get"
+    external unsafe_set : t -> int -> float -> unit @@ stateless = "%floatarray_unsafe_set"
+    external unsafe_blit : t -> int -> t -> int -> int -> unit @@ stateless = "caml_floatarray_blit" [@@noalloc]
+  end
+end
+
+module Float_u = struct
+  type t = float#
+
+  external to_float : t -> (float[@local_opt]) @@ stateless = "%box_float" [@@warning "-187"]
+  external of_float : (float[@local_opt]) -> t @@ stateless = "%unbox_float" [@@warning "-187"]
 end
 
 module String = struct
@@ -149,5 +187,26 @@ module Array = struct
     = "%array_safe_get"
   external set : ('a : value_or_null mod separable). ('a array[@local_opt]) -> int -> 'a -> unit @@ stateless
     = "%array_safe_set"
+  external unsafe_get : ('a : value_or_null mod separable). ('a array[@local_opt]) -> int -> 'a @@ stateless
+    = "%array_unsafe_get"
+  external unsafe_set : ('a : value_or_null mod separable). ('a array[@local_opt]) -> int -> 'a -> unit @@ stateless
+    = "%array_unsafe_set"
   external make : ('a : value_or_null mod separable). int -> 'a -> 'a array @@ stateless = "caml_array_make"
+  external unsafe_blit : ('a : value_or_null mod separable).
+    'a array -> int -> 'a array -> int -> int -> unit @@ stateless = "caml_array_blit"
+
+  let blit src sofs dst dofs len =
+    if len < 0 || sofs < 0 || sofs > length src - len || dofs < 0 || dofs > length dst - len then
+      invalid_arg "Array.blit";
+    unsafe_blit src sofs dst dofs len
+
+  (* As in Array.map, visit each index of the nonempty input once. *)
+  let map f a =
+    let n = length a in
+    if n = 0 then [||]
+    else begin
+      let r = make n (f (unsafe_get a 0)) in
+      for i = 1 to n - 1 do unsafe_set r i (f (unsafe_get a i)) done;
+      r
+    end
 end

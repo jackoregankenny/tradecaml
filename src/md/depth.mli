@@ -1,3 +1,5 @@
+@@ stateless
+
 (** A level-2 book: the total size resting at each price on each side, as
     a venue's depth feed reports it.
 

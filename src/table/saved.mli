@@ -1,3 +1,5 @@
+@@ portable
+
 (** Saved views as plain text.
 
     One line per setting, tab-separated, naming columns by name (tabs, line

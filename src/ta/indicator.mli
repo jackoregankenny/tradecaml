@@ -1,3 +1,7 @@
+@@ portable
+
+(* Creating or replacing outputs uses the shared index column of Series.indexed. *)
+
 (** Technical indicators over {!Bars}, computed incrementally.
 
     {[
@@ -61,7 +65,7 @@ type spec =
 type t : value mod non_float
 (** Not [mutable_data]: a {!custom} spec holds a function. *)
 
-val create : spec -> t
+val create : spec -> t @@ nonportable
 (** @raise Invalid_argument unless periods are in [1, 100000], the Bollinger
     multiplier is positive and custom settings have at least one output,
     nonnegative hidden count and nonnegative warm-up. *)
@@ -84,7 +88,7 @@ val fixed_range : t -> (float * float) option
 val levels : t -> float array
 (** Reference levels to draw (30 and 70 for RSI, 0 for MACD). *)
 
-val update : t -> Bars.t -> unit
+val update : t -> Bars.t -> unit @@ nonportable
 (** Bring the outputs up to date with the bars. Cheap when nothing changed;
     starts over when given different bars. On a prepend, close recursive
     state may be reused (relative tolerance [1e-10] on the sum of magnitudes,

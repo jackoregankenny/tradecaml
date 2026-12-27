@@ -1,3 +1,5 @@
+@@ portable
+
 (** Fixed-space histogram of non-negative ints in one unit of your choice.
     All operations are O(1) unless stated otherwise. The total count,
     including overflow, is limited to [max_int] (2,147,483,647 in JS).

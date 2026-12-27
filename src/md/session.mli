@@ -1,3 +1,5 @@
+@@ portable
+
 (** One instrument on a serial event loop. Give the session exclusive write
     access to [depth] and [tape]. Read the book only in [Live], outside a
     decoder. Other states can hide partial writes. The tape stays readable

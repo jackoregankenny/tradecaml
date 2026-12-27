@@ -37,7 +37,7 @@ type spec =
 
 type t = {
   spec : spec;
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable ver : int;
   mutable org : int;  (* the owner's origin *)
   mutable n : int;  (* bars computed *)
@@ -45,8 +45,6 @@ type t = {
   mutable ys : Column.t array;  (* the outputs' columns, for custom code *)
   mutable hidden : Column.t array;
 }
-
-let no_bars = Bars.create ()
 
 let name t =
   let i = string_of_int in
@@ -101,7 +99,7 @@ let valid spec =
 
 let create spec =
   if not (valid spec) then invalid_arg "Indicator.create: bad parameters";
-  let t = { spec; owner = no_bars; org = 0; ver = -1; n = 0; outs = [||]; ys = [||]; hidden = [||] } in
+  let t = { spec; owner = Null; org = 0; ver = -1; n = 0; outs = [||]; ys = [||]; hidden = [||] } in
   t.outs <- Array.init (Array.length (output_names t)) (fun _ -> Series.indexed ());
   t.ys <- Array.map Series.unsafe_ys t.outs;
   t.hidden <- Array.init (hidden_count spec) (fun _ -> Column.create ());
@@ -247,7 +245,7 @@ let[@zero_alloc] advance t b ~from ~n =
 
 let update t b =
   let n = Bars.length b and org = Bars.origin b in
-  let same = t.owner == b in
+  let same = t.owner == This b in
   let e = if same then Bars.min_edit_since b t.ver else 0 in
   if e = 0 then begin
     t.outs <- Array.map (fun _ -> Series.indexed ()) t.outs;
@@ -259,7 +257,7 @@ let update t b =
   (* [e] is an index now, so it needs no shifting. *)
   let from = if e = max_int then t.n else Int.min e t.n in
   if from < n then advance t b ~from ~n;
-  t.owner <- b;
+  t.owner <- This b;
   t.org <- org;
   t.ver <- Bars.version b;
   t.n <- n

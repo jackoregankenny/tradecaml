@@ -1,3 +1,5 @@
+@@ portable
+
 (** Which rows pass: at most one predicate per column, all of which must
     hold, and a quick search, every word of which must occur in some text
     column. Evaluation reads the source directly and allocates nothing. *)

@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Regular buckets of a step function. Times are finite Unix seconds.
     Rows run from the first update through the current bucket, inclusive.
     The last row is live. A NaN event clears the held value until the next

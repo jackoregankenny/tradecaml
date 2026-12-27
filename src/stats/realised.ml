@@ -1,3 +1,5 @@
+open Pure
+
 (* A window contains up to p consecutive valid observations, each a
    triple (gap, return, range term). The first two need sample variances,
    the last only a mean. An invalid observation breaks the run. The scan
@@ -6,12 +8,12 @@
 
 type estimator = Close | Parkinson | Garman_klass | Yang_zhang
 
-let[@inline] valid x = x > 0. && Float.is_finite x
+let[@inline] valid x = Float.(x > 0. && is_finite x)
 
 (* Avoid overflow and underflow even for two finite positive prices. *)
 let[@inline] log_ratio x y =
   let r = x /. y in
-  if r >= Float.min_float && Float.is_finite r then log r else log x -. log y
+  if Float.(r >= min_float && is_finite r) then log r else log x -. log y
 
 let log_two = log 2.
 
@@ -23,14 +25,14 @@ let[@inline always] observation kind open_ high low close i =
     else #(#0., #0., Float_u.of_float nan)
   | Parkinson ->
     let h = Column.get high i and l = Column.get low i in
-    if valid h && valid l && h >= l then begin
+    if valid h && valid l && Float.(h >= l) then begin
       let r = log_ratio h l in
       #(#0., #0., Float_u.of_float (r *. r /. (4. *. log_two)))
     end else #(#0., #0., Float_u.of_float nan)
   | Garman_klass | Yang_zhang ->
     let o = Column.get open_ i and h = Column.get high i and l = Column.get low i and c = Column.get close i in
     let prev = match kind with Yang_zhang -> Column.get close (i - 1) | _ -> o in
-    if valid l && valid h && l <= o && o <= h && l <= c && c <= h && valid prev then begin
+    if valid l && valid h && Float.(l <= o && o <= h && l <= c && c <= h) && valid prev then begin
       let d = log_ratio c o in
       match kind with
       | Yang_zhang ->
@@ -77,7 +79,7 @@ let[@inline always] run kind ~open_ ~high ~low ~close ~dst ~first ~p ~periods_pe
       day := Float_u.to_float md; day_m2 := Float_u.to_float vd;
       sum := (!sum -. Float_u.to_float r0) +. range;
       (* Once all moves have rolled off, discard any rounding residue. *)
-      if range = 0. && Float_u.to_float d = 0. && Float_u.to_float g = 0. then flat := Int.min p (!flat + 1)
+      if Float.(range = 0. && Float_u.to_float d = 0. && Float_u.to_float g = 0.) then flat := Int.min p (!flat + 1)
       else flat := 0;
       if !flat = p then begin
         gap := 0.; gap_m2 := 0.; day := 0.; day_m2 := 0.; sum := 0.

@@ -1,3 +1,5 @@
+@@ portable
+
 (** Keep a {!Depth} book in step with a venue using snapshots and numbered
     diffs. The caller supplies complete messages from one sequence space
     and gives this session exclusive write access to the book.

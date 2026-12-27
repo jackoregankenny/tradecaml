@@ -1,3 +1,5 @@
+@@ portable
+
 (** Session volume at integer ticks, in nonnegative integer lots. All
     [int] prices are valid. Each counter saturates independently at
     [max_int] (2{^31} - 1 in JavaScript).

@@ -63,7 +63,7 @@ type out = {
   mutable s0 : int;
   mutable sn : int;
   f : sc;
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable ver : int;
   mutable a : int;  (* physical bar positions [a, b) are accumulated *)
   mutable b : int;
@@ -74,13 +74,11 @@ type out = {
   mutable va_hi : int;  (* value area rows [va_lo, va_hi] *)
 }
 
-let no_bars = Bars.create ()
-
 let out () =
   {
     up = Column.create ~bits:8 (); down = Column.create ~bits:8 (); klo = 0; khi = 0;
     ratio = 1; su = Float.Array.create 256; sd = Float.Array.create 256; s0 = 0; sn = 0;
-    f = { step = nan; base = nan; sign = 1.; total = 0. }; owner = no_bars; ver = -1; a = 0; b = 0;
+    f = { step = nan; base = nan; sign = 1.; total = 0. }; owner = Null; ver = -1; a = 0; b = 0;
     rects = Float.Array.create 1024; n = 0; poc = min_int; va_lo = 0; va_hi = -1;
   }
 
@@ -341,7 +339,7 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
       let fits =
         let q = step /. o.f.base in
         let r = Float.round q in
-        o.owner == bars && r >= 1. && Float.abs (q -. r) < 1e-6
+        o.owner == This bars && r >= 1. && Float.abs (q -. r) < 1e-6
         && extent /. o.f.base < limit
       in
       let fresh = not fits in
@@ -360,7 +358,7 @@ let[@zero_alloc] compute bars (v : View.t) (r : View.rect) ~log ~row_px ~width ~
          means starting over. *)
       if fresh || e < (o.b - Bars.origin bars) then reset o;
       o.f.step <- step;
-      o.owner <- bars;
+      o.owner <- This bars;
       o.ver <- Bars.version bars;
       cover o bars i0 (Int.min (i1 + 1) (n - 1));
       let live = i1 = n - 1 in

@@ -145,35 +145,25 @@ let of_arrays ~time ~open_ ~high ~low ~close ~volume =
   done;
   t
 
-let scratch = Pyramid.range ()
-
 let[@zero_alloc] price_range t i j (r : Pyramid.range) =
   let org = origin t in
   let a = org + Int.min t.len (Int.max 0 i) and b = org + Int.max 0 (Int.min t.len j) in
-  Pyramid.minmax t.lp t.l a b scratch;
-  let lo = scratch.lo in
-  Pyramid.minmax t.hp t.h a b scratch;
-  r.lo <- lo;
-  r.hi <- scratch.hi
+  Pyramid.minmax t.lp t.l a b r;
+  let lo = r.lo in
+  Pyramid.minmax t.hp t.h a b r;
+  r.lo <- lo
 
 let[@zero_alloc] volume_range t i j r =
   let org = origin t in
   Pyramid.minmax t.vp t.v (org + Int.min t.len (Int.max 0 i)) (org + Int.max 0 (Int.min t.len j)) r
 
-(* First index whose time is >= [v] (a float record, so the key isn't boxed). *)
-let lower_bound t (r : Pyramid.range) =
+let[@inline] index_at_or_after t time =
   let lo = ref 0 and hi = ref t.len in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if Column.get t.time mid < r.lo then lo := mid + 1 else hi := mid
+    if Column.get t.time mid < time then lo := mid + 1 else hi := mid
   done;
   !lo
-
-let key = Pyramid.range ()
-
-let[@inline] index_at_or_after t time =
-  key.lo <- time;
-  lower_bound t key
 
 let footprint t =
   List.fold_left (fun f c -> f + Column.footprint c) 0 [ t.time; t.o; t.h; t.l; t.c; t.v ]

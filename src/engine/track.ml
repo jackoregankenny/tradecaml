@@ -15,17 +15,15 @@ type t = {
   data : Series.t;
   mutable placed : Series.t;
   mutable lod : Lod.out;
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable org : int;
   mutable interval : float;
   mutable bars : int;
 }
 
-let no_bars = Bars.create ()
-
 let create ~name ~overlay style =
   { name; style; overlay; data = Series.create (); placed = Series.create (); lod = Lod.out ();
-    owner = no_bars; org = 0; interval = nan; bars = 0 }
+    owner = Null; org = 0; interval = nan; bars = 0 }
 
 let name t = t.name
 let style t = t.style
@@ -77,13 +75,13 @@ let sync t b ~interval =
   (* A shorter-than-expected bar can take points already placed in
      the old last slot. Only the last placed time needs checking. *)
   let n = Bars.length b and placed = Series.length t.placed in
-  if t.owner != b || Bars.origin b <> t.org || interval <> t.interval
+  if t.owner != This b || Bars.origin b <> t.org || interval <> t.interval
      || (n > t.bars && placed > 0 && Series.x t.data (placed - 1) >= Bars.time b t.bars)
   then begin
     t.interval <- interval;
     t.placed <- Series.create ();
     t.lod <- Lod.out ();
-    t.owner <- b;
+    t.owner <- This b;
     t.org <- Bars.origin b
   end;
   t.bars <- n;

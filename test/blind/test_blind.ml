@@ -21,6 +21,9 @@ let decide =
 
 exception Difference of view * view
 
+(* [Pure] leaves out structural equality. These records are plain data. *)
+external same : ('a : immutable_data). 'a -> 'a -> bool @@ stateless = "%equal"
+
 let observer (seed : int) (expected : view list) (prefix : seen list) =
   let open Pure in
   Blind.strategy ~start:(fun () -> ref seed, ref expected, ref prefix) (fun (state, rest, history) p ->
@@ -30,14 +33,14 @@ let observer (seed : int) (expected : view list) (prefix : seen list) =
       (match !rest with
        | [] -> failwith "extra step"
        | want :: tail ->
-           if v <> want then raise (Difference (want, v));
+           if not (same v want) then raise (Difference (want, v));
            rest := tail);
       history := v.seen :: !history;
       let rec check n (items : seen list) =
         match items with
         | [] -> ()
         | head :: tail ->
-            if ago p n <> head then failwith "ago";
+            if not (same (ago p n) head) then failwith "ago";
             check (n + 1) tail
       in
       check 0 !history;
@@ -48,7 +51,7 @@ let observer (seed : int) (expected : view list) (prefix : seen list) =
         | head :: tail -> if head.time <= time then head else lookup time tail
       in
       let verify time =
-        if as_of p ~time <> lookup time !history then failwith "as_of"
+        if not (same (as_of p ~time) (lookup time !history)) then failwith "as_of"
       in
       verify v.time;
       verify min_int;

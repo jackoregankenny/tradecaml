@@ -1,3 +1,5 @@
+open Pure
+
 (* Trade tape: four chunked columns (see Column). Column holds floats, so
    the side is stored as one (+1 buy, -1 sell, 0 unknown) and shares the
    other columns' chunking and prepend instead of needing its own.
@@ -24,7 +26,7 @@ let origin t = Column.origin t.time
 let version t = t.version
 
 let[@inline] encode = function Buy -> 1. | Sell -> -1. | Unknown -> 0.
-let[@inline] decode x = if x > 0. then Buy else if x < 0. then Sell else Unknown
+let[@inline] decode x = if Float.(x > 0.) then Buy else if Float.(x < 0.) then Sell else Unknown
 
 let[@zero_alloc] [@inline] check t i = if i < 0 || i >= t.len then invalid_arg "Trades: index out of bounds"
 (* Not [@zero_alloc]: out of line, a float result is boxed. Inlined, as in
@@ -44,7 +46,7 @@ let[@zero_alloc] [@inline] append t ~time ~price ~size ~side =
   let n = t.len in
   if n = max_int then invalid_arg "Trades.append: tape full";
   let last = if n > 0 then Column.get t.time (n - 1) else Float.neg_infinity in
-  if not (time >= last) then invalid_arg "Trades.append: time is NaN or went backwards";
+  if not Float.(time >= last) then invalid_arg "Trades.append: time is NaN or went backwards";
   push t.time n time;
   push t.price n price;
   push t.size n size;
@@ -62,7 +64,7 @@ let prepend t older =
   let k = older.len in
   if k > max_int - t.len then invalid_arg "Trades.prepend: tape too long";
   if older == t then invalid_arg "Trades.prepend: a tape can't be prepended to itself";
-  if k > 0 && t.len > 0 && Column.get older.time (k - 1) > Column.get t.time 0 then
+  if k > 0 && t.len > 0 && Float.(Column.get older.time (k - 1) > Column.get t.time 0) then
     invalid_arg "Trades.prepend: trades must end at or before the first trade";
   if k > 0 then begin
     push_front t.time older.time k;
@@ -78,6 +80,6 @@ let[@zero_alloc] lower_bound t v =
   if Float.is_nan v then invalid_arg "Trades.lower_bound: NaN time";
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if Column.get t.time mid < v then lo := mid + 1 else hi := mid
+    if Float.(Column.get t.time mid < v) then lo := mid + 1 else hi := mid
   done;
   !lo

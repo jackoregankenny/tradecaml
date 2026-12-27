@@ -1,3 +1,5 @@
+@@ portable
+
 (** Comparison, equality and hashing of cell values, allocation-free and
     without polymorphic compare (which the browser bundle forbids).
 

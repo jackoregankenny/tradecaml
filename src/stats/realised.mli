@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Annualised historical volatility as a fraction (0.2 means 20%).
     Each kernel writes [dst] at indices [from] through [n-1], reading
     sources from [first] onwards. Reserve all columns up to [n] first.
