@@ -144,6 +144,29 @@ let () =
   let _, trades = play (day start) [ 10, 1; 10, 2; 10, 1; 10, 1; 10, 2 ] in
   assert (trades = [ 2, 10, 1, false; 7, 10, 1, false ])
 
+(* Ours, A, ours again. A still waits when the price shows nothing, as our
+   second is behind them. B joins and our second withdraws. We come back, B
+   leaves, and the next sell is A's. *)
+let () =
+  let shown by = [ show Buy 10 by ], 10, no_ask in
+  let start = [ quiet no_bid no_ask; shown 1; [ trade Buy 10 ~born:1 1 ], no_bid, no_ask; shown 1; quiet 10 no_ask;
+                [ show Buy 10 (-1); show Buy 9 5 ], 9, no_ask ] in
+  let sell = [ trade Buy 9 ~born:5 1 ], 9, no_ask in
+  let bids = [ 10, 1; 10, 2; 10, 1; no_bid, 0; 10, 1 ] in
+  let _, trades = play (day (start @ [ sell ])) bids in
+  assert (trades = [ 2, 10, 1, false ]);
+  let _, trades = play (day (start @ [ sell; sell ])) bids in
+  assert (trades = [ 2, 10, 1, false; 7, 10, 1, false ])
+
+(* Our second leaves while A waits ahead of it, and then the price empties. So
+   when our third arrives behind B, in the second's old slot, only B is ahead. *)
+let () =
+  let shown by = [ show Buy 10 by ], 10, no_ask and sell born = [ trade Buy 10 ~born 1 ], 10, no_ask in
+  let day = day [ quiet no_bid no_ask; shown 3; sell 1; quiet 10 no_ask; [ show Buy 10 (-2) ], no_bid, no_ask;
+                  shown 1; shown 2; sell 5; sell 6 ] in
+  let _, trades = play day [ 10, 1; 10, 2; 10, 1; no_bid, 0; no_bid, 0; 10, 1 ] in
+  assert (trades = [ 2, 10, 1, false; 8, 10, 1, false ])
+
 (* We trade ahead of somebody at 10 and join again behind them. They cancel
    nothing we can see, so the sell that comes to rest at 9 was theirs and is
    gone. The next at 10 is ours. Then neither can be taken. *)
