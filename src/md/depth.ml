@@ -1,3 +1,5 @@
+open Pure
+
 (* Level-2 book: see the interface.
 
    A book is two halves and a change log. A half is one side's sizes, and

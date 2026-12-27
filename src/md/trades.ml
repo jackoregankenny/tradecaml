@@ -1,3 +1,5 @@
+open Pure
+
 (* Trade tape: four chunked columns (see Column). Column holds floats, so
    the side is stored as one (+1 buy, -1 sell, 0 unknown) and shares the
    other columns' chunking and prepend instead of needing its own.
