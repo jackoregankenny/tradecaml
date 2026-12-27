@@ -17,6 +17,18 @@ let () =
   check "sum overflow" (match Depth.cum d Bid 2 with _ -> false | exception Invalid_argument _ -> true)
 
 let () =
+  let b = Orders.create () and p = max_int lsr 2 in
+  Orders.add b ~id:min_int ~side:Bid ~price:(-p) ~qty:max_int ~born:max_int;
+  Orders.add b ~id:max_int ~side:Bid ~price:p ~qty:1 ~born:min_int;
+  let d = Orders.depth b in
+  check "sparse full price range" (Depth.next d Bid p = -p && Depth.dropped d = 0);
+  check "level overflow" (match Orders.replace b ~id:max_int ~new_id:0 ~price:(-p) ~qty:1 ~born:0 with
+      | exception Invalid_argument _ -> Orders.born b max_int = min_int && Orders.qty b min_int = max_int
+      | () -> false);
+  Orders.execute b ~id:min_int ~qty:max_int;
+  check "full execution" (not (Orders.mem b min_int) && Depth.cum d Bid 2 = 1)
+
+let () =
   let d = Depth.create ~max_span:4 () in
   let t = Resync.create ~messages:2 ~levels:2 d in
   let put price = Resync.level t Bid ~price ~size:1 in

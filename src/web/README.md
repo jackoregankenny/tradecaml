@@ -9,6 +9,7 @@ The browser layer: canvases, WebGPU and input. js_of_ocaml only.
 | [`Chart`](chart.mli) | The public widget: data, styles, indicators, drawings, feeds and input. It keeps a source model and a displayed model, which hold bricks for price-only styles. |
 | [`Spark`](spark.mli) | A minimal sparkline: a series through `Lod` into any rect of a canvas (a table cell), or as a widget of its own. The smallest widget on the plumbing below, and the pattern to copy. |
 | [`Ladder_view`](ladder_view.mli) | Canvas depth ladder over [`Ui.Ladder`](../ui/ladder.mli), with optional cumulative and traded lots. |
+| [`Hindsight_view`](hindsight_view.mli) | Time and price map of hypothetical fills and waits over [`Ui.Fill_map`](../ui/fill_map.mli). |
 | [`Table_view`](table_view.mli) | Virtual Canvas table over [`Datatable`](../table/datatable.mli), for a watchlist or a following tape. |
 | [`Palette_view`](palette_view.mli) | DOM combobox and listbox over [`Command`](../keys/command.mli), with fuzzy titles, shortcuts and argument completion. |
 | [`Frame`](frame.mli) | On-demand `requestAnimationFrame`: one loop for the page, each widget queued at most once. It runs the widget's drivers and hands its draw the dirty bits. |
@@ -68,6 +69,35 @@ renders schema values as text, including Bar, Spark and Custom columns.
 [Node tests](../../test/web/recording.cjs) record the actual draw calls
 and exercise input, palette semantics and teardown. No widget is exported
 by the chart JavaScript API.
+
+## Hindsight
+
+[The demo](../../demo/hindsight.html) runs a seeded [Lob market](../../demo/hindsight_market.ml)
+through Hindsight, preloading 30 simulated minutes in batches before
+switching to live updates. Open the `@demo` build with `?theme=light`
+for a white background. See [hindsight.ml](../../demo/hindsight.ml) for
+the controls and the two time-weighted tables. Both use a two-minute
+sample ending far enough back for 30 seconds of patience plus the full
+horizon. The sample follows the simulation clock independently of zoom.
+
+Mount `Hindsight_view.create ~parent map` and call `Hindsight_view.changed`
+after appending events or changing the horizon. Each column samples one
+placement time, each row a price tick. A mid at the horizon better than the
+fill price tints the background green, a worse one red. Blue means filled with no mid at the horizon, as
+yet or because a side was missing, and blank means no observed fill or no mid
+at placement. Wait mode shades longer
+waits more strongly on a log scale. These moves ignore fees, size and
+market impact.
+
+The view scales one ImageData pixel per sample without smoothing, then
+draws the bid and ask, sampled at the same times. A narrow spike can
+fall between columns. Hover to trace an order to its fill and the mid
+thereafter. Click to pin, click again or Escape to release. This uses a
+separate canvas, so moving the pointer costs no new raster. Wheel or
++/− zooms time, dragging or arrows pan, double-click or Home restores
+the latest 30 minutes. Enter pins an order without a pointer, arrows then
+move it, and a status element describes it for screen readers. Vertical panning disables automatic price fitting
+until reset. The display caps the price window at 512 ticks.
 
 ## A widget's lifecycle
 

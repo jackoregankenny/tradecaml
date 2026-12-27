@@ -143,11 +143,12 @@ let apply d n centre mark = function
   | Jump k -> centre := !centre + k
 
 let depth_matches =
-  QCheck.Test.make ~count:300 ~name:"depth: random updates match a naive map book"
-    QCheck.(pair (make ~print:string_of_int Gen.(oneof_list [ 4096; 1 lsl 16 ]))
+  QCheck.Test.make ~count:450 ~name:"depth: random updates match a naive map book"
+    QCheck.(pair (make ~print:string_of_int Gen.(oneof_list [ 4096; 1 lsl 16; max_int ]))
               (make ~print:(fun l -> String.concat "; " (List.map show l)) Gen.(list_size (int_range 1 400) gen_op)))
     (fun (cap, ops) ->
-      let d = Depth.create ~max_span:cap () and n = fresh cap and centre = ref 100_000 and mark = ref 0 in
+      let d = if cap = max_int then Depth.create_sparse () else Depth.create ~max_span:cap () in
+      let n = fresh cap and centre = ref 100_000 and mark = ref 0 in
       List.for_all
         (fun op -> apply d n centre mark op; agree d n !mark || QCheck.Test.fail_reportf "after %s" (show op))
         ops)

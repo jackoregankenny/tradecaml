@@ -23,6 +23,7 @@
 
 <p align="center">
   <a href="https://jackoregankenny.github.io/tradecaml/terminal.html"><b>Open the live terminal</b></a> ·
+  <a href="https://jackoregankenny.github.io/tradecaml/hindsight.html"><b>Hindsight</b></a> ·
   <a href="https://jackoregankenny.github.io/tradecaml/gallery.html">Live BTC gallery</a> ·
   <a href="https://jackoregankenny.github.io/tradecaml/index.html">A million bars</a> ·
   <a href="#the-kit">The kit</a> ·
@@ -40,6 +41,32 @@ tradecaml is a kit, not a framework. Take the matching engine and nothing
 else, or take the lot. Each library is small, has a documented interface, and
 knows nothing about where your data comes from.
 
+## Hindsight: every order you could have placed
+
+<p align="center">
+  <a href="https://jackoregankenny.github.io/tradecaml/hindsight.html">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/img/hindsight-light.png">
+      <img src="docs/img/hindsight-dark.png" alt="A map of time against price. Each point is an order that could have been placed there, green if the market ten seconds after it filled had it ahead and red if behind" width="100%">
+    </picture>
+  </a>
+</p>
+
+You can replay a trading day and ask what would have happened to one order.
+[`hindsight`](src/hindsight/README.md) answers for all of them at once. Every
+point in the picture is an order: a buy below the market, a sell above it. The
+colour compares the price it got with the market ten seconds later: green is
+ahead, red is behind.
+
+It keeps up with the market as the day happens, at 87 ns an event, and works
+out the colours for a million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
+to. On a real Nasdaq day, its answers for 120,000 random orders in six busy stocks
+[all matched](src/hindsight/README.md#on-real-orders) following each one message
+by message.
+
+[Try it live](https://jackoregankenny.github.io/tradecaml/hindsight.html) with a
+simulated market, and point at any order to see its life.
+
 <a id="libraries"></a>
 
 ## The kit
@@ -47,7 +74,9 @@ knows nothing about where your data comes from.
 | You need | Take | You get |
 |---|---|---|
 | A matching engine | [`lob`](src/lob/README.md) | Price-time priority; limit, market, IOC and FOK orders; cancel and amend |
-| A live market connection | [`md`](src/md/README.md) | A depth book and trade tape, gap detection and recovery, reconnection with backoff |
+| A live market connection | [`md`](src/md/README.md) | A depth book, an order-by-order book and a trade tape, gap detection and recovery, reconnection with backoff |
+| To know where to rest an order | [`hindsight`](src/hindsight/README.md) | When any order you could have placed would have filled, and what the price did next |
+| Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
 | To know how you traded | [`micro`](src/micro/README.md) | Markouts, order flow, sweeps, session VWAP, volume at price, as-of joins |
 | Latency and volatility | [`stats`](src/stats/README.md) | Latency histograms that don't hide stalls, moving averages, realised volatility |
 | Trading hours | [`cal`](src/cal/README.md) | Exchange sessions, holidays, half days and time zones |
@@ -87,7 +116,7 @@ That is a [real program](examples/lob_example.ml). So is every file in
 [OxCaml](https://oxcaml.org) is Jane Street's branch of OCaml. It keeps the
 language and adds control over memory, checked by the compiler.
 
-- **The build fails if a hot path could allocate.** 139 public functions are
+- **The build fails if a hot path could allocate.** 210 public functions are
   marked `[@@zero_alloc]`, from matching an order to updating the ladder.
   Growth happens in a few slow paths, each marked `[@zero_alloc assume]` so you can find them.
 - **Numbers stay out of the heap.** Unboxed floats and tuples cross function
@@ -102,6 +131,9 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | | Time | Benchmark |
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 97 ns | `itch_bench` |
+| Recording a market event for Hindsight | 87 ns | `hindsight_bench` |
+| Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
@@ -185,6 +217,9 @@ graph LR
   colstore --> table
   scale --> table
   colstore --> lob
+  colstore --> hindsight --> ui
+  hindsight --> itch
+  md --> itch
   engine --> web
   ui --> web
   table --> web
@@ -208,7 +243,7 @@ The interfaces may still change, and nothing is published to opam yet. There
 are no ready-made exchange connections: you supply a small adapter, and
 [the tests](test/md/binance_spot.ml) have two to copy. [Known gaps](docs/known-gaps.md)
 lists what is missing or approximate, and the [roadmap](docs/roadmap.md) says
-what comes next: exchange data decoders, a simulator and options pricing.
+what comes next: a simulator and options pricing.
 
 ## Documentation
 
@@ -216,7 +251,7 @@ what comes next: exchange data decoders, a simulator and options pricing.
 [Building](docs/building.md) · [Scope](docs/scope.md) · [Roadmap](docs/roadmap.md) ·
 [Known gaps](docs/known-gaps.md) · [Contributing](CONTRIBUTING.md)
 
-All market data in the terminal and the million-bar demo is synthetic. The
+All market data in the terminal, Hindsight and million-bar demos is synthetic. The
 gallery streams BTC/USDT from Binance's public market data. tradecaml isn't
 affiliated with TradingView, Binance or Jane Street.
 
