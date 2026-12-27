@@ -303,6 +303,19 @@ let[@zero_alloc] size t ~at ~side ~price =
   check_query t at price;
   shown (find (own t side).levels (priority side price)) at
 
+let[@zero_alloc] fewest t ~from ~until ~side ~price =
+  check_query t from price;
+  check_at t until;
+  if from > until then invalid_arg "Hindsight.fewest";
+  let a = find (own t side).levels (priority side price) in
+  let i = ref (upper a.keys a.n from) in
+  let least = ref (if !i = 0 then 0 else a.values.(!i - 1)) in
+  while !i < a.n && a.keys.(!i) <= until do
+    least := Int.min !least a.values.(!i);
+    incr i
+  done;
+  !least
+
 let[@zero_alloc] next t ~at ~side ~price =
   check_query t at price;
   let s = own t side in

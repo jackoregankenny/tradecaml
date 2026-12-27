@@ -153,6 +153,7 @@ let check_book h book at side price =
         if m.price = price then lots := !lots + m.qty
         else if better side price m.price && better side m.price !worse then worse := m.price) book;
   assert (size h ~at ~side ~price = !lots);
+  assert (fewest h ~from:at ~until:at ~side ~price = !lots);
   assert (next h ~at ~side ~price = !worse)
 
 let check_fills h stop at side price lots expected =
@@ -188,6 +189,13 @@ let check_day seed log producer =
         List.map (fun lots -> lots, truth log books.(at) at side (low + y) lots) [1; 8; max_int]))
   in
   let buys = answers Buy and sells = answers Sell in
+  let check_fewest e side price =
+    let least = ref max_int in
+    for from = e downto 0 do
+      least := Int.min !least (size h ~at:from ~side ~price);
+      assert (fewest h ~from ~until:e ~side ~price = !least)
+    done
+  in
   let check e ~paths ats side expected =
     let w = Array.length ats in
     let dst = Array.make (w * height + 1) (-42) in
@@ -195,6 +203,7 @@ let check_day seed log producer =
     assert (dst.(w * height) = -42);
     for y = 0 to height - 1 do
       let price = low + y in
+      if paths then check_fewest e side price;
       Array.iteri (fun x at ->
           let answers = expected.(y).(at) in
           if paths then begin
@@ -379,6 +388,10 @@ let sizes () =
   assert (size h ~at:born ~side:Sell ~price:4 = 0);
   invalid (fun () -> next h ~at ~side:Buy ~price:min_int);
   invalid (fun () -> size h ~at:(-1) ~side:Sell ~price:4);
+  invalid (fun () -> fewest h ~from:born ~until:at ~side:Sell ~price:4);
+  invalid (fun () -> fewest h ~from:at ~until:2 ~side:Sell ~price:4);
+  assert (fewest h ~from:at ~until:born ~side:Sell ~price:4 = 0);
+  assert (fewest h ~from:at ~until:born ~side:Sell ~price:5 = 0);
   invalid (fun () -> fill_after h ~at:born ~after:at ~side:Buy ~price:4);
   invalid (fun () -> fill_after h ~at ~after:2 ~side:Buy ~price:4);
   invalid (fun () -> fill_lots h ~at ~event:at ~side:Buy ~price:4);
