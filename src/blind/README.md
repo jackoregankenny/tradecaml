@@ -9,7 +9,7 @@ browser, or read [that page's market maker](../../demo/blind_market.ml).
 
 Link `(libraries tradecaml.blind)` and open nothing but
 [`Pure`](../pure/pure.ml). A strategy is a function from the past to a quote:
-the bid and the ask it wants working now. From
+the bid and the ask it wants working now, and how many lots of each. From
 [the example](../../examples/blind_example.ml):
 
 ```ocaml
@@ -17,13 +17,12 @@ open Pure
 
 type seen = { bid : int; ask : int }
 
-(* Join both sides of the market, holding at most [limit] either way. *)
-let joiner ~limit =
+(* Join both sides with [size] lots, never holding more than [limit] either way. *)
+let joiner ~size ~limit =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
     let { bid; ask } = Blind.Past.seen past in
-    let held = Blind.Past.position past in
-    #( (if held < limit then bid else Blind.no_bid),
-       if held > -limit then ask else Blind.no_ask ))
+    #{ bid; bid_size = Int.min size (Blind.Past.can_buy past ~limit);
+       ask; ask_size = Int.min size (Blind.Past.can_sell past ~limit) })
 ```
 
 Record a day as it happens, with whatever your strategies may look at. Then
@@ -31,9 +30,11 @@ study part of it, and keep the rest sealed for one test:
 
 ```ocaml
 let #(morning, afternoon) = Blind.split recorder ~from:noon in
-let result = Blind.run morning ~delay ~post_only:true (joiner ~limit:3) in
+let result = Blind.run morning ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
 (* …try as many as you like… *)
-let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~limit:3) in
+let verdict = Blind.test afternoon ~delay ~post_only:true (joiner ~size:100 ~limit:300) in
+(* 0.30 cents a share to take, 0.20 back for resting. *)
+Blind.(Result.profit verdict ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
 ```
 
 ## What does not compile
@@ -63,20 +64,23 @@ Types can't see where a number came from. Try enough settings on one morning
 and the best will look good by luck.
 
 [`sweep`](../../examples/sweep.ml) tries 270 variations of one market maker on
-the morning of a real Nasdaq day, 30 December 2019. It keeps the best of those
-with at least 50 trades, and tests that one on the afternoon:
+the morning of a real Nasdaq day, 30 December 2019. It keeps the most
+profitable of those with at least 50 trades, and tests that one on the
+afternoon:
 
 | | Chosen for its morning | Its afternoon |
 |---|---:|---:|
-| AAPL | +1,020 | −254 |
-| SPY | +1,147 | −213 |
-| INTC | +329 | −211 |
-| MSFT | +148 | +20 |
-| AMD | −44 | +30 |
-| TSLA | +1,320 | −1,999 |
+| AAPL | +$9,038 | −$269 |
+| SPY | +$7,883 | −$3,761 |
+| INTC | +$2,802 | −$1,989 |
+| MSFT | +$559 | +$1,080 |
+| AMD | +$354 | −$67 |
+| TSLA | +$812 | +$4,492 |
 
-Those are cents before fees, trading one share at a time and reacting in 100
-microseconds. Four of the five that made money in the morning lost money in the
+It rests 100 or 1,000 shares a side and reacts in 100 microseconds. These are
+profits after fees of 0.30 cents a share to take and a rebate of 0.20 for
+resting. What a real exchange charges depends on how much you trade there.
+All six made money in the morning, and four of them lost money in the
 afternoon. `Blind.test` uses up the sealed day, so you find that out once and
 can't go back for a luckier setting.
 
@@ -89,30 +93,66 @@ _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSL
 ```
 
 On an M4 Pro's 12 cores the 270 runs over SPY's 1.35 million morning events
-take about a second.
+take 1.2 seconds, or longer if the machine is doing anything else.
 
 ## How orders trade
 
-Orders are for one lot, and trade when [`Hindsight`](../hindsight/README.md)
-says a real one would have: after everyone ahead of it in the queue. That
-takes O(log n) however long it rests, so a run costs little more than calling
-the strategy.
+Say what you want working after each event, and `Blind` sends the messages
+that turn what you have into that:
+
+| You ask for | What happens |
+|---|---|
+| The same price and size | Nothing is sent, and nothing loses its place |
+| Fewer lots | They come off the back. The rest keep their place |
+| More lots | The extra ones are a new order at the back |
+| A new price | Every order moves, to the back of the new queue |
+
+An order trades when [`Hindsight`](../hindsight/README.md) says a real one
+would have: after everyone ahead of it in the queue, and only as many lots as
+got that far. Looking that up doesn't depend on how long the order rests, so
+a run costs little more than calling the strategy.
 
 - **`delay`** is the time from an event to your reaction reaching the
   exchange. The market moves on meanwhile.
-- **A new price means the back of the queue.** Keeping the same one costs
-  nothing.
-- **Too late is too late.** If your order trades before your cancel gets
-  there, you own it. So a cancelled order and the next one can both trade.
-  `Past.buying` and `Past.selling` count every order that still could, which is
-  what [a position limit that holds](../../examples/sweep.ml) has to add up.
+- **Too late is too late.** Lots that trade before your cancel gets there are
+  yours. So a cancelled order and the next one can both trade, and a limit that
+  only looks at the position gets broken. `Past.can_buy` and `Past.can_sell`
+  count everything that could still trade, so a strategy that never asks for
+  more than they say can't break it, whatever the delay.
+- **Taking** goes through the book a price at a time, as far as your own price,
+  and the rest waits there. With `post_only` an order that would take is
+  refused instead.
+- **Nothing trades twice.** The recorded market doesn't know you were there, so
+  each lot you trade is one that somebody in it traded or still shows. Take an
+  offer and it goes on showing, but it is gone for you. Trade ahead of
+  somebody and they are still waiting, so your next order at that price queues
+  behind them too. Forget either and a strategy that keeps asking for more
+  looks better than it is.
 - **The day ends with its last event.** An order that would arrive after it
-  never does. What is still held is priced at the best price to close it at.
-- **`post_only`** orders are refused if they would trade on arrival. Others
-  take the price that is showing.
+  never does. What you still hold is closed against the book that is left,
+  best price first. `Result.unclosed` says how many lots that was too few for.
+- **Fees** differ for lots that rested and lots that took, by the lot or by
+  value. `Result.worth` is before them and `Result.profit` after. Closing pays
+  to take.
 
 A finished day never changes, so many strategies can use it at once:
 [`Cores.map`](../cores/README.md) spreads them over the machine.
+
+## How it's tested
+
+Two slower models work the trades out for themselves, without asking `Blind` or
+`Hindsight`. They have to agree on every one: when, which side, what price, how
+many lots, and whether they rested or took. That checks the code against the
+rules above, not the rules against an exchange.
+
+- [A market with everyone in it](../../test/blind/simulator.ml) puts your
+  orders in a queue with the recorded ones and moves them one at a time. It
+  runs on [made-up markets](../../test/blind/market.ml) with halts, auctions
+  and late reports. `scripts/build.sh @test/blind/runtest`
+- [A plain replay](../../test/itch/naive.ml) follows 114 runs over the whole of
+  30 December 2019 in 18 stocks, 12 of which had halts: 1,155,304 trades. With
+  [the data](../itch/README.md#tests-and-measurement),
+  `TRADECAML_DATA="$PWD/data" scripts/build.sh @test/itch/whole_day`
 
 ## Limits
 
@@ -122,9 +162,14 @@ A finished day never changes, so many strategies can use it at once:
   and running the program again unseals it.
 - What you record for an event is up to you. `Blind` checks that it was
   recorded when the event happened, not that it was true then.
-- Orders are tiny and nobody reacts to them. Hidden orders aren't seen, and
-  there are no fees: `Result` counts trades, so take them off yourself.
+- Nobody reacts to your orders, however large. The bigger they are next to
+  what the market shows, the less a result means. Hidden orders aren't seen.
+- There is one bid and one ask, not several of each.
 - If one event fills your bid and your ask, the bid counts first.
+- Auctions are rough. You trade at your own price instead of the auction's, which
+  can only have been better. After a halt the exchange reports some of an
+  auction's trades up to a millisecond after its price, and an order cancelled
+  in between escapes them.
 - Money is an `int` of ticks. In JavaScript that stops at 2³¹, and a run that
   gets there raises an exception.
 - Strategies act on events. Between two there is nothing to act on, not even

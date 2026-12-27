@@ -59,11 +59,12 @@ point in the picture is an order: a buy below the market, a sell above it. The
 colour compares the price it got with the market ten seconds later: green is
 ahead, red is behind.
 
-It keeps up with the market as the day happens, at 87 ns an event, and works
-out the colours for a million-event day in 8 ms. The answers are exact for a tiny order nobody reacts
-to. On a real Nasdaq day, its answers for 120,000 random orders in six busy stocks
-[all matched](src/hindsight/README.md#on-real-orders) following each one message
-by message.
+You can also read the displayed sizes after any event and follow an order
+through partial fills. The model assumes nobody reacts to it and the
+recorded market still trades the same volume. On a real Nasdaq day, its
+answers for 120,000 random orders in six busy stocks
+[all matched](src/hindsight/README.md#on-real-orders) following each one
+message by message.
 
 [Try it live](https://jackoregankenny.github.io/tradecaml/hindsight.html) with a
 simulated market, and point at any order to see its life.
@@ -78,12 +79,12 @@ open Pure
 
 let quote (prices : int array) =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    #(prices.(Blind.Past.event past + 1), Blind.no_ask))
+    #{ bid = prices.(Blind.Past.event past + 1); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
 ```
 
 ```
-5 |     #(prices.(Blind.Past.event past + 1), Blind.no_ask))
-          ^^^^^^
+5 |     #{ bid = prices.(Blind.Past.event past + 1); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
+                 ^^^^^^
 Error: This value is "immutable"
          because it is used inside the function [...]
          which is expected to be "stateless".
@@ -95,9 +96,9 @@ Nor does remembering the last run, recording a live book, or
 aside. What types can't catch is [listed too](src/blind/README.md#limits).
 
 The checks cost nothing at run time, so [270 market makers](examples/sweep.ml)
-get through a real morning in SPY, 1.35 million events, in about a second. In five
-of six stocks the best of them made money that morning. In four of those five
-it lost money the same afternoon.
+get through a real morning in SPY, 1.35 million events, in about a second. In
+all six stocks we tried, the best of them made money that morning, after fees.
+In four of the six it lost money the same afternoon.
 
 <p align="center">
   <a href="https://jackoregankenny.github.io/tradecaml/blind.html">
@@ -122,8 +123,8 @@ to cheat.
 |---|---|---|
 | A matching engine | [`lob`](src/lob/README.md) | Price-time priority; limit, market, IOC and FOK orders; cancel and amend |
 | A live market connection | [`md`](src/md/README.md) | A depth book, an order-by-order book and a trade tape, gap detection and recovery, reconnection with backoff |
-| To know where to rest an order | [`hindsight`](src/hindsight/README.md) | When any order you could have placed would have filled, and what the price did next |
-| To test a strategy | [`blind`](src/blind/README.md) | Replays a day with true queue positions and reaction times, and a compiler that refuses strategies that look ahead |
+| To know where to rest an order | [`hindsight`](src/hindsight/README.md) | Past books, first fills and how many lots each event could trade |
+| To test a strategy | [`blind`](src/blind/README.md) | Replays a day with true queue positions, partial fills, reaction times and fees, and a compiler that refuses strategies that look ahead |
 | Every core you have | [`cores`](src/cores/README.md) | A parallel `map` that can't share mutable data by accident |
 | Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
 | To know how you traded | [`micro`](src/micro/README.md) | Markouts, order flow, sweeps, session VWAP, volume at price, as-of joins |
@@ -185,10 +186,10 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | | Time | Benchmark |
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
-| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 97 ns | `itch_bench` |
-| Recording a market event for Hindsight | 87 ns | `hindsight_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
+| Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 0.9 s | [`sweep`](examples/sweep.ml) |
+| Trying 270 strategies on SPY's morning, 1.35M events, 12 cores | 1.2 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
@@ -293,7 +294,9 @@ Most libraries are checked against a second, deliberately simple version of
 themselves: thousands of random operations go through both, and every visible
 result must match. The matching engine also survives a stress run that fails
 its memory allocations on purpose. The connection code is run through 4,000
-random schedules of drops, gaps and stalls.
+random schedules of drops, gaps and stalls. `blind` agrees with a separate
+replay on [every one of 1.16 million trades](src/blind/README.md#how-its-tested)
+in 18 stocks over a real Nasdaq day.
 
 ## Status
 
@@ -301,7 +304,7 @@ The interfaces may still change, and nothing is published to opam yet. There
 are no ready-made exchange connections: you supply a small adapter, and
 [the tests](test/md/binance_spot.ml) have two to copy. [Known gaps](docs/known-gaps.md)
 lists what is missing or approximate, and the [roadmap](docs/roadmap.md) says
-what comes next: fees and larger orders in `blind`, and options pricing.
+what comes next: several quotes a side in `blind`, and options pricing.
 
 ## Documentation
 

@@ -15,17 +15,23 @@ let[@zero_alloc assume] [@inline never] floats_keep a keep n =
   Float.Array.unsafe_blit a 0 b 0 keep;
   b
 
+(* One memmove. Array.blit instead runs the write barrier for pointers on every
+   element of an array in the major heap, and a loop fences every store on
+   ARM. The runtime's copy for floats moves whole words without looking at
+   them, and ints are as wide and need no barrier. *)
+external unsafe_blit_ints : int array -> int -> int array -> int -> int -> unit @@ stateless
+  = "caml_floatarray_blit" [@@noalloc]
+
+let[@zero_alloc] blit_ints a i b j n =
+  if n < 0 || i < 0 || i > Array.length a - n || j < 0 || j > Array.length b - n then invalid_arg "Grow.blit_ints";
+  unsafe_blit_ints a i b j n
+
 let[@zero_alloc assume] [@inline never] ints_keep a n ~fill =
   let b = Array.make n fill in
-  Array.blit a 0 b 0 (Int.min n (Array.length a));
+  blit_ints a 0 b 0 (Int.min n (Array.length a));
   b
 
 let[@zero_alloc assume] [@inline never] strings_keep a n =
   let b = Array.make n "" in
   Array.blit a 0 b 0 (Int.min n (Array.length a));
   b
-
-(* Not growth, but the checker treats every C call as allocating, and
-   caml_array_blit only allocates to box floats, which an int array has none of. *)
-let[@zero_alloc assume] [@inline never] blit_ints (a : int array) i (b : int array) j n =
-  Array.blit a i b j n

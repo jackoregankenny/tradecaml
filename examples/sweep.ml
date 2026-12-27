@@ -4,38 +4,40 @@
      scripts/build.sh ./examples/sweep.exe
      _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY
 
-   src/itch/README.md says how to get the file. Money is in cents, before fees. *)
+   src/itch/README.md says how to get the file. *)
 type seen = { bid : int; ask : int; bid_size : int; ask_size : int }
 
 let closed = { bid = Blind.no_bid; ask = Blind.no_ask; bid_size = 0; ask_size = 0 }
 
-type rule = { limit : int; back : int; thin : int; lean : int }
+type rule = { size : int; limit : int; back : int; thin : int; lean : int }
 
-(* Rest [back] cents behind the best prices, never holding more than [limit]
-   either way. A queue much shorter than the one opposite is about to go, so
-   stay out of those under [thin] percent of it, or more by [lean] for each
-   share held. *)
-let maker { limit; back; thin; lean } =
+(* Rest [size] shares [back] cents behind the best prices, never holding more
+   than [limit] times that either way. A queue much shorter than the one
+   opposite is about to go, so stay out of those under [thin] percent of it, or
+   more by [lean] for each [size] held. *)
+let maker { size; limit; back; thin; lean } =
   let open Pure in
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
     let open Blind.Past in
-    let { bid = best_bid; ask = best_ask; bid_size; ask_size } = seen past in
-    let held = position past in
-    (* A cancelled order can still trade until the cancel arrives. Count it. *)
-    let room held live quoting = held + live + (if quoting then 0 else 1) <= limit in
-    let thick size other held = size > 0 && 100 * size >= (thin + (lean * held)) * other in
-    let buy = thick bid_size ask_size held && room held (buying past) (bid past <> Blind.no_bid) in
-    let sell = thick ask_size bid_size (-held) && room (-held) (selling past) (ask past <> Blind.no_ask) in
-    #((if buy then best_bid - back else Blind.no_bid), if sell then best_ask + back else Blind.no_ask))
+    let { bid; ask; bid_size; ask_size } = seen past in
+    let held = position past / size and limit = limit * size in
+    let thick queue other held = queue > 0 && 100 * queue >= (thin + (lean * held)) * other in
+    (* A cancelled order can still trade until the cancel arrives, and
+       [can_buy] counts it. *)
+    #{ bid = bid - back;
+       bid_size = (if thick bid_size ask_size held then Int.min size (can_buy past ~limit) else 0);
+       ask = ask + back;
+       ask_size = (if thick ask_size bid_size (-held) then Int.min size (can_sell past ~limit) else 0) })
 
 let rules =
   let ( let* ) xs f = List.concat_map f xs in
   Array.of_list
-    (let* limit = [ 1; 3; 10 ] in
+    (let* size = [ 100; 1_000 ] in
+     let* limit = [ 1; 3; 10 ] in
      let* back = [ 0; 1; 2 ] in
      let* lean = [ 0; 5; 20 ] in
-     let* thin = [ 0; 10; 20; 40; 60; 80; 100; 150; 200; 300 ] in
-     [ { limit; back; thin; lean } ])
+     let* thin = [ 0; 20; 60; 100; 200 ] in
+     [ { size; limit; back; thin; lean } ])
 
 let minute = 60_000_000_000
 let clock h m = ((h * 60) + m) * minute
@@ -75,17 +77,17 @@ let record data name =
   in
   if read 0 (-1) < 0 then None else Some recorder
 
-let trades (r : Blind.Result.t) = r.bought + r.sold
+(* In cents a share: pay to take, earn a rebate for resting. Yours depend on
+   the exchange and on how much you trade. *)
+let profit = Blind.(Result.profit ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
 
 (* The most profitable of those that traded enough to mean something. *)
 let choose results =
-  let best = ref None in
-  Array.iter (fun ((_, r) as this) ->
-    match !best with
-    | _ when trades r < 50 -> ()
-    | Some (_, b) when Blind.Result.worth b >= Blind.Result.worth r -> ()
-    | _ -> best := Some this) results;
-  !best
+  Array.fold_left (fun best ((_, r) as this) ->
+    match best with
+    | _ when r.Blind.Result.trades < 50 -> best
+    | Some (_, b) when profit b >= profit r -> best
+    | _ -> Some this) None results
 
 let study name recorder =
   let #(morning, afternoon) = Blind.split recorder ~from:midday in
@@ -99,8 +101,12 @@ let study name recorder =
   | None -> print_endline "      none traded enough, so the afternoon stays sealed"
   | Some (rule, chosen) ->
       let verdict = Blind.test afternoon ~delay ~post_only:true (maker rule) in
-      let report part r = Printf.printf "      %-9s %+6d cents on %d trades\n%!" part (Blind.Result.worth r) (trades r) in
-      Printf.printf "      chosen: limit %d, back %d, thin %d, lean %d\n" rule.limit rule.back rule.thin rule.lean;
+      let report part (r : Blind.Result.t) =
+        Printf.printf "      %-9s %+9.2f dollars, %+9.2f before fees, %d shares in %d trades\n%!" part
+          (profit r /. 100.) (float_of_int (Blind.Result.worth r) /. 100.) (r.bought + r.sold) r.trades
+      in
+      Printf.printf "      chosen: size %d, limit %d, back %d, thin %d, lean %d\n"
+        rule.size rule.limit rule.back rule.thin rule.lean;
       report "morning" chosen;
       report "afternoon" verdict
 

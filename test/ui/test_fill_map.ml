@@ -9,6 +9,7 @@ let day seed =
   let draw n = Random.State.int rng n in
   let h = H.create () and b = Lob.create ~orders:2 () in
   let t = M.create ~horizon:1. h and count = 80 in
+  let depth = Array.make_matrix 2 11 0 in
   let times = Array.make count 0. and bids = Array.make count min_int and asks = Array.make count max_int in
   let index n time =
     let i = ref (-1) in
@@ -95,10 +96,16 @@ let day seed =
       let buy = side = Buy in
       ignore (Lob.limit b ~side ~id ~price ~qty:(1 + draw 9) ~tif:Day);
       for j = 0 to Lob.trades b - 1 do
-        H.executed h ~side:(if buy then Sell else Buy) ~price:(Lob.trade_price b j) ~born:(Lob.trade_maker b j)
+        H.executed h ~side:(if buy then Sell else Buy) ~price:(Lob.trade_price b j) ~born:(Lob.trade_maker b j) ~lots:(Lob.trade_qty b j)
       done;
-      if Lob.resting b id > 0 then H.rested h ~side:(if buy then Buy else Sell) ~price
+      if Lob.resting b id > 0 then H.rested h ~side:(if buy then Buy else Sell) ~price ~lots:(Lob.resting b id)
     end;
+    Array.iteri (fun i levels ->
+        Array.iteri (fun j old ->
+            let price = j - 5 in
+            let lots = Lob.depth b (if i = 0 then Buy else Sell) price in
+            H.resized h ~side:(if i = 0 then Buy else Sell) ~price ~by:(lots - old);
+            levels.(j) <- lots) levels) depth;
     let bid = Lob.best_bid b and ask = Lob.best_ask b in
     let time = if i = 0 then 0. else times.(i - 1) +. float (draw 5) /. 4. in
     times.(i) <- time; bids.(i) <- bid; asks.(i) <- ask;
@@ -158,12 +165,16 @@ let epoch () =
   let h = H.create () in
   let t = M.create ~horizon:0. h and start = 1.7e9 in
   ignore (H.begin_event h : int);
-  H.rested h ~side:Buy ~price:100;
+  H.rested h ~side:Buy ~price:100 ~lots:1;
+  H.resized h ~side:Buy ~price:100 ~by:1;
+  H.resized h ~side:Buy ~price:98 ~by:1;
+  H.resized h ~side:Sell ~price:102 ~by:1;
   H.touch h ~bid:100 ~ask:102;
   M.append t ~time:start ~bid:100 ~ask:102;
   ignore (H.begin_event h : int);
   invalid (fun () -> M.probe t ~time:start ~price:100 ());
   H.crossed h ~price:99;
+  H.resized h ~side:Buy ~price:100 ~by:(-1);
   H.touch h ~bid:98 ~ask:102;
   assert (M.length t = 1 && M.at t start = 0 && M.mid t 0 = 101.);
   invalid (fun () -> M.probe t ~time:start ~price:100 ());

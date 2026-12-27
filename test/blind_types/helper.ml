@@ -2,7 +2,7 @@ open Pure
 
 let quote (price : int -> int) =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    #(price (Blind.Past.event past), Blind.no_ask))
+    #{ bid = price (Blind.Past.event past); bid_size = 1; ask = Blind.no_ask; ask_size = 0 })
 
 let latest = ref 0
 let price _ = !latest

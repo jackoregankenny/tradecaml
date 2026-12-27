@@ -158,7 +158,7 @@ let fill frame cells labels day adjustment ~finish =
     profits.(i) <- profit;
     if profit > profits.(!best) then best := i;
     scale := max !scale (abs profit);
-    let trades = string_of_int (result.bought + result.sold) in
+    let trades = string_of_int result.trades in
     labels.(i) <- settings rule ^ " · " ^ trades ^ " trades · " ^ signed profit ^ " ticks";
     attr cells.(i) "aria-label" labels.(i)
   in
