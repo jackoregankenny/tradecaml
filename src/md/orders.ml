@@ -1,3 +1,5 @@
+open Pure
+
 (* Linear probing, at most half full. Each bucket holds four consecutive
    ints: id, signed quantity (positive bid, negative ask, zero empty),
    price and birth. A live id has no empty bucket between its home and

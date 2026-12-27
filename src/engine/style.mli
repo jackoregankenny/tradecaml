@@ -1,3 +1,7 @@
+@@ portable
+
+(* The close series uses the shared index column of Series.indexed. *)
+
 (** Bar chart styles, as on TradingView, and the derived series some of
     them draw.
 
@@ -32,9 +36,9 @@ val layout : t -> Candles.layout
 
 type derived
 
-val derived : unit -> derived
+val derived : unit -> derived @@ nonportable
 
-val closes : derived -> Bars.t -> Series.t
+val closes : derived -> Bars.t -> Series.t @@ nonportable
 (** The closes as an indexed series (for line, area and baseline), brought
     up to date with the bars. *)
 

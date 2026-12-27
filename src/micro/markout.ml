@@ -1,3 +1,5 @@
+open Pure
+
 (* Per horizon, targets are ordered. Rows [0, fixed) have a final result
    in [values]. Rows [fixed, reached) target exactly the latest mid time.
    Another mid there can reprice all of them. Keep their sums relative to
@@ -28,7 +30,7 @@ let stats () = { count = 0; sums = { total = 0.; weighted = 0.; size = 0.; refer
 let side () = { final = stats (); live = stats () }
 
 let horizon seconds =
-  if not (seconds >= 0. && Float.is_finite seconds) then invalid_arg "Markout.create: invalid horizon";
+  if not Float.(seconds >= 0. && is_finite seconds) then invalid_arg "Markout.create: invalid horizon";
   { seconds; cursor = Asof.create (); values = Column.create (); buy = side (); sell = side (); fixed = 0; reached = 0 }
 
 let create ~horizons =
@@ -39,7 +41,7 @@ let create ~horizons =
 let[@zero_alloc] length t = Trades.length t.fills
 
 let[@zero_alloc] [@inline always] add t ~time ~price ~size ~side =
-  if length t = max_int || not (Float.is_finite time && Float.is_finite price && Float.is_finite size && size > 0.)
+  if length t = max_int || not Float.(is_finite time && is_finite price && is_finite size && size > 0.)
   then invalid_arg "Markout.add: invalid fill";
   Trades.append t.fills ~time ~price ~size ~side
 
@@ -92,14 +94,14 @@ let[@zero_alloc] resolve t ~times ~mids ~n =
     let time = Column.get times (n - 1) in
     for k = 0 to Array.length t.horizons - 1 do
       let h = t.horizons.(k) in
-      if time > t.quote.time && h.reached > h.fixed then begin
+      if Float.(time > t.quote.time) && h.reached > h.fixed then begin
         clear h.buy.live;
         clear h.sell.live;
         h.reached <- h.fixed
       end;
-      while h.reached < length t && Trades.time t.fills h.reached +. h.seconds <= time do
+      while h.reached < length t && Float.(Trades.time t.fills h.reached +. h.seconds <= time) do
         let target = Trades.time t.fills h.reached +. h.seconds in
-        if target = time then reach t.fills h
+        if Float.(target = time) then reach t.fills h
         else fix t.fills h times mids n (Float_u.of_float target)
       done
     done;

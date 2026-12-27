@@ -8,7 +8,7 @@ let reversal = 3
 
 type t = {
   kind : kind;
-  mutable src : Bars.t;
+  mutable src : Bars.t or_null;
   mutable src_org : int;
   mutable src_ver : int;
   mutable next : int;  (* source bars [0, next) are closed and observed *)
@@ -32,10 +32,8 @@ type t = {
   mutable k_switch : Column.t;
 }
 
-let no_bars = Bars.create ()
-
 let create ?(box = nan) kind =
-  { kind; fixed = box; src = no_bars; src_org = 0; src_ver = -1; next = 0; seen_i = -1; seen_v = 0.; out = Bars.create ();
+  { kind; fixed = box; src = Null; src_org = 0; src_ver = -1; next = 0; seen_i = -1; seen_v = 0.; out = Bars.create ();
     box = 0.; time = 0.; first = nan; lo = 0.; hi = 0.; up = true; shoulder = nan; waist = nan; yang = true;
     k_thick = Column.create (); k_switch = Column.create () }
 
@@ -221,7 +219,7 @@ let atr b =
   end
 
 let rebuild t b =
-  t.src <- b;
+  t.src <- This b;
   t.next <- 0;
   t.seen_i <- -1;
   t.out <- Bars.create ();
@@ -245,7 +243,7 @@ let count_volume t b i =
   t.seen_v <- v
 
 let sync t b =
-  if b != t.src || Bars.origin b <> t.src_org || Bars.min_edit_since b t.src_ver < t.next then rebuild t b;
+  if This b != t.src || Bars.origin b <> t.src_org || Bars.min_edit_since b t.src_ver < t.next then rebuild t b;
   let n = Bars.length b in
   for i = t.next to n - 2 do
     t.time <- Bars.time b i;

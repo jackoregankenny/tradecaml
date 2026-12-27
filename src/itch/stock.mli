@@ -1,3 +1,5 @@
+@@ portable
+
 (** One stock's displayed orders, followed through the day's messages, and
     optionally a {!Hindsight} record of them.
 

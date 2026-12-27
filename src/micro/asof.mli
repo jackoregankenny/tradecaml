@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Last observation at or before a time, in Unix seconds. Source times
     must be nondecreasing and free of NaNs. Equal times match the last
     occurrence. A NaN query or no match gives [-1]. Infinities compare

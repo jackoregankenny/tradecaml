@@ -1,3 +1,5 @@
+@@ portable
+
 (** The table's entries in display order, each visible or hidden.
 
     An entry is an int: [e >= 0] a source row, [e < 0] the header of group

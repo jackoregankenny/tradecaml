@@ -1,3 +1,5 @@
+@@ stateless
+
 (** The cores most indicators are built from: rolling windows, smoothing,
     extremes, change, true range and running sums, over float columns.
 

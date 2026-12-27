@@ -1,3 +1,7 @@
+@@ portable
+
+(* Rendering and row queries share range, geometry or Profile.va. *)
+
 (** Session profiles: a volume profile (SVP) or a time-price-opportunity
     profile (TPO) for every session in view, drawn inside its session.
 
@@ -16,7 +20,7 @@ val out : unit -> out
 
 val compute :
   Bars.t -> View.t -> View.rect -> mode:mode -> log:bool -> row_px:float -> min_px:float ->
-  line:float -> out -> unit
+  line:float -> out -> unit @@ nonportable
 (** Profiles of the sessions overlapping the view, when a session is at
     least [min_px] device px wide; otherwise nothing, and {!active} is
     false. SVP rows are shaded along the theme's gradient by how busy they
@@ -36,10 +40,10 @@ val length : out -> int
     [0 <= i <= j <= Bars.length bars], otherwise [Invalid_argument].
     An empty slice or missing range gives an empty array. *)
 
-val volume_rows : Bars.t -> step:float -> int -> int -> int * float array
+val volume_rows : Bars.t -> step:float -> int -> int -> int * float array @@ nonportable
 (** [(k0, rows)]: volume of logical bars [\[i, j)] per row from [k0]. *)
 
-val tpo_rows : Bars.t -> step:float -> int -> int -> int * int array
+val tpo_rows : Bars.t -> step:float -> int -> int -> int * int array @@ nonportable
 (** [(k0, counts)]: TPO count per row for the session holding bar [i],
     over bars [\[i, j)]. *)
 

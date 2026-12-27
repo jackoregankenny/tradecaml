@@ -1,3 +1,5 @@
+open Pure
+
 (* Level-2 book: see the interface.
 
    A book is two halves and a change log. A half is one side's sizes, and
@@ -335,7 +337,7 @@ let[@zero_alloc] cum t side n =
 
 let[@zero_alloc] imbalance t ~levels =
   let b = Float_u.to_float (sum_of t.bids levels) and a = Float_u.to_float (sum_of t.asks levels) in
-  Float_u.of_float (if a +. b = 0. then 0. else (b -. a) /. (b +. a))
+  Float_u.of_float (if Float.(a +. b = 0.) then 0. else (b -. a) /. (b +. a))
 
 let[@zero_alloc] microprice t =
   let b = t.bids and a = t.asks in

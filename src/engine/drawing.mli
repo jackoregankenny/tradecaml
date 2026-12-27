@@ -1,3 +1,7 @@
+@@ portable
+
+(* The public Fibonacci levels are a mutable array, also read by shapes and hit. *)
+
 (** Drawings on the price pane: trend lines, rays, horizontal and vertical
     lines, rectangles and Fibonacci retracements.
 
@@ -22,7 +26,7 @@ val anchors : kind -> int
 val name : kind -> string
 val of_name : string -> kind option
 
-val fib_levels : float array
+val fib_levels : float array @@ nonportable
 (** 0, 0.236, 0.382, 0.5, 0.618, 0.786 and 1. *)
 
 val fib_price : t -> float -> float
@@ -37,7 +41,7 @@ type shape =
   | Band of { x0 : float; x1 : float; y0 : float; y1 : float; index : int }
       (** Fill between Fibonacci levels [index] and [index + 1]. *)
 
-val shapes : Model.t -> t -> shape list
+val shapes : Model.t -> t -> shape list @@ nonportable
 (** What to draw. Rays run to the edge of the plot; horizontal and vertical
     lines span it. *)
 
@@ -46,7 +50,7 @@ val handles : Model.t -> t -> (float * float) array
 
 type hit = Handle of t * int  (** anchor 0 ([a]) or 1 ([b]) *) | Body of t
 
-val hit : Model.t -> t list -> x:float -> y:float -> tol:float -> hit option
+val hit : Model.t -> t list -> x:float -> y:float -> tol:float -> hit option @@ nonportable
 (** What a pointer at device pixel (x, y) is over: the topmost (last)
     drawing first, handles before bodies, within [tol] pixels. Rectangles
     count anywhere inside. *)

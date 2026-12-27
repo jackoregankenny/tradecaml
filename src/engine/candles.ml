@@ -50,7 +50,7 @@ type out = {
   mutable length : int;  (* bars at the last sync *)
   mutable visible : int;
   mutable drawn : int;
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable org : int;  (* the owner's origin *)
   mutable ver : int;
   mutable levels : level array;  (* index k: groups of 2^k; 0 unused *)
@@ -64,12 +64,10 @@ let empty () =
   let col () = Column.create () in
   { o = col (); h = col (); l = col (); c = col (); v = col (); va = 0; vb = 0 }
 
-let no_bars = Bars.create ()
-
 let out () =
   {
     rects = Float.Array.create 4096; n_candle = 0; n_volume = 0; group = 1; length = 0; visible = 0;
-    drawn = 0; owner = no_bars; org = 0; ver = -1; levels = [||]; base = empty ();
+    drawn = 0; owner = Null; org = 0; ver = -1; levels = [||]; base = empty ();
     f = { vtop = 0. }; log = false; layout = Body;
   }
 
@@ -149,7 +147,7 @@ let sync o bars =
   let b = o.base and org = Bars.origin bars in
   b.o <- Bars.unsafe_open bars; b.h <- Bars.unsafe_high bars; b.l <- Bars.unsafe_low bars;
   b.c <- Bars.unsafe_close bars; b.v <- Bars.unsafe_volume bars;
-  let same = o.owner == bars in
+  let same = o.owner == This bars in
   let from = if same then Bars.min_edit_since bars o.ver else 0 in
   if not same || from = 0 then
     for k = 1 to Array.length o.levels - 1 do
@@ -162,7 +160,7 @@ let sync o bars =
       (* The group holding the old first bar may have been partial. *)
       if org < o.org then lv.va <- Int.max lv.va ((o.org + (1 lsl k) - 1) asr k)
     done;
-  o.owner <- bars;
+  o.owner <- This bars;
   o.org <- org;
   o.ver <- Bars.version bars
 
@@ -173,28 +171,6 @@ let[@inline] emit o r x0 y0 x1 y1 kind =
   Float.Array.unsafe_set a (p + 2) x1;
   Float.Array.unsafe_set a (p + 3) y1;
   Float.Array.unsafe_set a (p + 4) kind
-
-(* Per-call scalars in a float-only record: helpers that take and return
-   floats would otherwise box them on every candle. *)
-type geo = {
-  mutable left : float;
-  mutable x0 : float;
-  mutable sx : float;
-  mutable top : float;
-  mutable y1 : float;
-  mutable sy : float;
-  mutable lg : float;  (* 1 on a log price scale *)
-}
-
-let geo = { left = 0.; x0 = 0.; sx = 0.; top = 0.; y1 = 0.; sy = 0.; lg = 0. }
-
-let[@inline] py y =
-  let y = if geo.lg > 0. then View.log_y y else y in
-  Float.round (geo.top +. ((geo.y1 -. y) *. geo.sy))
-
-(* Pixel column of the centre of bars [first, last]. *)
-let[@inline] column first last =
-  Float.floor (geo.left +. (((float_of_int (first + last) *. 0.5) -. geo.x0) *. geo.sx))
 
 (* Emit and advance; top-level and inlined so its floats aren't boxed. *)
 let[@inline] rect o r x0 y0 x1 y1 kind =
@@ -230,13 +206,14 @@ let[@zero_alloc] compute bars (v : View.t) ~(price : View.rect) ~(volume : View.
       o.drawn <- cnt;
       let need = 7 * cnt * stride in
       if need > Float.Array.length o.rects then o.rects <- Grow.floats (need + (need / 2));
-      geo.left <- price.left;
-      geo.x0 <- v.x0;
-      geo.sx <- sx;
-      geo.top <- price.top;
-      geo.y1 <- v.y1;
-      geo.sy <- price.height /. (v.y1 -. v.y0);
-      geo.lg <- (if o.log then 1. else 0.);
+      let sy = price.height /. (v.y1 -. v.y0) in
+      let[@inline] py y =
+        let y = if o.log then View.log_y y else y in
+        Float.round (price.top +. ((v.y1 -. y) *. sy))
+      in
+      let[@inline] column first last =
+        Float.floor (price.left +. (((float_of_int (first + last) *. 0.5) -. v.x0) *. sx))
+      in
       (* Body and wick widths, with matching parity so the wick is centred. *)
       let bw = Float.max 1. (Float.floor (float_of_int g *. sx *. 0.8)) in
       let ww = Float.min bw (Float.max 1. (Float.round wick)) in
@@ -278,9 +255,9 @@ let[@zero_alloc] compute bars (v : View.t) ~(price : View.rect) ~(volume : View.
                 | Band ->
                     (* Edges at slot boundaries, so neighbours meet. *)
                     let start = (j lsl k) - org in
-                    let left = Float.floor (geo.left +. ((float_of_int start -. 0.5 -. geo.x0) *. geo.sx))
+                    let left = Float.floor (price.left +. ((float_of_int start -. 0.5 -. v.x0) *. sx))
                     and right =
-                      Float.floor (geo.left +. ((float_of_int (start + g) -. 0.5 -. geo.x0) *. geo.sx))
+                      Float.floor (price.left +. ((float_of_int (start + g) -. 0.5 -. v.x0) *. sx))
                     in
                     let yc = py cl in
                     if yc > wt then rect o r left wt right yc kind_band_up;

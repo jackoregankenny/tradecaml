@@ -42,9 +42,8 @@ type t = {
   mutable groups : int;
 }
 
-let empty = Float.Array.make 0 0.
-
 let create cols =
+  let empty = Float.Array.create 0 in
   let nc = Array.length cols in
   { cols; aggs = Array.make nc None; slot_of = Array.make nc (-1); slots = 0; field = [||]; weight = [||];
     extreme = [||]; has_last = false; v = empty; w = empty; acc = empty; last = [||]; churn = [||]; rows = 0;

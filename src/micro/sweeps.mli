@@ -1,3 +1,5 @@
+@@ portable
+
 (** Runs of consecutive prints on one aggressor side. A new print joins
     the run if it is at most [gap] seconds after the previous print.
     Unknown sides join only other unknowns. This is a grouping heuristic,

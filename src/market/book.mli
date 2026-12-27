@@ -1,3 +1,5 @@
+@@ portable
+
 (** Order-book depth over time, for a liquidity heatmap.
 
     One column per bar holds the resting size at every price tick of a fixed

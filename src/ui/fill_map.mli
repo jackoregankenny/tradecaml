@@ -1,3 +1,5 @@
+@@ portable
+
 (** Hypothetical tiny orders on a recorded or live {!Hindsight} day.
     Times are finite nondecreasing seconds, prices integer ticks strictly
     between [min_int] and [max_int] (32-bit ints in JS). Use scales where

@@ -1,3 +1,5 @@
+@@ portable
+
 (** Small, allocation-light number formatting (no Printf). *)
 
 val fixed : int -> float -> string
