@@ -2,6 +2,11 @@ open Pure
 
 module Grow = Colstore.Grow
 
+let init n f =
+  let a = Array.make n (f 0) in
+  for i = 1 to n - 1 do a.(i) <- f i done;
+  a
+
 type side = Buy | Sell
 type action = New | Reduce | Move | Cancel
 type message = #{ id : int; action : action; side : side; price : int; total : int }
@@ -34,7 +39,7 @@ module Index = struct
   let[@zero_alloc assume] [@inline never] grow t =
     let a = t.nodes in
     let n = Array.length a in
-    t.nodes <- Stdlib.Array.init (2 * n) (fun i ->
+    t.nodes <- init (2 * n) (fun i ->
         if i < n then a.(i) else node ((i + 1) land (2 * n - 1)));
     t.free <- n
 
@@ -243,20 +248,20 @@ let create () =
 let[@zero_alloc assume] [@inline never] grow_orders t =
   let a = t.orders in
   let n = Array.length a in
-  t.orders <- Stdlib.Array.init (2 * n) (fun i ->
+  t.orders <- init (2 * n) (fun i ->
       if i < n then a.(i) else order ((i + 1) land (2 * n - 1)));
   t.free <- n
 
 let[@zero_alloc assume] [@inline never] grow_messages t =
   let a = t.messages in
   let n = Array.length a in
-  t.messages <- Stdlib.Array.init (2 * n) (fun i ->
+  t.messages <- init (2 * n) (fun i ->
       if i < n then a.(i) else pending ((i + 1) land (2 * n - 1)));
   t.spare <- n
 
 let[@zero_alloc assume] [@inline never] grow_levels b =
   let a = b.levels and n = Array.length b.prices.nodes in
-  b.levels <- Stdlib.Array.init n (fun i -> if i < Array.length a then a.(i) else level ());
+  b.levels <- init n (fun i -> if i < Array.length a then a.(i) else level ());
   b.sorted <- Grow.ints n
 
 let[@zero_alloc] position t = t.bought - t.sold

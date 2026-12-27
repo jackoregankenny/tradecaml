@@ -68,7 +68,19 @@ let () =
   assert Float.(profit (run ~delay:0 (patient ~calm:3)) > 0.);
   (* The afternoon answers once. Asking again would not compile. *)
   let answer = Blind.test afternoon ~delay:0 ~post_only:true join in
-  assert Float.(profit answer = profit quick)
+  assert Float.(profit answer = profit quick);
+  (* Now the same strategy on a new feed. Our bid trades in full. *)
+  let orders = Working.create () in
+  let live = Blind.Live.start join orders ~limit:4 in
+  Blind.Live.see live ~time:0 { bid = 100; ask = 101 };
+  let #{ Working.id; price; total; _ } = Working.take orders in
+  Working.accepted orders id ~price ~left:total;
+  let #{ Working.id = ask; _ } = Working.take orders in
+  Working.accepted orders ask ~price:101 ~left:3;
+  Working.filled orders id ~price ~lots:3;
+  Blind.Live.see live ~time:1 { bid = 100; ask = 101 };
+  let #{ Working.side; total; _ } = Working.take orders in
+  assert (side = Buy && total = 1)
 
 (* The bid falls a tick. Somebody joined the lower price before it did, and five
    lots then trade there. *)
