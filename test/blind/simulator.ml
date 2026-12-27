@@ -197,7 +197,9 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
           else None) !rests |> List.sort (fun (p, _, _) (q, _, _) -> by_price opposite p q) in
       let eligible p (q, _, _) = at_least side p q in
       let available p = sum (fun ((_, n, _) as o) -> if eligible p o then n else 0) offers in
-      let reached = ref [] and used = ref 0 and worst = ref None in
+      let reached = ref [] and used = ref 0 in
+      (* What we trade in an auction is lost by somebody at its price. *)
+      let worst = ref (match action with Auction q -> Some q | _ -> None) in
       let through p = match action with Auction q -> better side p q | _ -> false in
       let allotted p = match action with Allot (_, q, _) -> p = q | _ -> true in
       (* Walk the line of recorded makers and our orders. A negative
@@ -209,7 +211,7 @@ let run_ladder events ~first ~stop ~post_only ~delay decide =
       let visit m =
         if m.id >= 0 then begin
           balance := !balance - m.qty;
-          worst := Some m.price
+          worst := (match !worst with Some p when better side m.price p -> Some p | _ -> Some m.price)
         end else begin
           let t = ticket m and p = m.price in
           let makers = if allotted p then !balance + !used else 0 in

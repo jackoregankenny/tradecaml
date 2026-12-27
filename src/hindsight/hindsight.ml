@@ -5,7 +5,7 @@
      full. Those of queues hold (highest birth so far, event), one entry
      per execution event. Those of levels hold sizes, and prices lists the
      same levels in order of priority, worst first.
-   - Births are maker events, -1 for a rest, -2 for an auction clear.
+   - Births are maker events, 0 for an auction clear, -1 for a rest.
      A row holds all reports to one side in one event. Each nonzero
      block entry is one past the last row in 32 consecutive events.
      The range of reports ends
@@ -200,8 +200,8 @@ let[@zero_alloc] crossed t ~price =
   check_report t price;
   reserve_report t.buys;
   reserve_report t.sells;
-  report t.buys price (-2) max_int;
-  report t.sells (lnot price) (-2) max_int
+  report t.buys price 0 max_int;
+  report t.sells (lnot price) 0 max_int
 
 let[@zero_alloc] lower s p =
   let lo = ref 0 and hi = ref s.levels.used in
@@ -361,7 +361,7 @@ let[@zero_alloc] volume s at event p ~rests =
     let start = if row = 0 then 0 else s.ends.(row - 1) and sum = ref 0 in
     for i = start to s.ends.(row) - 1 do
       let key = s.thresholds.(i) and lots = s.lots.(i) in
-      if (p > key && lots > 0 && ((not rests) || s.births.(i) = -1)) || (p = key && at < s.births.(i)) then
+      if (p > key && lots > 0 && ((not rests) || s.births.(i) < 0)) || (p = key && at < s.births.(i)) then
         sum := !sum + Int.min (abs lots) (max_int - !sum)
     done;
     !sum
