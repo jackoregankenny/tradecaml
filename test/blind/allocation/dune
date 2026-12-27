@@ -1,0 +1,3 @@
+(test
+ (name allocation)
+ (libraries tradecaml.blind))
