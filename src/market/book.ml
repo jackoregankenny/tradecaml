@@ -82,7 +82,7 @@ type level = {
 
 type t = {
   seed : int;
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable ver : int;
   mutable org : int;
   mutable n : int;  (* bars with a column: [first, n) *)
@@ -97,18 +97,18 @@ type t = {
   mutable front : int;  (* physical first bar before the last prepend, or max_int *)
   mutable epoch : int;  (* bumped when everything is rebuilt *)
   mutable changed : int;  (* first bar changed by the last sync, or max_int *)
+  range : Pyramid.range;
   mutable scratch : Float.Array.t;
 }
 
 let trades_per = 2
-let no_bars = Bars.create ()
-
 let new_level () = { chunks = [||]; jbase = 0; va = 0; vb = 0 }
 
 let create ?(seed = 7) () =
-  { seed; owner = no_bars; ver = -1; org = 0; n = 0; first = 0; tick = 1.; row0 = 0; rows = 0;
+  { seed; owner = Null; ver = -1; org = 0; n = 0; first = 0; tick = 1.; row0 = 0; rows = 0;
     levels = [| new_level () |]; state = new_walls seed; check = new_walls seed;
-    trades = Column.create (); front = max_int; epoch = 0; changed = max_int; scratch = Float.Array.make 4096 0. }
+    range = Pyramid.range (); trades = Column.create (); front = max_int; epoch = 0; changed = max_int;
+    scratch = Float.Array.make 4096 0. }
 
 let rows t = t.rows
 let tick t = t.tick
@@ -141,7 +141,7 @@ let reserve t lv j =
   if Array.length lv.chunks = 0 then lv.jbase <- (if j >= 0 then j / chunk else -((chunk - 1 - j) / chunk)) * chunk;
   if j < lv.jbase then begin
     let m = (lv.jbase - j + chunk - 1) / chunk in
-    let a = Array.make (m + Array.length lv.chunks) Bytes.empty in
+    let a = Array.make (m + Array.length lv.chunks) (Bytes.create 0) in
     Array.blit lv.chunks 0 a m (Array.length lv.chunks);
     lv.chunks <- a;
     lv.jbase <- lv.jbase - (m * chunk)
@@ -149,7 +149,7 @@ let reserve t lv j =
   let e = j - lv.jbase in
   let c = e / chunk in
   if c >= Array.length lv.chunks then begin
-    let a = Array.make (Int.max (c + 1) (2 * Array.length lv.chunks)) Bytes.empty in
+    let a = Array.make (Int.max (c + 1) (2 * Array.length lv.chunks)) (Bytes.create 0) in
     Array.blit lv.chunks 0 a 0 (Array.length lv.chunks);
     lv.chunks <- a
   end;
@@ -169,13 +169,10 @@ let log_top = log1p 40.
 let band = 140
 
 (* Background falloff with distance from the price, in ticks. *)
-let falloff = Array.init (band + 1) (fun d -> exp (-.float_of_int d /. 45.))
-let falloff = Float.Array.init (band + 1) (fun d -> falloff.(d))
+external freeze : float array -> float iarray @@ portable = "%array_to_iarray"
+external get : float iarray -> int -> float @@ portable = "%array_unsafe_get"
 
-(* Float fields read from the bars, unboxed. *)
-type cur = { mutable hi : float; mutable lo : float; mutable cl : float; mutable op : float; mutable vol : float }
-
-let cur = { hi = 0.; lo = 0.; cl = 0.; op = 0.; vol = 0. }
+let falloff = freeze (Array.init (band + 1) (fun d -> exp (-.float_of_int d /. 45.)))
 
 (* The column for bar [i], advancing the walls. *)
 let generate t bars i =
@@ -184,12 +181,12 @@ let generate t bars i =
   let j = i + t.org in
   reserve t lv j;
   let bytes, off = slot t 0 j in
-  cur.hi <- Column.get (Bars.unsafe_high bars) i;
-  cur.lo <- Column.get (Bars.unsafe_low bars) i;
-  cur.cl <- Column.get (Bars.unsafe_close bars) i;
-  cur.op <- Column.get (Bars.unsafe_open bars) i;
-  cur.vol <- Column.get (Bars.unsafe_volume bars) i;
-  let r_hi = row_of t cur.hi and r_lo = row_of t cur.lo and mid = row_of t cur.cl in
+  let hi = Column.get (Bars.unsafe_high bars) i in
+  let lo = Column.get (Bars.unsafe_low bars) i in
+  let cl = Column.get (Bars.unsafe_close bars) i in
+  let op = Column.get (Bars.unsafe_open bars) i in
+  let vol = Column.get (Bars.unsafe_volume bars) i in
+  let r_hi = row_of t hi and r_lo = row_of t lo and mid = row_of t cl in
   (* Walls: traded through ones fade fast, some get pulled, old ones go. *)
   let k = ref 0 in
   for m = 0 to w.nw - 1 do
@@ -235,7 +232,7 @@ let generate t bars i =
     if d > 0 then begin
       let tex = noise (r + t.row0) i 9 in
       Float.Array.unsafe_set s r
-        ((0.08 +. (1.4 *. Float.Array.unsafe_get falloff d)) *. (0.25 +. (1.5 *. tex *. tex)))
+        ((0.08 +. (1.4 *. get falloff d)) *. (0.25 +. (1.5 *. tex *. tex)))
     end
     else Float.Array.unsafe_set s r 0.
   done;
@@ -261,14 +258,14 @@ let generate t bars i =
     end
   done;
   (* Large prints inside the bar's range. *)
-  let vol = cur.vol and up = cur.cl >= cur.op in
+  let up = cl >= op in
   let base = (i + t.org) * trades_per * 3 in
   Column.reserve_raw t.trades base (base + (trades_per * 3));
   for m = 0 to trades_per - 1 do
     let u = rand w in
     let f = rand w in
-    let p = if cur.lo < 0. && cur.hi > 0. then ((1. -. f) *. cur.lo) +. (f *. cur.hi)
-      else cur.lo +. ((cur.hi -. cur.lo) *. f) in
+    let p = if lo < 0. && hi > 0. then ((1. -. f) *. lo) +. (f *. hi)
+      else lo +. ((hi -. lo) *. f) in
     let size = if vol = vol then vol *. (0.03 +. (0.35 *. (u ** 4.))) else 0. in
     let buy = if rand w < 0.7 then up else not up in
     Column.raw_set t.trades (base + (3 * m)) p;
@@ -278,9 +275,8 @@ let generate t bars i =
 
 (* ---- Following the bars ---- *)
 
-let range = Pyramid.range ()
-
 let rebuild t bars =
+  let range = t.range in
   let n = Bars.length bars in
   t.org <- Bars.origin bars;
   t.first <- Int.max 0 (n - cap);
@@ -313,6 +309,7 @@ let rebuild t bars =
 
 (* Do the prices of bars [i, j) fit the grid? *)
 let fits t bars i j =
+  let range = t.range in
   i >= j
   || begin
        Bars.price_range bars i j range;
@@ -345,7 +342,7 @@ let sync t bars =
   let n = Bars.length bars in
   t.changed <- max_int;
   t.front <- max_int;
-  let same = t.owner == bars in
+  let same = t.owner == This bars in
   let e = if same then Bars.min_edit_since bars t.ver else 0 in
   let k = t.org - Bars.origin bars in
   (* History in front, on the same grid and within the cap: extend. *)
@@ -380,7 +377,7 @@ let sync t bars =
       t.levels
   end;
   t.n <- n;
-  t.owner <- bars;
+  t.owner <- This bars;
   t.ver <- Bars.version bars;
   (* Merged levels: invalidate from the first changed column. *)
   if t.changed < max_int then

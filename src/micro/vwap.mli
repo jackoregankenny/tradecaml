@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Latest volume-weighted price and population standard deviation from
     an inclusive anchor, in constant space. For session VWAP, anchor at
     the session open. Times are Unix seconds.

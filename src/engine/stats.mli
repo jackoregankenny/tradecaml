@@ -1,3 +1,5 @@
+@@ portable
+
 (** Fixed-size ring of samples with percentile summaries. Recording never
     allocates; summarising sorts a copy and is meant for reporting. *)
 

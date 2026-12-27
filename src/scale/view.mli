@@ -1,3 +1,5 @@
+@@ portable
+
 (** The visible data window and the pixel rectangle it maps onto. *)
 
 type t = {

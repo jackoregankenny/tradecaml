@@ -1,3 +1,5 @@
+@@ portable
+
 (** Deterministic synthetic prices: a geometric random walk with
     GARCH(1,1)-style volatility clustering. Bit-for-bit reproducible natively
     and under js_of_ocaml; [bench/compare/data.js] mirrors it. *)

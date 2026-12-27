@@ -1,3 +1,5 @@
+@@ portable
+
 (** Aggregates per group, kept incrementally.
 
     Each aggregated column has a slot. Per (group, slot): the sum and count

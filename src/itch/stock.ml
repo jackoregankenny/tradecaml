@@ -250,6 +250,7 @@ let[@zero_alloc] record t m =
 
 let[@inline] check_room t =
   match t.hindsight with
+  | Some h when Hindsight.frozen h -> invalid_arg "Itch.Stock: the record is frozen"
   | Some h when Hindsight.length h = Hindsight.capacity -> invalid_arg "Itch.Stock: too many events"
   | _ -> ()
 

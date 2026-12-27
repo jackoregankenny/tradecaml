@@ -1,3 +1,5 @@
+@@ portable
+
 (** Commands: one registry behind a palette (Cmd-K) and a typed,
     Bloomberg-style command line ([BTCUSDT chart 5m], [split right]).
 

@@ -1,3 +1,5 @@
+@@ portable
+
 (** Columnar OHLCV bars with O(log n) range extrema.
 
     Times are finite seconds since the Unix epoch and must strictly increase. They

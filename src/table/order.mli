@@ -1,3 +1,5 @@
+@@ portable
+
 (** The display order of entries.
 
     Entries sort by the grouping keys, outermost first; then by the sort

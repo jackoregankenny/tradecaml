@@ -15,19 +15,20 @@ let block_bits = 4
 let block = 1 lsl block_bits
 
 type level = { mins : Column.t; maxs : Column.t }
-type t = { mutable levels : level array; mutable nlevels : int }
 
 (* A float-only record is stored flat, so updating it never allocates. *)
 type range = { mutable lo : float; mutable hi : float }
 
 let range () = { lo = infinity; hi = neg_infinity }
 
+type t = { mutable levels : level array; mutable nlevels : int; scratch : range }
+
 (* Higher levels hold ever fewer entries, so they get smaller chunks. *)
 let new_level l =
   let bits = Int.max 6 (10 - l) in
   { mins = Column.create ~bits (); maxs = Column.create ~bits () }
 
-let create () = { levels = [||]; nlevels = 0 }
+let create () = { levels = [||]; nlevels = 0; scratch = range () }
 
 (* A new top level: growth, so assumed allocation-free (see Grow). *)
 let[@zero_alloc assume] [@inline never] add_level t l =
@@ -62,9 +63,8 @@ let take lv e r =
   if lo < r.lo then r.lo <- lo;
   if hi > r.hi then r.hi <- hi
 
-let scratch = range ()
-
 let raw_block t ys b =
+  let scratch = t.scratch in
   scratch.lo <- infinity;
   scratch.hi <- neg_infinity;
   let s = b lsl block_bits in

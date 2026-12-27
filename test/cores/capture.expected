@@ -1,0 +1,7 @@
+File "./capture.ml", line 3, characters 31-36:
+3 |   Cores.map ~cores:2 (fun x -> total := !total + x) xs
+                                   ^^^^^
+Error: This value is "contended"
+         because it is used inside the function at file "./capture.ml", line 3, characters 21-51
+         which is expected to be "portable".
+       However, the highlighted expression is expected to be "uncontended".

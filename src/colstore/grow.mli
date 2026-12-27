@@ -1,10 +1,12 @@
+@@ stateless
+
 (** Buffer growth for functions checked with [[@zero_alloc]].
 
     Growth allocates, but buffers grow by half again, so it is amortised
     and rare. These functions are excluded from the check
     ([[@zero_alloc assume]]) so that growing callers can still be checked:
     every other allocation in them is an error. [grep "zero_alloc assume"]
-    lists every exclusion. *)
+    lists every exclusion. New floats start at 0. *)
 
 val floats : int -> Float.Array.t [@@zero_alloc]
 val ints : int -> int array [@@zero_alloc]

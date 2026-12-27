@@ -1,3 +1,5 @@
+@@ portable
+
 (** Bar intervals ("resolutions"): aligning a time to the start of its
     bar, and resampling fine bars into coarser ones. Times are UTC seconds;
     days start at 00:00 and weeks on Monday. [seconds], [equal], [bar_start]

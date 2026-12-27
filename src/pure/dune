@@ -1,0 +1,4 @@
+(library
+ (name pure)
+ (public_name tradecaml.pure)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70)))

@@ -1,3 +1,5 @@
+@@ portable
+
 (** A table as TSV or CSV text.
 
     These are data exports. Both formats preserve leading [=], [+], [-]

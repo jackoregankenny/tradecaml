@@ -1,3 +1,5 @@
+@@ stateless
+
 (** Exponentially weighted moments of one stream or a pair. All operations
     take O(1) time and space. Use observation numbers [0, 1, ...] as the
     clock for decay per observation, or timestamps in seconds for elapsed
