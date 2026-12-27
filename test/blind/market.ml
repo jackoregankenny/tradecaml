@@ -17,6 +17,7 @@ type seen = { number : int; time : int; bid : int; ask : int }
 let better side a b = match side with Buy -> a > b | Sell -> a < b
 let other = function Buy -> Sell | Sell -> Buy
 let empty = function Buy -> min_int | Sell -> max_int
+
 type book = { mutable orders : order list; mutable halted : bool }
 let create_book () = { orders = []; halted = false }
 let find book id = List.find (fun m -> m.id = id) book.orders
@@ -71,7 +72,7 @@ let step ?record ?(traded = fun _ _ -> ()) ?(rest = fun _ _ _ -> ()) book born e
   in
   let enter id side price lots =
     let makers = List.filter (fun m -> not (better side m.price price)) (public book (other side)) in
-    let left = sweep executed makers lots in
+    let left = if book.halted then lots else sweep executed makers lots in
     if left > 0 then begin
       let m = { id; side; price; born; qty = 0 } in
       offer side price left;
@@ -100,7 +101,8 @@ let step ?record ?(traded = fun _ _ -> ()) ?(rest = fun _ _ _ -> ()) book born e
            public book side |> List.map (fun m -> m.price) |> List.sort_uniq Int.compare
            |> List.iter (fun p -> offer side p (showing book side p))) [Buy; Sell]
    | Batch (s, levels) ->
-       List.iteri (fun i (p, q) -> enter (1000 + born * 10 + i) s p q) levels
+       (* Ordinary adds use the event number. Number batches from the other end. *)
+       List.iteri (fun i (p, q) -> enter (max_int - 3 * born - i) s p q) levels
    | Auction price ->
        Option.iter (fun h -> crossed h ~price) record;
        List.iter (fun m ->
@@ -136,8 +138,8 @@ let generate seed =
       let level i = base + i, 1 + draw 5 in
       let x = level (-1) and y = level 0 and z = level 1 in
       let levels = match draw 6 with
-        | 0 -> [x;y;z] | 1 -> [x;z;y] | 2 -> [y;x;z]
-        | 3 -> [y;z;x] | 4 -> [z;x;y] | _ -> [z;y;x]
+        | 0 -> [x; y; z] | 1 -> [x; z; y] | 2 -> [y; x; z]
+        | 3 -> [y; z; x] | 4 -> [z; x; y] | _ -> [z; y; x]
       in
       Batch (side, levels)
     in
