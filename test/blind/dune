@@ -1,5 +1,5 @@
 (tests
- (names test_blind edges allocation)
+ (names test_blind edges allocation live_edges)
  (libraries tradecaml.blind))
 
 (rule

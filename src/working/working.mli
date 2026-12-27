@@ -1,4 +1,4 @@
-@@ portable
+@@ stateless portable
 
 (** Your own orders in one instrument on one exchange.
 

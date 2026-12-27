@@ -227,6 +227,39 @@ val ladder :
             done)
     ]} *)
 
+(** The same strategy at a real exchange. *)
+module Live : sig
+  type ('e : immutable_data) t
+
+  val start : ('e : immutable_data). 'e strategy -> Working.t -> limit:int -> 'e t
+  (** Start with the position and orders already in the {!Working.t}. Leave
+      the quoting to this strategy. It is [stateless], so the only way it
+      can send an order is by saying what it wants.
+
+      The position cannot pass [limit] either way, whatever it asks for.
+      Use {!Working.no_limit} for none. If a ladder sets {!Quotes.limit},
+      the tighter one counts. Any orders already sent can still trade, so
+      the starting position and those orders must fit the limit too.
+      @raise Invalid_argument for any other negative limit. *)
+
+  val see : 'e t -> time:int -> 'e -> unit
+  (** Give the strategy one event and queue its messages in the {!Working.t}.
+      First report the exchange's answers and fills there, then after [see]
+      send what {!Working.take} gives you. In a {!run} a resting order's
+      fill is known with the event that caused it. Live, it usually arrives
+      later on a separate connection.
+
+      Times may repeat. To give {!Past} its full history, [see] keeps every
+      event and its time, O(n) space for [n] events.
+
+      If the strategy raises or wants a bid at or above its ask, [see]
+      raises and queues nothing. The event stays in the past and changes
+      to the strategy's state stand. You decide what to do with the orders
+      still working.
+      @raise Invalid_argument for crossed quotes, or if time runs backwards
+      (in which case the strategy never sees the event). *)
+end
+
 (** {2 Running}
 
     {b Reaction time.} [delay] is the time from an event to the moment an
