@@ -1,66 +1,68 @@
+(* Cases small enough to work out by hand. *)
 open Blind
+open Hindsight
 
-let day =
+(* Events a time unit apart: what each reports, then the best prices. *)
+let day events =
   let h = Hindsight.create () in
   let r = Recorder.create h in
-  for time = 0 to 2 do
-    ignore (Hindsight.begin_event h : int);
-    Hindsight.touch h ~bid:no_bid ~ask:no_ask;
-    Recorder.see r ~time ()
-  done;
+  List.iteri (fun time (reports, bid, ask) ->
+      ignore (begin_event h : int);
+      List.iter (fun report -> report h) reports;
+      touch h ~bid ~ask;
+      Recorder.see r ~time ()) events;
   finish r
 
-let () =
-  let inactive =
-    strategy ~start:(fun () -> ()) (fun () _ ->
-        #{ bid = no_ask; bid_size = 1; ask = no_bid; ask_size = 1 })
-  in
-  assert ((run day ~delay:0 ~post_only:false inactive).sent = 0);
-  (* The old order can still trade when the new one is sent. Neither
-     order alone overflows, and no money has changed hands. *)
-  let over =
+let show side price by h = resized h ~side ~price ~by
+let rest side price lots h = rested h ~side ~price ~lots
+let trade side price ~born lots h = executed h ~side ~price ~born ~lots; resized h ~side ~price ~by:(-lots)
+let join side price lots h = rest side price lots h; show side price lots h
+let quiet bid ask = [], bid, ask
+
+(* Follow a list of bids, or keep the last. *)
+let play ?(delay = 0) day (bids : (int * int) list) =
+  let log = Log.create () in
+  let follow =
     let open Pure in
-    strategy ~start:(fun () -> ()) (fun () p ->
-        let bid_size = match Past.event p with 0 -> max_int | 1 -> 0 | _ -> 1 in
-        #{ bid = 0; bid_size; ask = no_ask; ask_size = 0 })
+    strategy ~start:(fun () -> ref bids) (fun bids p ->
+        let bid, bid_size =
+          match !bids with
+          | [] -> Past.bid p, Past.bid_size p
+          | x :: rest -> bids := rest; x
+        in
+        #{ bid; bid_size; ask = no_ask; ask_size = 0 })
   in
-  assert ((run day ~delay:0 ~post_only:false over).sent = 3);
-  match run day ~delay:2 ~post_only:false over with
+  let result = run ~log day ~delay ~post_only:false follow in
+  result, List.init (Log.length log) (fun i -> Log.(event log i, price log i, lots log i, taken log i))
+
+(* A side with a reserved price is inactive. *)
+let () =
+  let day = day [ quiet no_bid no_ask ] in
+  let inactive =
+    strategy ~start:(fun () -> ()) (fun () _ -> #{ bid = no_ask; bid_size = 1; ask = no_bid; ask_size = 1 })
+  in
+  assert ((run day ~delay:0 ~post_only:false inactive).sent = 0)
+
+(* The old order can still trade when the new one is sent. Neither overflows
+   alone, and no money has changed hands. *)
+let () =
+  let day = day [ quiet no_bid no_ask; quiet no_bid no_ask; quiet no_bid no_ask ] in
+  let bids = [ 0, max_int; 0, 0; 0, 1 ] in
+  assert ((fst (play day bids)).sent = 3);
+  match play ~delay:2 day bids with
   | exception Invalid_argument _ -> ()
   | _ -> failwith "Blind: outstanding lots overflowed"
 
-(* The bid sent at event 0 takes one lot just after 1. Its move to 3
-   arrives after 2, by which time the slot holds a new bid for 1. *)
+(* The bid sent at event 0 takes one lot just after 1. Its move to 3 arrives
+   after 2, by which time the slot holds a new bid for 1. *)
 let () =
-  let h = Hindsight.create () in
-  let r = Recorder.create h in
-  for time = 0 to 2 do
-    ignore (Hindsight.begin_event h : int);
-    if time = 0 then Hindsight.resized h ~side:Sell ~price:2 ~by:2;
-    Hindsight.touch h ~bid:no_bid ~ask:2;
-    Recorder.see r ~time ()
-  done;
-  let buyer =
-    let open Pure in
-    strategy ~start:(fun () -> ()) (fun () p ->
-        if Past.event p = 2 && Past.can_buy p ~limit:max_int <> max_int - 1 then
-          failwith "one lot already bought";
-        let bid = match Past.event p with 0 -> 2 | 1 -> 3 | _ -> 1 in
-        #{ bid; bid_size = 1; ask = no_ask; ask_size = 0 })
-  in
-  let result = run (finish r) ~delay:1 ~post_only:false buyer in
+  let day = day [ [ show Sell 2 2 ], no_bid, 2; quiet no_bid 2; quiet no_bid 2 ] in
+  let result, _ = play ~delay:1 day [ 2, 1; 3, 1; 1, 1 ] in
   assert (result.sent = 3 && result.taken = 1 && result.cash = -2)
 
-(* With no limit there is always room, short or with a bid working. *)
+(* With no limit there is always room: flat, short, or with a bid working. *)
 let () =
-  let h = Hindsight.create () in
-  let r = Recorder.create h in
-  for time = 0 to 2 do
-    ignore (Hindsight.begin_event h : int);
-    if time = 0 then Hindsight.resized h ~side:Buy ~price:1 ~by:5;
-    Hindsight.touch h ~bid:1 ~ask:no_ask;
-    Recorder.see r ~time ()
-  done;
+  let day = day [ [ show Buy 1 5 ], 1, no_ask; quiet 1 no_ask; quiet 1 no_ask ] in
   let seller =
     let open Pure in
     strategy ~start:(fun () -> ()) (fun () p ->
@@ -68,4 +70,61 @@ let () =
         if buy <> max_int || sell <> max_int + Past.position p then failwith "no limit";
         #{ bid = 0; bid_size = 7; ask = 1; ask_size = (if Past.event p = 0 then 2 else 0) })
   in
-  assert (Result.position (run (finish r) ~delay:0 ~post_only:false seller) = -2)
+  assert (Result.position (run day ~delay:0 ~post_only:false seller) = -2)
+
+(* Long one, with [max_int] more on the way: one too many. *)
+let () =
+  let day = day [ [ show Sell 0 1 ], no_bid, 0; quiet no_bid 0; quiet no_bid 0 ] in
+  let buyer =
+    let open Pure in
+    strategy ~start:(fun () -> ()) (fun () p ->
+        if Past.event p = 2 && Past.can_buy p ~limit:max_int <> -1 then failwith "one too many";
+        #{ bid = 0; bid_size = (if Past.event p = 0 then 1 else max_int); ask = no_ask; ask_size = 0 })
+  in
+  assert ((run day ~delay:0 ~post_only:false buyer).bought = 1)
+
+(* One lot is offered at 10 and the bid for two takes it. A halt hides the
+   book, and on reopening every level is reported again. That lot is gone. *)
+let () =
+  let halt = quiet no_bid no_ask and reopening = [ rest Sell 10 1 ], no_bid, 10 in
+  let start = [ show Sell 10 1 ], no_bid, 10 in
+  let result, trades = play (day [ start; halt; reopening ]) [ 10, 2 ] in
+  assert (trades = [ 0, 10, 1, true ] && result.sent = 1);
+  (* If four more joined during the halt, the bid gets its second lot. *)
+  let halt = [ show Sell 10 4 ], no_bid, no_ask and reopening = [ rest Sell 10 5 ], no_bid, 10 in
+  let _, trades = play (day [ start; halt; reopening ]) [ 10, 2 ] in
+  assert (trades = [ 0, 10, 1, true; 2, 10, 1, false ])
+
+(* A bid for one at 10 trades with whatever comes to rest at 9 first, in
+   whichever order the two levels are reported. So the 9 is gone. *)
+let () =
+  let both = [ join Sell 9 1; join Sell 10 1 ] in
+  List.iter (fun reports ->
+      let _, trades = play (day [ quiet no_bid no_ask; reports, no_bid, 9 ]) [ 10, 1; 9, 1 ] in
+      assert (trades = [ 1, 10, 1, false ])) [ both; List.rev both ]
+
+(* Ours, somebody's, then ours again, one lot each. The first sell trades with
+   us, so the next goes to the other bid and only the third to our second. *)
+let () =
+  let sell born = [ trade Buy 10 ~born 1 ], 10, no_ask in
+  let start = [ quiet no_bid no_ask; [ show Buy 10 1 ], 10, no_ask; [ show Buy 10 5 ], 10, no_ask ] in
+  let _, trades = play (day (start @ [ sell 1; sell 2; sell 2 ])) [ 10, 1; 10, 2 ] in
+  assert (trades = [ 3, 10, 1, false; 5, 10, 1, false ])
+
+(* Two of ours trade ahead of somebody's nine. Ask for two more and those two
+   are still waiting, so of the next three lots to reach us we get one. *)
+let () =
+  let shown by = [ show Buy 10 by ], 10, no_ask and sell born lots = [ trade Buy 10 ~born lots ], 10, no_ask in
+  let start = [ quiet no_bid no_ask; shown 9; sell 1 2 ] in
+  let _, trades = play (day (start @ [ shown 8; shown (-7); sell 3 3 ])) [ 10, 2; 10, 2; 10, 2 ] in
+  assert (trades = [ 2, 10, 2, false; 5, 10, 1, false ]);
+  (* Had the price emptied before we asked, nobody would be. *)
+  let empty = [ show Buy 10 (-7) ], no_bid, no_ask in
+  let _, trades = play (day (start @ [ empty; shown 8; sell 4 3 ])) [ 10, 2; 10, 2; no_bid, 0; 10, 2 ] in
+  assert (trades = [ 2, 10, 2, false; 5, 10, 2, false ])
+
+(* One buyer at 100 is no market for a hundred lots. *)
+let () =
+  let day = day [ [ show Sell 10 100 ], no_bid, 10; [ show Sell 10 (-100); show Buy 100 1 ], 100, no_ask ] in
+  let result, _ = play day [ 10, 100; no_bid, 0 ] in
+  assert (result.cash = -1000 && result.closing = 10_000 && result.unclosed = 99)

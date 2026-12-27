@@ -205,13 +205,31 @@ val strategy :
     what reached it: lots that went to orders behind it or at worse prices, and
     lots that came to rest at its price or through it.
 
+    {b Auctions} are only roughly right. An order trades at its own price, when
+    the auction's can only have been better. And where lots at the auction's
+    price are recorded as {!Hindsight.allotted} after it, an order cancelled in
+    between escapes them.
+
     {b Taking.} An order that arrives at a price the other side is showing
     trades with the lots there, best price first, as far as its own price goes.
     The rest of it waits at its own price. With [post_only] the whole order is
-    refused instead. Either is seen at the next event. Nobody else notices, so
-    those lots go on showing, but they are gone for this run. So are lots that
-    traded with an order of its own and then came to rest. At each price the
-    run counts what it has had, or the fewest shown there since if that is less.
+    refused instead. Either is seen at the next event.
+
+    {b Nothing trades twice.} Nobody in the record notices the strategy's
+    orders, so each lot it trades is one that somebody there traded or still
+    shows. Two counts at each price stop it having them again:
+    - {e Lots gone.} What it took goes on showing but is gone for this run. So
+      is what traded with an order of its own and then came to rest, counting
+      the best prices first. Those lots can't be taken, don't fill its waiting
+      orders and don't close its position, even if they are reported as
+      {!Hindsight.rested} again when a halt ends. The count is what it has
+      had, or the fewest shown there since if that is less.
+    - {e Lots still waiting.} When an order of its own trades, somebody behind
+      it who traded in the record is still waiting here. So of the lots that
+      reach an order, the first few go to them: as many as the strategy's
+      waiting orders had traded at that price before it arrived, back to when
+      the price last showed nothing. An order also waits for whoever was
+      between it and an older one of its own, and lost their trades to that.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
@@ -233,7 +251,9 @@ end
 
 module Result : sig
   type t : immutable_data = {
-    trades : int;  (** Fills of any size: one for each event, side and price. *)
+    trades : int;
+        (** Fills of any size. Those in a row at one event, side and price count
+            once, unless some were [taken] and some not. *)
     bought : int;  (** In lots, like [sold] and [taken]. *)
     sold : int;
     taken : int;  (** How many of those were on arrival, against resting orders. *)
@@ -249,6 +269,9 @@ module Result : sig
             event by taking what is still there for it, best price first. If
             there isn't enough, the rest is at the last price reached, or with
             nothing there at all, at the strategy's own last trade. 0 if flat. *)
+    unclosed : int;
+        (** Lots in that rest. [closing] only guesses at them, so don't believe
+            the profit of a large position when this isn't 0. *)
   }
 
   val position : t -> int
@@ -288,15 +311,15 @@ module Log : sig
 end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
-(** Starts flat, with no orders. O(1) for an event that changes nothing. Each
-    message and trade is about O(log n), however long orders rest, plus the
-    prices an arriving order walks through. Clears [log], then adds each trade
+(** Starts flat, with no orders. O(1) for an event that changes nothing.
+    Otherwise about O(log n) for each message, and for each order at the price
+    when lots reach it, plus the prices an arriving order walks through. Clears [log], then adds each trade
     as it happens, so if the strategy raises it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
-    strategy wants a bid at or above its ask, or if lots or [cash] no longer
-    fit an [int], which in JavaScript is at 2{^31}.
+    strategy wants a bid at or above its ask, or if lots, [cash] or the price
+    of one fill no longer fit an [int], which in JavaScript is at 2{^31}.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:

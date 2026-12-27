@@ -103,11 +103,6 @@ val sized : t -> bool [@@zero_alloc]
 (** Does each nonempty best price at the latest touch have positive
     displayed size? True on an empty record. O(1). *)
 
-val iter_rests : t -> event:int -> side:side -> f:(price:int -> lots:int -> unit) @ local -> unit
-(** Visit the {!rested} reports on this side in recording order, including
-    replacements that left displayed size unchanged. O(log N + r) for
-    [r] reports in the event. Only the callback may allocate. *)
-
 val best : t -> at:int -> side:side -> int [@@zero_alloc]
 (** Best price resting on [side], as given to {!touch}: [min_int] for no bid,
     [max_int] for no ask. O(log N) for [N] events. *)
@@ -161,6 +156,10 @@ val fill_lots : t -> at:int -> event:int -> side:side -> price:int -> int [@@zer
       work 500 (fill_after h ~at ~after:at ~side ~price)
     ]}
     O(log N + r) for [r] reports in the event. *)
+
+val rest_lots : t -> event:int -> side:side -> price:int -> int [@@zero_alloc]
+(** The part of {!fill_lots} that came to rest, for an order on [side] at
+    [price] waiting there at the time. O(log N + r). *)
 
 val raster : t -> side:side -> ats:int array -> low:int -> height:int -> dst:int array -> unit [@@zero_alloc]
 (** For [W = Array.length ats], write {!fill} at [ats.(x)] and tick

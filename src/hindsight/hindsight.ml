@@ -178,7 +178,7 @@ let[@zero_alloc] rested t ~side ~price ~lots =
   check_lots lots;
   let s = opposite t side in
   reserve_report s;
-  (* Resting also reaches the equal tick. *)
+  (* Resting also reaches the equal tick. No maker was born at -1. *)
   report s (lnot (priority side price) - 1) (-1) lots
 
 let[@zero_alloc] crossed t ~price =
@@ -334,28 +334,14 @@ let[@zero_alloc] sized t =
   in
   t.count = 0 || (valid t.buys t.sells.levels && valid t.sells t.buys.levels)
 
-(* A rest has birth -1, distinct from every execution and auction.
-   Undo the one-tick shift used to reach even an equal-price ghost. *)
-let iter_rests t ~event ~side ~(f @ local) =
-  check_closed t;
-  check_at t event;
-  let s = opposite t side in
-  let row = upper s.events s.rows event - 1 in
-  if row >= 0 && s.events.(row) = event then begin
-    let start = if row = 0 then 0 else s.ends.(row - 1) in
-    for i = start to s.ends.(row) - 1 do
-      if s.births.(i) < 0 then f ~price:(priority side (lnot (s.thresholds.(i) + 1))) ~lots:s.lots.(i)
-    done
-  end
-
-let[@zero_alloc] volume s at event p =
+let[@zero_alloc] volume s at event p ~rests =
   let row = upper s.events s.rows event - 1 in
   if row < 0 || s.events.(row) <> event then 0
   else begin
     let start = if row = 0 then 0 else s.ends.(row - 1) and sum = ref 0 in
     for i = start to s.ends.(row) - 1 do
       let key = s.thresholds.(i) and lots = s.lots.(i) in
-      if (p > key && lots > 0) || (p = key && at < s.births.(i)) then
+      if (p > key && lots > 0 && ((not rests) || s.births.(i) < 0)) || (p = key && at < s.births.(i)) then
         sum := !sum + Int.min (abs lots) (max_int - !sum)
     done;
     !sum
@@ -364,7 +350,11 @@ let[@zero_alloc] volume s at event p =
 let[@zero_alloc] fill_lots t ~at ~event ~side ~price =
   check_query t at price;
   if event <= at || event >= t.count then invalid_arg "Hindsight.fill_lots";
-  volume (own t side) at event (priority side price)
+  volume (own t side) at event (priority side price) ~rests:false
+
+let[@zero_alloc] rest_lots t ~event ~side ~price =
+  check_query t event price;
+  volume (own t side) max_int event (priority side price) ~rests:true
 
 let[@inline] by_reach s p after by_queue =
   let start = upper s.events s.rows after in
@@ -376,11 +366,13 @@ let[@zero_alloc] fill_after t ~at ~after ~side ~price =
   if after < at || after >= t.count then invalid_arg "Hindsight.fill_after";
   let s = own t side and p = priority side price in
   let a = find s.queues p in
-  let i = ref (Int.max (upper a.keys a.n at) (upper a.values a.n after)) in
+  let i = ref (upper a.keys a.n at) in
+  (* Whoever was born after [at] traded after it too. *)
+  if after > at then i := Int.max !i (upper a.values a.n after);
   (* Out of order, the running maximum may belong to a previous event.
      A strict reach is always good, even in a broken queue. *)
   let reach = by_reach s p after never in
-  while !i < a.n && a.values.(!i) < reach && not s.ordered && volume s at a.values.(!i) p = 0 do
+  while !i < a.n && a.values.(!i) < reach && not s.ordered && volume s at a.values.(!i) p ~rests:false = 0 do
     incr i
   done;
   if !i = a.n then reach else Int.min reach a.values.(!i)
