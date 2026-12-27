@@ -27,58 +27,130 @@ let decide seed =
     | 16 | 25 | 26 -> v.seen.bid, size, v.seen.ask, size
     | _ -> p, size, p + 1, 1 + draw 12
 
+let random_ladder seed =
+  let rng = Random.State.make [| seed; 31 |] in
+  let draw n = Random.State.int rng n in
+  let size () = 1 + draw 9 in
+  let limit = match seed mod 4 with 0 -> Some 7 | 1 -> Some 19 | _ -> None in
+  fun v ->
+    let mid = draw 11 - 5 in
+    let change side old =
+      let tick = if side = Hindsight.Buy then -1 else 1 in
+      let level i = (if tick < 0 then mid else mid + 1) + i * tick in
+      let fresh () = List.init (2 + draw 4) (fun i -> level i, size ()) in
+      let orders = match old, draw 13 with
+        | _, 0 -> []
+        | [], _ -> fresh ()
+        | _, 1 -> old
+        | _, 2 -> List.map (fun (p, n) -> p, n + size ()) old
+        | _, 3 -> List.map (fun (p, n) -> p, n / 2) old
+        | _ :: rest, 4 -> rest
+        | (p, _) :: _, 5 -> (p, size ()) :: old
+        | _, 6 -> (level (draw 6), size ()) :: old
+        | _, (7 | 8) -> List.map (fun (p, n) -> p + tick, n) old
+        | _ -> fresh ()
+      in
+      let orders = List.filter (fun (p, _) -> abs p <= 18) orders in
+      let orders = if draw 4 = 0 then
+          (no_bid, size ()) :: (no_ask, size ()) :: (level 0, 0) :: (level 1, -3) :: orders
+        else orders in
+      if draw 2 = 0 then List.rev orders else orders
+    in
+    let bids = change Buy v.bids_at and asks = change Sell v.asks_at in
+    let bids, asks = match normalize Buy bids, normalize Sell asks with
+      | (b, _) :: _, (a, _) :: _ when b >= a -> if draw 2 = 0 then [], asks else bids, []
+      | _ -> bids, asks
+    in
+    let limit = match seed mod 4 with 2 when draw 2 = 0 -> Some (draw 17) | _ -> limit in
+    { bids; asks; limit }
+
 exception Difference of view * view
 
 (* [Pure] leaves out structural equality. These records are plain data. *)
 external same : ('a : immutable_data). 'a -> 'a -> bool @@ stateless = "%equal"
 
-let observer (steps : (view * (int * int * int * int)) list) (prefix : seen list) =
+let observe (rest, history) (p @ local) =
   let open Pure in
-  strategy ~start:(fun () -> ref steps, ref prefix) (fun (rest, history) p ->
-      let open Past in
-      let v = { event = event p; time = time p; seen = seen p; position = position p;
-                cash = cash p; bid = bid p; bid_size = bid_size p;
-                ask = ask p; ask_size = ask_size p;
-                can_buy = can_buy p ~limit:min_int, can_buy p ~limit:0, can_buy p ~limit:3,
-                           can_buy p ~limit:20, can_buy p ~limit:max_int;
-                can_sell = can_sell p ~limit:min_int, can_sell p ~limit:0, can_sell p ~limit:3,
-                           can_sell p ~limit:20, can_sell p ~limit:max_int } in
-      let bid, bid_size, ask, ask_size =
-        match !rest with
-        | [] -> failwith "extra step"
-        | (want, quote) :: tail ->
-            if not (same v want) then raise (Difference (want, v));
-            rest := tail;
-            quote
+  let open Past in
+  let rec prices price bids asks =
+    if price < -20 then bids, asks
+    else
+      let b = bid_at p ~price and a = ask_at p ~price in
+      prices (price - 1) (if b = 0 then bids else (price, b) :: bids)
+        (if a = 0 then asks else (price, a) :: asks)
+  in
+  let bids, asks_at = prices 20 [] [] in
+  let rec reverse acc = function [] -> acc | x :: xs -> reverse (x :: acc) xs in
+  let bids_at = reverse [] bids in
+  let v = { bids_at; asks_at; event = event p; time = time p; seen = seen p; position = position p;
+            cash = cash p; bid = bid p; bid_size = bid_size p;
+            ask = ask p; ask_size = ask_size p;
+            can_buy = can_buy p ~limit:min_int, can_buy p ~limit:0, can_buy p ~limit:3,
+                       can_buy p ~limit:20, can_buy p ~limit:max_int;
+            can_sell = can_sell p ~limit:min_int, can_sell p ~limit:0, can_sell p ~limit:3,
+                       can_sell p ~limit:20, can_sell p ~limit:max_int } in
+  let quote =
+    match !rest with
+    | [] -> failwith "extra step"
+    | (want, quote) :: tail ->
+        if not (same v want) then raise (Difference (want, v));
+        rest := tail;
+        quote
+  in
+  history := v.seen :: !history;
+  let rec check n (items : seen list) =
+    match items with
+    | [] -> ()
+    | head :: tail ->
+        if not (same (ago p n) head) then failwith "ago";
+        check (n + 1) tail
+  in
+  check 0 !history;
+  let rec lookup time (items : seen list) =
+    match items with
+    | [] -> failwith "empty history"
+    | [first] -> first
+    | head :: tail -> if head.time <= time then head else lookup time tail
+  in
+  let verify time =
+    if not (same (as_of p ~time) (lookup time !history)) then failwith "as_of"
+  in
+  verify v.time;
+  verify min_int;
+  if v.time > min_int then verify (v.time - 1);
+  quote
+
+let observer (steps : (view * wants) list) (prefix : seen list) =
+  let open Pure in
+  strategy ~start:(fun () -> ref steps, ref prefix) (fun state p ->
+      let bid, bid_size, ask, ask_size = match observe state p with
+      | { bids = [bid, bid_size]; asks = [ask, ask_size]; limit = None } -> bid, bid_size, ask, ask_size
+      | _ -> failwith "expected a single quote"
       in
-      history := v.seen :: !history;
-      let rec check n (items : seen list) =
-        match items with
-        | [] -> ()
-        | head :: tail ->
-            if not (same (ago p n) head) then failwith "ago";
-            check (n + 1) tail
-      in
-      check 0 !history;
-      let rec lookup time (items : seen list) =
-        match items with
-        | [] -> failwith "empty history"
-        | [first] -> first
-        | head :: tail -> if head.time <= time then head else lookup time tail
-      in
-      let verify time =
-        if not (same (as_of p ~time) (lookup time !history)) then failwith "as_of"
-      in
-      verify v.time;
-      verify min_int;
-      if v.time > min_int then verify (v.time - 1);
       #{ bid; bid_size; ask; ask_size })
+
+let ladder_observer (steps : (view * wants) list) (prefix : seen list) =
+  let open Pure in
+  ladder ~start:(fun () -> ref steps, ref prefix) (fun state p quotes ->
+      let want = observe state p in
+      let rec emit buy = function
+        | [] -> ()
+        | (price, lots) :: rest ->
+            if buy then Quotes.bid quotes ~price ~lots else Quotes.ask quotes ~price ~lots;
+            emit buy rest
+      in
+      emit true want.bids;
+      emit false want.asks;
+      match want.limit with None -> () | Some n -> Quotes.limit quotes 0; Quotes.limit quotes n)
+
+let show_levels levels =
+  String.concat "," (List.map (fun (p, n) -> Printf.sprintf "%dx%d" p n) levels)
 
 let show v =
   let room (a, x, y, z, b) = Printf.sprintf "(%d,%d,%d,%d,%d)" a x y z b in
-  Printf.sprintf "event %d time %d seen %d/%d/%d/%d position %d cash %d bid %dx%d ask %dx%d buy %s sell %s"
+  Printf.sprintf "event %d time %d seen %d/%d/%d/%d position %d cash %d bid %dx%d ask %dx%d buy %s sell %s bids [%s] asks [%s]"
     v.event v.time v.seen.number v.seen.time v.seen.bid v.seen.ask v.position v.cash
-    v.bid v.bid_size v.ask v.ask_size (room v.can_buy) (room v.can_sell)
+    v.bid v.bid_size v.ask v.ask_size (room v.can_buy) (room v.can_sell) (show_levels v.bids_at) (show_levels v.asks_at)
 
 let summary (r : Result.t) =
   Printf.sprintf "trades %d bought %d sold %d taken %d refused %d sent %d cash %d closing %d unclosed %d value %g taken_value %g"
@@ -88,16 +160,17 @@ let describe trades =
   String.concat " " (List.map (fun (e, side, p, n, taken) ->
       Printf.sprintf "%d/%s/%dx%d/%b" e (if side = Hindsight.Buy then "B" else "S") p n taken) trades)
 
-let compare_run ~seed ~first ~stop ~delay ~post_only data log (want, trades, steps) (play @ once) =
+let compare_run ?(law = fun _ _ _ -> ()) ?(make = observer) ~seed ~first ~stop ~delay ~post_only data log (want, trades, steps) (play @ once) =
   let fail a b =
     Printf.ksprintf failwith "seed %d [%d,%d) delay %d post_only %b: expected %s, got %s"
       seed first stop delay post_only a b
   in
   let prefix = List.init first (fun i -> data.(first - i - 1)) in
   let got =
-    try play (observer steps prefix)
+    try play (make steps prefix)
     with Difference (a, b) -> fail (show a) (show b)
   in
+  law first steps (entries log);
   if got <> want then fail (summary want) (summary got);
   assert (Result.position got = want.bought - want.sold);
   assert (Result.worth got = want.cash + want.closing);
@@ -112,13 +185,44 @@ let properties seed events from =
       assert (Day.length day = n);
       Some (day, data, Log.create ())
   in
+  let tape = Laws.record events in
+  let many = seed mod 5 <> 0 in
   let check delay post_only =
-    let model first stop = Simulator.run events ~first ~stop ~delay ~post_only (decide seed) in
+    let model first stop =
+      if many then Simulator.run_ladder events ~first ~stop ~delay ~post_only (random_ladder seed)
+      else Simulator.run events ~first ~stop ~delay ~post_only (decide seed)
+    in
     let all = model 0 n and before = model 0 cut and after = model cut n in
+    let law first steps trades =
+      let wants = List.map (fun (_, w) -> w.bids, w.asks, w.limit) steps in
+      try Laws.check tape events ~delay ~first wants trades
+      with exn ->
+        Printf.ksprintf failwith "seed %d first %d delay %d post_only %b: %s"
+          seed first delay post_only (Printexc.to_string exn)
+    in
     match whole with
-    | None -> ()
+    | None ->
+        let check first (_, trades, steps) = law first steps trades in
+        check 0 all;
+        check 0 before;
+        check cut after
     | Some (day, data, log) ->
-        let compare = compare_run ~seed ~delay ~post_only in
+        let compare = compare_run ~law ~make:(if many then ladder_observer else observer) ~seed ~delay ~post_only in
+        if not many then begin
+          let _, _, steps = all in
+          let play make =
+            let result = run ~log day ~delay ~post_only (make steps []) in
+            result, entries log
+          in
+          let check make =
+            try play make with Difference (a, b) ->
+              Printf.ksprintf failwith "seed %d delay %d post_only %b: %s vs %s"
+                seed delay post_only (show a) (show b)
+          in
+          if check ladder_observer <> check observer then
+            Printf.ksprintf failwith "single quote differs from ladder: seed %d delay %d post_only %b"
+              seed delay post_only
+        end;
         compare ~first:0 ~stop:n data log all (run ~log day ~delay ~post_only);
         let r, data = replay events in
         let #(day, sealed) = split r ~from in
@@ -156,6 +260,65 @@ let cancel = bid no_bid 0
 let keep v = v.bid, v.bid_size, v.ask, v.ask_size
 let at_times actions = Array.mapi (fun i a -> i, a) actions
 let quiet = Add (Buy, -20, 1)
+
+let ladder_cases () =
+  let check actions bids fills =
+    let events = at_times actions in
+    let stop = Array.length events in
+    let decide v = { bids = bids v; asks = []; limit = None } in
+    let (_, trades, _) as model = run_ladder events ~first:0 ~stop ~post_only:false ~delay:0 decide in
+    if trades <> fills then Printf.ksprintf failwith "expected %s, model %s" (describe fills) (describe trades);
+    if not model_only then begin
+      let r, data = replay events in
+      let day = finish r and log = Log.create () in
+      compare_run ~make:ladder_observer ~seed:0 ~first:0 ~stop ~delay:0 ~post_only:false data log model
+        (run ~log day ~delay:0 ~post_only:false)
+    end
+  in
+  (* The displaced buyer at 10 misses the remainder. We can take
+     that lot, but still have to wait behind one at 9. *)
+  check [| Add (Buy, 10, 2); Add (Sell, 10, 1); Add (Sell, 10, 2); Add (Sell, 9, 2) |]
+    (fun v -> match v.event with
+       | 0 -> [11, 1; 9, 2]
+       | 2 -> [10, 1; 9, 2]
+       | _ -> v.bids_at)
+    [1, Buy, 11, 1, false; 2, Buy, 10, 1, true; 3, Buy, 9, 1, false];
+  (* Nobody was waiting at 11 in the record. The two displaced at
+     10 go in front of our new 9 even after the displayed bid cancels. *)
+  check [| Add (Buy, 10, 3); Add (Sell, 10, 2); Cancel 0; Add (Sell, 9, 4) |]
+    (fun v -> match v.event with 0 -> [11, 2] | 1 -> [9, 4] | _ -> v.bids_at)
+    [1, Buy, 11, 2, false; 3, Buy, 9, 2, false];
+  (* The first order at 10 moved from 9. It has priority over the
+     top-up sent in the same step. A cut leaves just the moved order. *)
+  check [| quiet; Add (Sell, 11, 1); quiet; Add (Sell, 10, 3) |]
+    (fun v -> match v.event with
+       | 0 -> [11, 1; 9, 2]
+       | 1 -> [10, 2; 10, 2]
+       | 2 -> [10, 2]
+       | _ -> [])
+    [1, Buy, 11, 1, false; 3, Buy, 10, 2, false];
+  check [| quiet; Add (Sell, 9, 4) |]
+    (fun v -> if v.event = 0 then [9, 3; 11, 2; 10, 1] else [])
+    [1, Buy, 11, 2, false; 1, Buy, 10, 1, false; 1, Buy, 9, 1, false]
+
+let invalid_ladders () =
+  let day = finish (fst (replay [| 0, quiet |])) in
+  List.iter (fun (bad : int) ->
+      let s =
+        let open Pure in
+        ladder ~start:(fun () -> ()) (fun () _ quotes ->
+            match bad with
+            | 0 -> Quotes.limit quotes (-1)
+            | 1 | 2 ->
+                Quotes.bid quotes ~price:1 ~lots:max_int;
+                Quotes.bid quotes ~price:bad ~lots:1
+            | _ ->
+                Quotes.limit quotes 0;
+                Quotes.bid quotes ~price:8 ~lots:1;
+                Quotes.ask quotes ~price:10 ~lots:1;
+                Quotes.bid quotes ~price:bad ~lots:1)
+      in
+      Boundaries.invalid (fun () -> run day ~delay:0 ~post_only:false s)) [0; 1; 2; 10; 11]
 
 let priority () =
   (* Four first, then a public five. Two trade, leaving two ahead of
@@ -528,6 +691,7 @@ let allocation () =
 
 let () =
   if not model_only then one_level ();
+  ladder_cases ();
   priority ();
   taking ();
   gone ();
@@ -538,7 +702,9 @@ let () =
   closing ();
   limits ();
   cuts ();
-  let coverage = [waited; between; blocked; short] in
+  let coverage = [waited; between; blocked; short; held_up; several; better_ahead;
+                  top_to_bottom; Simulator.limited; some_rest] in
+  windfalls := 0;
   List.iter (fun n -> n := 0) coverage;
   for seed = 1 to 500 do
     let events = generate seed in
@@ -546,6 +712,9 @@ let () =
   done;
   Printf.printf "%d orders joined behind displaced lots, %d displacements between orders, \
                  %d fills blocked by gone lots, %d runs unclosed\n%!" !waited !between !blocked !short;
+  Printf.printf "%d held up, %d reached several prices, %d behind better prices, %d top to bottom, \
+                 %d limited, %d rests reached some prices, %d immediate windfalls\n%!"
+    !held_up !several !better_ahead !top_to_bottom !Simulator.limited !some_rest !windfalls;
   List.iter (fun n -> assert (!n > 0)) coverage;
   if model_only then print_endline "Blind model passed hand cases and 500 seeds."
-  else (Boundaries.check (); allocation ())
+  else (Boundaries.check (); invalid_ladders (); allocation ())
