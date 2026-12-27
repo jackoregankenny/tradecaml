@@ -23,48 +23,50 @@ let () =
 
 ## Orders and limits
 
-- Each `update` replaces the whole ladder. Reductions come off the back.
-  Orders at prices you leave out move whole where they can. A new order
-  supplies any shortfall the position limit allows. To manage individual
-  orders instead, use `place` and `change` on a separate `t` with your own limits.
-- `wanted` assumes every message succeeds. For risk, `could_buy` and
-  `could_sell` count the most each order could still trade, including
-  changes on their way. Lowering a limit cannot recall a fill.
-- Report fills and answers in arrival order. Answers for one order must
-  follow send order. A fill counts even after the order finishes.
-  After a disconnect, call `found` first and report the fills you missed after.
-  [The interface](working.mli) gives the message and recovery rules.
-- Totals must fit an `int` (32 bits in JavaScript). Overflow raises
-  `Invalid_argument`. One instance can issue `max_int / 2` orders and
-  sequence `max_int` messages, counting each change of price by `found` too.
+Each `update` replaces the whole ladder. Call `discard` to abandon a
+partly built one. Reductions come off the back. Orders at unwanted prices
+move whole where they can. New orders fill the gaps the limit allows.
+For individual orders use `place` and `change` on a separate `t` with
+your own limits.
 
-Use only ids returned by this instance. Each id includes a side bit.
-Working checks it for live orders and the latest 4,096 order numbers.
-For older finished orders it checks only the number. **An invented id
-with the opposite side bit can then pass as a late fill.** Validate
-exchange ids against your own records before reporting such fills.
+`wanted` assumes every message succeeds. For risk, `could_buy` and
+`could_sell` count the most each order could still trade, including
+changes on their way. Lowering a limit cannot recall a fill.
+
+Report fills and answers in arrival order. Answers for one order must
+follow send order. A fill counts even after the order finishes.
+After a disconnect, call `found` first and report missed fills after.
+See [the interface](working.mli) for the message and recovery rules.
 
 ## How it works
 
-Binary trees on integer keys index live orders, prices and the first
-untaken message of each order. During an update each price branch records
-the largest shortfall below it. A move can skip a whole range of prices
-where it would have to split the order. The pools grow with peak live
-orders, unanswered messages and requested prices. Use one domain at a time.
+Each side keeps a short array of prices, best first. Orders at each price
+keep their send order, even after a refused move. Repeating the same
+requests in the same order skips the scans while the limit and expected
+orders still match. A limit cut always leaves work to reconsider.
 
-## Tests and measurements
+The low bit of each id gives its side. The next bits index a table of
+live orders. New ids skip occupied entries. A ring holds slots in send
+order. When an order finishes or is found, the ring skips its remaining
+entries on the way out or compacts them away before growing. Pools grow
+with peak demand. Use one domain at a time.
 
-Run `JOBS=2 scripts/build.sh @test/working/runtest @test/working/js` for
-native and Node checks. [The benchmark](../../bench/bench_working.ml)
-includes the five calls to `want` in each ladder update. A one-tick move
-reuses one order and keeps four in place. Both the move and the replacement
-include taking and acknowledging the message.
+Totals must fit an `int` (32 bits in JavaScript). Before sending anything,
+`update` allows for one message per live order and one new order per
+request, including room for skipped ids. Unless the limit bounds exposure
+within an `int`, current exposure plus requests must fit on each side.
+These conservative checks can raise `Invalid_argument` near the integer limit.
 
-One run of `scripts/bench.sh bench_working` on an Apple M4 Pro on battery,
-one million operations each after warming the pools:
+## Measurements
 
-| Operation | ns/op | Minor words/op |
-|---|---:|---:|
-| Five bids unchanged | 209.4 | 0.00000 |
-| Five bids move one tick | 359.0 | 0.00000 |
-| Fill and replace one bid | 166.4 | 0.00000 |
+Two runs of `scripts/bench.sh bench_working` on an Apple M4 Pro on battery.
+Each run measures a million iterations after warming the pools. The
+[benchmark](../../bench/bench_working.ml) includes five calls to `want`
+for both ladder cases. Moving a tick keeps four orders in place. Moves
+and replacements include taking and acknowledging the message.
+
+| Operation | Run 1 (ns/op) | Run 2 (ns/op) | Minor words/op |
+|---|---:|---:|---:|
+| Five bids unchanged | 23.4 | 23.0 | 0.00000 |
+| Five bids move one tick | 217.5 | 218.0 | 0.00000 |
+| Fill and replace one bid | 141.5 | 140.0 | 0.00000 |
