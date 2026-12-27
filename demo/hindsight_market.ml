@@ -16,10 +16,10 @@ type t = {
   mutable quiet : bool;
 }
 
-let create () =
+let create ?(seed = 708l) () =
   let history = Hindsight.create () in
   { map = Ui.Fill_map.create ~horizon:10. history; history; book = Lob.create ~orders:256 ();
-    rng = Gen.rng 708l; quotes = Array.make 96 (-1); next = 0;
+    rng = Gen.rng seed; quotes = Array.make 96 (-1); next = 0;
     fair = 10000.5; drift = 0.; burst = 0; quiet = false }
 
 let random t n = int_of_float (Gen.next t.rng *. float n)

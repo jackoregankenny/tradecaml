@@ -42,3 +42,8 @@
  (action
   (with-stdout-to %{target}
    (run %{exe:read_errors.exe} %{errors} %{sources}))))
+
+(library
+ (name blind_market)
+ (modules blind_market)
+ (libraries tradecaml hindsight_market))
