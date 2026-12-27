@@ -34,3 +34,11 @@
   (progn
    (run node recording.cjs dark hindsight)
    (run node recording.cjs light hindsight))))
+
+(rule
+ (alias runtest)
+ (deps recording.cjs ../../demo/blind.html ../../demo/blind.bc.js)
+ (action
+  (progn
+   (run node recording.cjs dark blind)
+   (run node recording.cjs light blind))))
