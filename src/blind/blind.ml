@@ -37,9 +37,10 @@ end
 (* Events [first] to [stop - 1] of a finished recorder, whose earlier ones are
    still the past.
 
-   The crossing is sound: once a recorder is finished nothing writes to its
-   arrays, which leave this module only here, or to its frozen Hindsight
-   record. *)
+   Only Recorder.see writes these private arrays, and it checks [finished].
+   Events have kind immutable_data. Hindsight.freeze closes the other
+   write path, even through the caller's original handle. The arrays and
+   the record stay aliased: the two halves of a split share them. *)
 module Day = struct
   type ('e : immutable_data) t : immutable_data = {
     hindsight : Hindsight.t @@ aliased;
@@ -73,7 +74,9 @@ let finish (r : _ Recorder.t) =
   r.finished <- true;
   { Day.hindsight = r.hindsight; times = r.times; seen = r.seen; first = 0; stop = r.n }
 
-let split r ~from : #(_ * _) @ unique =
+(* [unique] rules out aliases. [once] also rules out reusing the day
+   as the default of an optional argument. *)
+let split r ~from : #(_ * _) @ unique once =
   let day = finish r in
   let cut = search day.times day.stop from ~ties:false in
   #({ day with stop = cut }, Sealed.Sealed { day with first = cut })
@@ -279,4 +282,4 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
   { Result.bought = tally.bought; sold = tally.sold; taken = tally.taken; refused = tally.refused;
     sent = tally.sent; cash = p.cash; mark }
 
-let test ?log (Sealed.Sealed day) ~delay ~post_only strategy = run ?log day ~delay ~post_only strategy
+let test ?log (Sealed.Sealed day @ once) ~delay ~post_only strategy = run ?log day ~delay ~post_only strategy
