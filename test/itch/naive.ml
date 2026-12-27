@@ -3,10 +3,13 @@
    pending cuts. Ghost's public book is shared by all runs. *)
 open Ghost
 
-type params = { seed : int; delay : int; post_only : bool; limit : int }
+type params = { depth : int; seed : int; delay : int; post_only : bool; limit : int }
 type seen = { best_bid : int; best_ask : int }
 type order = {
   mutable price : int;
+  mutable arrived : int;  (* message that gave us our place at the exchange *)
+  mutable target : int;   (* price wanted by the client *)
+  mutable age : int;      (* message that last changed the target *)
   mutable newest : int option;  (* highest reference at arrival, None in flight *)
   mutable left : int;
   mutable wanted : int;
@@ -16,12 +19,11 @@ type order = {
 type half = {
   side : Hindsight.side;
   mutable orders : order list;
-  mutable quote : int;
   waiting : (int, int) Hashtbl.t;
   had : (int, int) Hashtbl.t; (* from the other side *)
 }
 
-type message = { due : int; half : half; order : order; price : int; cut : int; reducing : bool }
+type message = { serial : int; due : int; half : half; order : order; price : int; cut : int; reducing : bool }
 type fill = int * Hindsight.side * int * int * bool
 
 type run = {
@@ -45,17 +47,18 @@ type run = {
 }
 
 let create params =
-  let half side quote = { side; orders = []; quote; waiting = Hashtbl.create 32; had = Hashtbl.create 32 } in
-  { params; buy = half Buy min_int; sell = half Sell max_int; flight = Queue.create ();
+  let half side = { side; orders = []; waiting = Hashtbl.create 32; had = Hashtbl.create 32 } in
+  { params; buy = half Buy; sell = half Sell; flight = Queue.create ();
     added = 0; sent = 0; refused = 0; position = 0; cash = 0; log = []; walks = 0; partial = 0; auctions = 0; late = 0;
     waited = 0; between = 0; blocked = 0 }
 
+let mix n =
+  let open Pure in
+  let n = (n lxor (n lsr 16)) * 0x45d9f3b in
+  (n lxor (n lsr 16)) land max_int
+
 let decide params event { best_bid; best_ask } position bid x ask y buy sell =
   let open Pure in
-  let mix n =
-    let n = (n lxor (n lsr 16)) * 0x45d9f3b in
-    (n lxor (n lsr 16)) land max_int
-  in
   let r = mix (event + params.seed * 1000003) in
   (* Occasional bursts of consecutive instructions among long rests. *)
   if (r mod 83 <> 0 && (event + params.seed) mod 1024 >= 40)
@@ -79,33 +82,80 @@ let decide params event { best_bid; best_ask } position bid x ask y buy sell =
     let cap n room held = Int.max 0 (Int.min room (if held > 0 then n / 2 else n)) in
     bid, cap x buy position, ask, cap y sell (-position)
 
+let layers params event { best_bid; best_ask } =
+  let open Pure in
+  let r = mix (event + params.seed * 1000003) in
+  if (r mod 83 <> 0 && (event + params.seed) mod 1024 >= 40)
+     || best_bid = min_int || best_ask = max_int || best_bid >= best_ask then None
+  else
+    let size n = 1 + mix n mod 2000 in
+    let rec build i bids asks =
+      if i = params.depth then Some (bids, asks)
+      else
+        let bid = best_bid - 100 * i and ask = best_ask + 100 * i in
+        let bids = if bid < 1 || r mod 10 = 0 then bids else (bid, size (r + i)) :: bids in
+        let asks = if r mod 10 = 1 then asks else (ask, size (r + params.depth + i)) :: asks in
+        build (i + 1) bids asks
+    in
+    build 0 [] []
+
 let view h limit held =
   let wanted, exposure = List.fold_left (fun (n, e) o -> n + o.wanted, e + o.left) (0, 0) h.orders in
-  let price = if wanted > 0 then h.quote else if h.side = Buy then min_int else max_int in
+  let empty = if h.side = Buy then min_int else max_int in
+  let price = List.fold_left (fun p o -> if o.wanted > 0 && better h.side o.target p then o.target else p)
+      empty h.orders in
   assert (held + exposure <= limit);
   price, wanted, limit - held - exposure + wanted
 
-let send r time h price size =
-  let post order cut =
+let priority side p q = if side = Hindsight.Buy then compare q p else compare p q
+
+let send r time h prices =
+  let post order price cut =
     let due = time + r.params.delay in
-    Queue.add { due; half = h; order; price; cut; reducing = cut > 0 && cut < order.wanted } r.flight;
-    r.sent <- r.sent + 1
+    r.sent <- r.sent + 1;
+    let reducing = cut > 0 && cut < order.wanted in
+    Queue.add { due; half = h; order; price; cut; reducing; serial = r.sent } r.flight;
+    if price <> order.target then order.age <- r.sent;
+    order.target <- price;
+    order.wanted <- order.wanted - cut
   in
-  let more = ref (if price = min_int || price = max_int then 0 else size) in
+  let compare_orders a b =
+    let c = priority h.side a.target b.target in
+    if c <> 0 then c else compare a.age b.age
+  in
+  let orders = List.filter (fun o -> o.wanted > 0) h.orders |> List.sort compare_orders in
+  let requests = List.filter (fun (p, q) -> p <> min_int && p <> max_int && q > 0) prices
+                 |> List.sort (fun (p, _) (q, _) -> priority h.side p q) in
+  let short = List.map (fun (p, n) ->
+      let here = List.filter (fun o -> o.target = p) orders in
+      let extra = ref (List.fold_left (fun x o -> x + o.wanted) (-n) here) in
+      List.iter (fun o ->
+          if !extra > 0 then begin
+            let cut = min o.wanted !extra in
+            post o p cut;
+            extra := !extra - cut
+          end) (List.rev here);
+      p, ref (- !extra)) requests in
   List.iter (fun o ->
-      if o.wanted > 0 then begin
-        let keep = min !more o.wanted in
-        if price <> h.quote || keep < o.wanted then post o (o.wanted - keep);
-        o.wanted <- keep;
-        more := !more - keep
-      end) h.orders;
-  h.quote <- price;
-  if !more > 0 then begin
-    let o = { price; newest = None; left = !more; wanted = !more; ahead = 0 } in
-    r.added <- r.added + 1;
-    h.orders <- h.orders @ [o];
-    post o 0
-  end
+      if not (List.mem_assoc o.target requests) then
+        match List.find_opt (fun (_, n) -> !n > 0) short with
+        | None -> post o o.target o.wanted
+        | Some (p, n) ->
+            let keep = min o.wanted !n in
+            n := !n - keep;
+            post o p (o.wanted - keep)) orders;
+  let held = if h.side = Buy then r.position else -r.position in
+  let spare = ref (List.fold_left (fun n o -> n - o.left) (r.params.limit - held) h.orders) in
+  List.iter (fun (price, n) ->
+      let q = min !n !spare in
+      if q > 0 then begin
+        let o = { price; target = price; age = r.sent + 1; arrived = 0;
+                  newest = None; left = q; wanted = q; ahead = 0 } in
+        r.added <- r.added + 1;
+        h.orders <- o :: h.orders;
+        post o price 0;
+        spare := !spare - q
+      end) short
 
 let fill r event h o price n taken =
   if not taken && n < o.left then r.partial <- r.partial + 1;
@@ -113,6 +163,7 @@ let fill r event h o price n taken =
   o.wanted <- max 0 (o.wanted - n);
   let change = if h.side = Buy then n else -n in
   r.position <- r.position + change;
+  assert (abs r.position <= r.params.limit);
   r.cash <- r.cash - price * change;
   r.log <- match r.log with
     | (i, s, p, q, t) :: rest when i = event && s = h.side && p = price && t = taken ->
@@ -146,61 +197,98 @@ let walk book h limit visit =
   if book.matching then
     loop (if h.side = Buy then Ints.to_seq book.asks else Ints.to_rev_seq book.bids)
 
-let passive book r event e h =
-  match h.orders with
-  | [] | { newest = None; _ } :: _ -> ()
-  | first :: _ ->
-      let price = first.price and missing = ref 0 and offers = ref [] in
-      let offer p lots total =
-        let n = min lots (total - gone h p) in
-        missing := !missing + lots - n;
-        offers := (p, n) :: !offers
-      in
-      (match e.offered with
-       | One o when o.side <> h.side && not (better h.side o.price price) ->
-           offer o.price o.qty (shown (queue book o.side o.price))
-       | Reopened _ -> walk book h price (fun p n -> offer p n n; true)
-       | _ -> ());
-      let used = ref 0 and ahead = ref 0 in
-      List.iter (fun (o : order) ->
-          match o.newest with
-          | None -> ()
-          | Some newest ->
-              let reached = available newest h.side price e - !missing in
-              (* Older orders took any excess from somebody in between. *)
-              let left = reached - !used in
-              if left < 0 then r.between <- r.between + 1;
-              let n = min o.left (max 0 (left - o.ahead)) in
-              if reached > 0 then ahead := o.ahead;
-              o.ahead <- max 0 (o.ahead - left);
-              if n > 0 then begin
-                fill r event h o price n false;
-                used := !used + n
-              end) h.orders;
-      if !used > 0 then begin
-        if e.cross <> None then r.auctions <- r.auctions + 1;
-        prune h
-      end;
-      (* Even if only a displaced order trades, its place is taken by
-         somebody else when the trade goes to them in the recording. *)
-      if !used + !ahead > 0 && not (Ints.is_empty (queue book h.side price)) then
-        Hashtbl.replace h.waiting price (max !ahead (count h.waiting price) + !used);
-      let left = ref (!used + !ahead) in
-      List.iter (fun (p, lots) ->
-          let n = min lots !left in
-          if n > 0 then Hashtbl.replace h.had p (gone h p + n);
-          left := !left - n) (List.rev !offers);
-      if !missing > 0 && List.exists (fun o -> o.newest <> None && o.ahead < !missing) h.orders
-      then r.blocked <- r.blocked + 1
+let waiting h price =
+  Hashtbl.fold (fun p n total -> if better h.side price p then total else total + n) h.waiting 0
 
-let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing; _ } =
+let raise_to book h price target =
+  if not (Ints.is_empty (queue book h.side price)) then begin
+    let extra = target - waiting h price in
+    if extra > 0 then Hashtbl.replace h.waiting price (count h.waiting price + extra)
+  end
+
+let on_book h =
+  List.filter (fun o -> o.newest <> None && o.left > 0) h.orders
+  |> List.sort (fun (a : order) (b : order) ->
+      let c = priority h.side a.price b.price in
+      if c <> 0 then c else compare a.arrived b.arrived)
+
+let reaches h e o = match o.newest with
+  | None -> false
+  | Some newest ->
+      (match e.cross with Some p -> better h.side o.price p | None -> false)
+      || (match e.offered with
+          | Nothing -> false
+          | One x -> x.side <> h.side && not (better h.side x.price o.price)
+          | Reopened _ -> touched e h.side o.price)
+      || (match e.trade with
+          | Some { id; maker; at; late; _ } when maker.side = h.side ->
+              (not late && better h.side o.price at) || (o.price = at && maker.price = at && id > newest)
+          | _ -> false)
+
+let passive book r event e h =
+  if List.exists (reaches h e) h.orders then begin
+    let orders = on_book h in
+    let best = (List.hd orders).price and offers = ref [] in
+    let offer p lots total =
+      offers := (p, min lots (total - gone h p)) :: !offers
+    in
+    (match e.offered with
+     | One o when o.side <> h.side && not (better h.side o.price best) ->
+         offer o.price o.qty (shown (queue book o.side o.price))
+     | Reopened _ -> walk book h best (fun p n -> offer p n n; true)
+     | _ -> ());
+    let fresh price =
+      List.fold_left (fun sum (p, n) -> if better h.side p price then sum else sum + n) 0 !offers
+    in
+    let worst = match e.trade with
+      | Some { maker; at; late; _ } when maker.side = h.side && (not late || at = maker.price) -> Some at
+      | _ -> None
+    in
+    let used = ref 0 and last = ref 0 and displaced = ref 0 in
+    let changes = List.map (fun (o : order) ->
+        let p = o.price and before = !used in
+        if reaches h e o then last := o.ahead;
+        (match worst with Some q when not (better h.side q p) -> displaced := o.ahead | _ -> ());
+        let newest = Option.get o.newest in
+        let makers = available newest h.side p { e with offered = Nothing } in
+        let rest = fresh p in
+        let room = makers - before - o.ahead in
+        let n = min o.left (max 0 (room + rest)) in
+        if before > makers + rest then r.between <- r.between + 1;
+        if n < o.left && available newest h.side p e > before + o.ahead + n then r.blocked <- r.blocked + 1;
+        if n > 0 then begin
+          fill r event h o p n false;
+          used := before + n
+        end;
+        o, room, rest) orders in
+    let gone_now = min (fresh best) (!used + !last) in
+    let left = ref gone_now in
+    List.iter (fun (p, lots) ->
+        let n = min lots !left in
+        if n > 0 then Hashtbl.replace h.had p (gone h p + n);
+        left := !left - n) (List.rev !offers);
+    List.iter (fun (o, room, rest) ->
+        o.ahead <- max 0 (-room - max rest gone_now)) changes;
+    Option.iter (fun p ->
+        raise_to book h p (max !displaced (waiting h p) + !used - gone_now)) worst;
+    if !used > 0 then begin
+      if e.cross <> None then r.auctions <- r.auctions + 1;
+      prune h
+    end
+  end
+
+let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing; serial; _ } =
+  let was_live = o.left > 0 in
   if reducing && o.left > 0 && o.left < cut then r.late <- r.late + 1;
   o.left <- max 0 (o.left - cut);
-  if o.ahead > 0 && (o.left = 0 || o.price <> price) &&
-     not (Ints.is_empty (queue book h.side o.price)) then
-    Hashtbl.replace h.waiting o.price (max o.ahead (count h.waiting o.price));
+  if was_live && o.ahead > 0 && (o.left = 0 || o.price <> price) then
+    raise_to book h o.price o.ahead;
   if o.left > 0 && (o.newest = None || o.price <> price) then begin
     o.price <- price;
+    o.arrived <- serial;
+    let previous = List.fold_left (fun n x ->
+        if x != o && not (better h.side price x.price) then x.ahead else n) 0 (on_book h) in
+    o.ahead <- max previous (waiting h price);
     o.newest <- Some book.newest;
     let levels = ref 0 in
     walk book h price (fun p qty ->
@@ -217,10 +305,6 @@ let deliver (book : Ghost.t) r event { half = h; order = o; price; cut; reducing
           end
         end;
         o.left > 0);
-    o.ahead <- count h.waiting price;
-    List.iter (fun (older : order) ->
-        if older != o && older.newest <> None && older.price = price then
-          o.ahead <- max o.ahead older.ahead) h.orders;
     if o.left > 0 && o.ahead > 0 then r.waited <- r.waited + 1;
     if !levels > 1 then r.walks <- r.walks + 1
   end;
@@ -256,11 +340,17 @@ let step book runs event m =
       end;
       let limit = r.params.limit in
       assert (abs r.position <= limit);
-      let bid, x, buy = view r.buy limit r.position in
-      let ask, y, sell = view r.sell limit (-r.position) in
-      let b, u, a, v = decide r.params event seen r.position bid x ask y buy sell in
-      if b <> bid || u <> x then send r time r.buy b u;
-      if a <> ask || v <> y then send r time r.sell a v) runs
+      if r.params.depth > 1 then begin
+        match layers r.params event seen with
+        | None -> ()
+        | Some (bids, asks) -> send r time r.buy bids; send r time r.sell asks
+      end else begin
+        let bid, x, buy = view r.buy limit r.position in
+        let ask, y, sell = view r.sell limit (-r.position) in
+        let b, u, a, v = decide r.params event seen r.position bid x ask y buy sell in
+        if b <> bid || u <> x then send r time r.buy [b, u];
+        if a <> ask || v <> y then send r time r.sell [a, v]
+      end) runs
 
 let closing book r =
   let h = if r.position > 0 then r.sell else r.buy in
