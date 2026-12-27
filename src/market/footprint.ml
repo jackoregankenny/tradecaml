@@ -5,7 +5,7 @@
 type cell = { mutable c_r0 : int; mutable c_bid : Float.Array.t; mutable c_ask : Float.Array.t }
 
 type t = {
-  mutable owner : Bars.t;
+  mutable owner : Bars.t or_null;
   mutable tick : float;
   (* the last [fill] *)
   mutable r0 : int;
@@ -25,10 +25,8 @@ type t = {
   mutable up : bool;  (* side of the last trade *)
 }
 
-let no_bars = Bars.create ()
-
 let create () =
-  { owner = no_bars; tick = 1.; r0 = 0; rows = 0; bid = Float.Array.make 64 0.; ask = Float.Array.make 64 0.;
+  { owner = Null; tick = 1.; r0 = 0; rows = 0; bid = Float.Array.make 64 0.; ask = Float.Array.make 64 0.;
     cells = [||]; p0 = 0; nrec = 0; last_p = min_int; last_high = 0.; last_low = 0.; last_close = 0.; last_vol = 0.; up = true }
 
 let tick t = t.tick
@@ -145,7 +143,7 @@ let[@zero_alloc] fill t b i ~merge =
 (* ---- Recording live trades ---- *)
 
 let reset t b =
-  t.owner <- b;
+  t.owner <- This b;
   t.up <- true;
   t.nrec <- 0;
   t.cells <- [||];
@@ -201,7 +199,7 @@ let put c r v ~up =
   Float.Array.set a k (Float.Array.get a k +. v)
 
 let sync t b =
-  if b != t.owner then reset t b;
+  if This b != t.owner then reset t b;
   let n = Bars.length b in
   if n > 0 then begin
     let i = n - 1 in
