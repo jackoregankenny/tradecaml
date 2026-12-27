@@ -362,6 +362,7 @@ let[@zero_alloc] top_up t w event price lots =
   o.filled <- 0;
   o.left <- 0;
   o.born <- -1;
+  o.behind <- 0;
   w.exposure <- add w.exposure lots;
   send t w event i price lots
 
@@ -525,9 +526,11 @@ let[@zero_alloc] deliver t (p : _ Past.t) (m : message) post_only =
   if m.event >= o.issued then begin
     let h = p.day.hindsight and head = o.prev = 0 and arriving = o.born < 0 in
     let left = Int.max 0 (m.total - o.filled) in
-    if not arriving then w.exposure <- w.exposure - (o.left - left);
-    o.left <- left;
     let placed = left > 0 && (arriving || o.price <> m.price) in
+    if not arriving then w.exposure <- w.exposure - (o.left - left);
+    (* Whoever is ahead of it stays when it leaves. *)
+    if o.behind > 0 && (placed || left = 0) then Count.add w.waiting h ~at:p.at o.price ~least:o.behind 0;
+    o.left <- left;
     if placed then begin
       o.born <- p.at;
       o.price <- m.price;
