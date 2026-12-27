@@ -36,6 +36,7 @@ module Track = Engine.Track
 module Lob = Lob
 module Hindsight = Hindsight
 module Blind = Blind
+module Working = Working
 module Pure = Pure
 module Instrument = Md.Instrument
 module Trades = Md.Trades
