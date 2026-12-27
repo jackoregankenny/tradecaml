@@ -1,5 +1,5 @@
 (executables
- (modules (:standard \ hindsight hindsight_market))
+ (modules main gallery terminal binance)
  (names main gallery terminal)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
@@ -22,3 +22,23 @@
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
  (libraries tradecaml tradecaml_web hindsight_market))
+
+(executable
+ (name read_errors)
+ (modules read_errors))
+
+(rule
+ (target blind_cases.ml)
+ (deps
+  (:errors ../test/blind_types/actual)
+  (:sources
+   ../test/blind_types/ahead.ml
+   ../test/blind_types/live_book.ml
+   ../test/blind_types/remembered.ml
+   ../test/blind_types/save_past.ml
+   ../test/blind_types/random_bid.ml
+   ../test/blind_types/nested_run.ml
+   ../test/blind_types/twice.ml))
+ (action
+  (with-stdout-to %{target}
+   (run %{exe:read_errors.exe} %{errors} %{sources}))))
