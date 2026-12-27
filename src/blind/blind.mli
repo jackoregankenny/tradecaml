@@ -4,9 +4,10 @@
     a recorded day.
 
     A strategy is a function from the past to a quote: the bid and the ask
-    it wants working now. {!run} plays the day to it one event at a time
-    and trades its orders by {!Hindsight}'s rules, so each keeps its true
-    place in the queue.
+    it wants working now, and how many lots of each. {!run} plays the day to it
+    one event at a time and trades its orders by {!Hindsight}'s rules. Each
+    keeps its true place in the queue, and trades no more than what
+    reached it there.
 
     A backtest lies when the strategy knows something it could not have
     known. Types close the usual ways in:
@@ -31,23 +32,28 @@
 
       type seen = { bid : int; ask : int }
 
-      (* Join both sides of the market, holding at most [limit] either way. *)
-      let joiner ~limit =
+      (* Join both sides with [size] lots, never holding more than [limit]
+         either way. *)
+      let joiner ~size ~limit =
         Blind.strategy ~start:(fun () -> ()) (fun () past ->
           let { bid; ask } = Blind.Past.seen past in
-          let held = Blind.Past.position past in
-          #( (if held < limit then bid else Blind.no_bid),
-             if held > -limit then ask else Blind.no_ask ))
+          #{ bid; bid_size = Int.min size (Blind.Past.can_buy past ~limit);
+             ask; ask_size = Int.min size (Blind.Past.can_sell past ~limit) })
     ]}
 
     Prices are {!Hindsight}'s ticks. Times are ints in any unit, such as
     nanoseconds since midnight. *)
 
 val no_bid : int
-(** [min_int], the bid of a strategy that wants none. *)
+(** [min_int], the price of no bid at all. *)
 
 val no_ask : int
 (** [max_int]. *)
+
+type quote = #{ bid : int; bid_size : int; ask : int; ask_size : int }
+(** What a strategy wants working now: prices, and lots still to trade. It
+    wants nothing on a side whose size is 0 or less, or whose price is
+    {!no_bid} or {!no_ask}. *)
 
 (** {2 Recording}
 
@@ -68,7 +74,8 @@ module Recorder : sig
       next is opened: this is what a strategy sees when it happens. Amortised
       O(1). Times may repeat.
       @raise Invalid_argument if not exactly one event was closed since the
-      last call, if time runs backwards, or after {!finish} or {!split}. *)
+      last call, if its best prices have no {!Hindsight.size}, if time runs
+      backwards, or after {!finish} or {!split}. *)
 end
 
 (** A stretch of recorded events to run strategies against as often as you
@@ -130,23 +137,26 @@ module Past : sig @@ stateless
   (** Ticks received less ticks paid. *)
 
   val bid : 'e t @ local -> int [@@zero_alloc]
-  (** The bid last asked for, unless it has traded or been refused, in which
-      case {!no_bid}. It may not have reached the exchange yet. *)
+  (** The bid last asked for, or {!no_bid} if nothing is left of it. It may not
+      have reached the exchange yet. *)
+
+  val bid_size : 'e t @ local -> int [@@zero_alloc]
+  (** What is left of it: the lots asked for, less those traded since and those
+      refused. *)
 
   val ask : 'e t @ local -> int [@@zero_alloc]
+  val ask_size : 'e t @ local -> int [@@zero_alloc]
 
-  val buying : 'e t @ local -> int [@@zero_alloc]
-  (** Bids that could still trade: at the exchange or on their way, with no
-      cancel having reached them. Usually 0 or 1. It is more after cancelling
-      one and sending another before the cancel arrives, because then both can
-      trade. So the position could reach [position p + buying p] before
-      anything new is sent. To hold it at most [limit], bid only if
-      {[
-        position p + buying p + (if bid p = no_bid then 1 else 0) <= limit
-      ]}
-      Changing the price of the bid already there adds nothing. *)
+  val can_buy : 'e t @ local -> limit:int -> int [@@zero_alloc]
+  (** The largest [bid_size] that can't take the position above [limit],
+      whatever trades in the meantime. Lots can trade until the message
+      reducing or cancelling them arrives, so this counts them. If the orders
+      already sent could pass [limit], how far below zero says by how much.
+      A strategy that never bids for more than this never holds more than
+      [limit], whatever its delay. *)
 
-  val selling : 'e t @ local -> int [@@zero_alloc]
+  val can_sell : 'e t @ local -> limit:int -> int [@@zero_alloc]
+  (** The same for the ask, and a position below [-limit]. *)
 end
 
 type ('e : immutable_data) strategy : value mod portable contended
@@ -154,17 +164,15 @@ type ('e : immutable_data) strategy : value mod portable contended
 val strategy :
   ('e : immutable_data) 's.
   start:(unit -> 's) @ stateless
-  -> ('s -> 'e Past.t @ local -> #(int * int)) @ stateless
+  -> ('s -> 'e Past.t @ local -> quote) @ stateless
   -> 'e strategy
   @@ stateless
 (** [strategy ~start step] makes a fresh state for each run, then calls
-    [step state past] after every event for the bid and the ask it now wants.
+    [step state past] after every event for the quote it now wants.
     The state may be mutable. Open {!Pure} so that arithmetic counts as
     stateless. *)
 
 (** {2 Running}
-
-    Orders are for one lot, at most one a side.
 
     {b Reaction time.} [delay] is the time from an event to the moment an
     order sent on seeing it reaches the exchange. Orders sent at event [i]
@@ -173,15 +181,37 @@ val strategy :
     same time. Orders arrive in the order sent, the bid first from one event.
     Those that would arrive later than the last event never do.
 
-    {b Changing a quote} sends a message, and a new price goes to the back of
-    its queue. Keeping the price sends nothing and keeps the place. If an
-    order trades before a message replacing or cancelling it arrives, the
-    exchange ignores that message, and any later ones that build on it.
+    {b Changing a quote} sends whatever turns the lots working into the lots
+    wanted, and keeps every place in the queue it can:
+    - The same price and size sends nothing.
+    - Fewer lots at the same price come off the back. The rest keep their
+      place.
+    - More lots at the same price join the back of the queue. Those already
+      there keep their place.
+    - A new price moves every lot to the back of its queue.
 
-    {b Trades} are seen with the event that caused them. An order that
-    arrives at a price the other side is already showing trades there and
-    then at the best price, or with [post_only] is refused. Either is seen at
-    the next event.
+    So a strategy that always asks for 500 lots tops up behind whatever is
+    left each time some trade. The lots that join are a new order each time,
+    even in the same breath as a move.
+
+    {b Too late is too late.} A message can only change what is left of its
+    order when it arrives. Ask to keep 2 lots of 5, and if 3 trade first,
+    none are left. Move an order that has just traded, and nothing happens.
+    Other orders are unaffected, so after a cancel, or after topping up what was
+    just reduced, more can trade than was ever wanted at once. {!Past.can_buy}
+    allows for it.
+
+    {b Trades} are seen with the event that caused them. An order trades only
+    what reached it: lots that went to orders behind it or at worse prices, and
+    lots that came to rest at its price or through it.
+
+    {b Taking.} An order that arrives at a price the other side is showing
+    trades with the lots there, best price first, as far as its own price goes.
+    The rest of it waits at its own price. With [post_only] the whole order is
+    refused instead. Either is seen at the next event. Nobody else notices, so
+    those lots go on showing, but they are gone for this run. So are lots that
+    traded with an order of its own and then came to rest. At each price the
+    run counts what it has had, or the fewest shown there since if that is less.
 
     If one event fills both sides, the bid traded first. A Hindsight record
     doesn't keep the order.
@@ -189,25 +219,51 @@ val strategy :
     The strategy's own orders change nothing for anyone else, and its bid
     never meets its own ask. *)
 
+(** What one venue charges for one kind of trade. *)
+module Fee : sig
+  type t : immutable_data
+
+  val per_lot : float -> t
+  (** In ticks. Negative for a rebate. *)
+
+  val of_value : float -> t
+  (** A fraction of price times lots: [0.0002] is two basis points. Only
+      for prices that count ticks from zero. *)
+end
+
 module Result : sig
   type t : immutable_data = {
-    bought : int;
+    trades : int;  (** Fills of any size: one for each event, side and price. *)
+    bought : int;  (** In lots, like [sold] and [taken]. *)
     sold : int;
-    taken : int;  (** How many of those were on arrival, against a resting order. *)
+    taken : int;  (** How many of those were on arrival, against resting orders. *)
     refused : int;  (** Orders refused as [post_only]. *)
-    sent : int;  (** Messages: new orders, replacements and cancels. *)
+    sent : int;
+        (** Messages. Changing a quote takes one for each order added, reduced,
+            moved or cancelled. *)
+    value : float;  (** Price times lots, summed over every trade, ignoring signs. *)
+    taken_value : float;
     cash : int;  (** Ticks received less ticks paid. *)
-    mark : int;
-        (** The best price to close the position at after the last event, or if
-            nobody was quoting, the strategy's own last trade. 0 if flat. *)
+    closing : int;
+        (** Ticks received less ticks paid to close the position after the last
+            event by taking what is still there for it, best price first. If
+            there isn't enough, the rest is at the last price reached, or with
+            nothing there at all, at the strategy's own last trade. 0 if flat. *)
   }
 
   val position : t -> int
 
   val worth : t -> int
-  (** Cash, and the position closed at [mark]: the profit in ticks before
-      fees.
+  (** Cash and closing: the profit in ticks before fees.
       @raise Invalid_argument if that doesn't fit an [int]. *)
+
+  val profit : t -> make:Fee.t -> take:Fee.t -> float
+  (** {!worth} after fees. Lots that were [taken] pay [take], as does closing
+      the position, and the others pay [make].
+      {[
+        (* 0.30 cents a share to take, 0.20 back for waiting. *)
+        Blind.(Result.profit result ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
+      ]} *)
 end
 
 (** The trades of one run, in order. *)
@@ -225,19 +281,21 @@ module Log : sig
   (** The strategy's side. *)
 
   val price : t -> int -> int [@@zero_alloc]
+  val lots : t -> int -> int [@@zero_alloc]
+
   val taken : t -> int -> bool [@@zero_alloc]
-  (** The last four raise [Invalid_argument] outside [0 .. length - 1]. *)
+  (** The last five raise [Invalid_argument] outside [0 .. length - 1]. *)
 end
 
 val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -> Result.t
 (** Starts flat, with no orders. O(n + m log n) for [n] events and [m]
-    messages, however long orders rest. Clears [log], then adds each trade as it
+    messages and trades, however long orders rest. Clears [log], then adds each trade as it
     happens, so if the strategy raises it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
-    strategy returns a bid at or above its ask, or if [cash] no longer fits an
-    [int], which in JavaScript is at 2{^31} ticks.
+    strategy wants a bid at or above its ask, or if lots or [cash] no longer
+    fit an [int], which in JavaScript is at 2{^31}.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:
