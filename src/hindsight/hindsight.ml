@@ -5,7 +5,8 @@
      full. Those of queues hold (highest birth so far, event), one entry
      per execution event. Those of levels hold sizes, and prices lists the
      same levels in order of priority, worst first.
-   - A row holds all reports to one side in one event. The range ends
+   - Births are maker events, -1 for a rest, -2 for an auction clear.
+     A row holds all reports to one side in one event. The range ends
      at ends.(row), exclusive. pending is the lowest reach in the open
      event, max_int if none. A ghost fills strictly above it.
      In the reach tree every complete aligned interval [lo, hi) of
@@ -185,8 +186,8 @@ let[@zero_alloc] crossed t ~price =
   check_report t price;
   reserve_report t.buys;
   reserve_report t.sells;
-  report t.buys price 0 max_int;
-  report t.sells (lnot price) 0 max_int
+  report t.buys price (-2) max_int;
+  report t.sells (lnot price) (-2) max_int
 
 let[@zero_alloc] lower s p =
   let lo = ref 0 and hi = ref s.levels.used in
@@ -341,7 +342,7 @@ let[@zero_alloc] volume s at event p ~rests =
     let start = if row = 0 then 0 else s.ends.(row - 1) and sum = ref 0 in
     for i = start to s.ends.(row) - 1 do
       let key = s.thresholds.(i) and lots = s.lots.(i) in
-      if (p > key && lots > 0 && ((not rests) || s.births.(i) < 0)) || (p = key && at < s.births.(i)) then
+      if (p > key && lots > 0 && ((not rests) || s.births.(i) = -1)) || (p = key && at < s.births.(i)) then
         sum := !sum + Int.min (abs lots) (max_int - !sum)
     done;
     !sum
@@ -355,6 +356,19 @@ let[@zero_alloc] fill_lots t ~at ~event ~side ~price =
 let[@zero_alloc] rest_lots t ~event ~side ~price =
   check_query t event price;
   volume (own t side) max_int event (priority side price) ~rests:true
+
+let[@zero_alloc] worst_traded t ~event ~side =
+  check_closed t;
+  check_at t event;
+  let s = own t side in
+  let row = upper s.events s.rows event - 1 and worst = ref max_int in
+  if row >= 0 && s.events.(row) = event then begin
+    let start = if row = 0 then 0 else s.ends.(row - 1) in
+    for i = start to s.ends.(row) - 1 do
+      if s.births.(i) >= 0 then worst := Int.min !worst s.thresholds.(i)
+    done
+  end;
+  priority side (if !worst = max_int then min_int else !worst)
 
 let[@inline] by_reach s p after by_queue =
   let start = upper s.events s.rows after in

@@ -453,6 +453,26 @@ let limited (seed : int) count =
       let bid, bid_size, ask, ask_size = limit_quote state buy sell in
       #{ bid; bid_size; ask; ask_size })
 
+(* The same stream through the two quote interfaces must agree even
+   when a move arrives after a fill or a post-only refusal. *)
+let one_level () =
+  for seed = 1 to 100 do
+    let day = finish (fst (replay (generate seed))) in
+    let layers =
+      let open Pure in
+      ladder ~start:(fun () -> ref seed) (fun state p q ->
+          let bid, x, ask, y = limit_quote state (Past.can_buy p ~limit:3) (Past.can_sell p ~limit:3) in
+          Quotes.bid q ~price:bid ~lots:x;
+          Quotes.ask q ~price:ask ~lots:y)
+    in
+    let play s =
+      let log = Log.create () in
+      let result = run day ~log ~delay:(seed mod 7) ~post_only:(seed mod 2 = 0) s in
+      result, entries log
+    in
+    assert (play layers = play (limited seed true))
+  done
+
 let limits () =
   let over = ref 0 in
   for seed = 1 to 500 do
@@ -507,6 +527,7 @@ let allocation () =
   if words > 256. then Printf.ksprintf failwith "Blind.run allocated %.0f words" words
 
 let () =
+  if not model_only then one_level ();
   priority ();
   taking ();
   gone ();
