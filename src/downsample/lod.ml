@@ -55,12 +55,22 @@ let level () =
 (* Levels kept: the one drawn and those around it. *)
 let slots = 4
 
+(* Each output keeps its search key, pixel mapping and extrema. Both
+   rendering paths reuse these float-only records without boxing. *)
+type map = {
+  mutable v : float; mutable bka : float;
+  mutable x0 : float; mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float;
+}
+
 type out = {
+  pm : map;
+  mm : Series.range;
+  mutable j0 : int; mutable j1 : int;  (* cached bins copied into the level being built *)
   mutable pts : Float.Array.t;
   mutable n : int;  (* vertices *)
   mutable visible : int;  (* data points inside the view *)
   mutable reduced : bool;
-  mutable owner : Series.t;
+  mutable owner : Series.t or_null;
   mutable org : int;  (* the owner's origin: history in front moves every index *)
   levels : level array;
   mutable spare : level;  (* the next level is built here, then swapped in *)
@@ -69,12 +79,12 @@ type out = {
   mutable log : bool;  (* map y through View.log_y (log price scale) *)
 }
 
-let no_series = Series.create ()
-
 let out () =
   {
+    pm = { v = 0.; bka = 0.; x0 = 0.; ox = 0.; sx = 0.; oy = 0.; sy = 0. };
+    mm = Series.range (); j0 = 0; j1 = 0;
     pts = Float.Array.create 8192; n = 0; visible = 0; reduced = false;
-    owner = no_series; org = 0; levels = Array.init slots (fun _ -> level ()); spare = level ();
+    owner = Null; org = 0; levels = Array.init slots (fun _ -> level ()); spare = level ();
     clock = 0; reused = 0; log = false;
   }
 
@@ -84,13 +94,6 @@ let length o = o.n
 let visible o = o.visible
 let reduced o = o.reduced
 let reused o = o.reused
-let mm = Series.range ()
-
-(* Search key in a float record: passing a bare float to a function that
-   isn't inlined would box it. *)
-type key = { mutable v : float; mutable bka : float }
-
-let key = { v = 0.; bka = 0. }
 
 (* First index in [lo, hi) with x >= key.v. *)
 let search xs key lo hi =
@@ -145,42 +148,33 @@ let find o lv =
   !r
 
 (* Running extrema of y, raw (before any log mapping). *)
-type acc = { mutable alo : float; mutable ahi : float }
-
-let acc = { alo = infinity; ahi = neg_infinity }
-
-let[@inline] acc_reset () =
-  acc.alo <- infinity;
-  acc.ahi <- neg_infinity
+let[@inline] acc_reset (acc : Series.range) =
+  acc.lo <- infinity;
+  acc.hi <- neg_infinity
 
 (* Fold bin j of [l], [cnt] points from index [a], into [acc]. *)
-let[@inline] fold_bin ys (l : level) j a cnt =
+let[@inline] fold_bin (acc : Series.range) ys (l : level) j a cnt =
   if cnt > 3 then begin
     let lo = Float.Array.unsafe_get l.lo j and hi = Float.Array.unsafe_get l.hi j in
-    if lo < acc.alo then acc.alo <- lo;
-    if hi > acc.ahi then acc.ahi <- hi
+    if lo < acc.lo then acc.lo <- lo;
+    if hi > acc.hi then acc.hi <- hi
   end
   else
     for m = a to a + cnt - 1 do
       let y = Column.get ys m in
-      if y < acc.alo then acc.alo <- y;
-      if y > acc.ahi then acc.ahi <- y
+      if y < acc.lo then acc.lo <- y;
+      if y > acc.hi then acc.hi <- y
     done
 
-(* Bins j in [j0, j1) of the level being built, copied from the cache. *)
-type span = { mutable j0 : int; mutable j1 : int }
-
-let span = { j0 = 0; j1 = 0 }
-
 (* Copy the cached bins of the same level that are in view and still valid
-   (their indices below [stale]) into [dst], in one go, setting [span].
+   (their indices below [stale]) into [dst], in one go, setting [o.j0] and [o.j1].
    Bins' ranges grow with j, so the stale ones are at the end. Positions are
    compared as floats, so that a far pan can't wrap around a 32-bit int
    under js_of_ocaml. *)
-let[@zero_alloc] copy_cached (same : level) stale (dst : level) nb =
-  span.j0 <- 0;
-  span.j1 <- 0;
-  let d = same.k0.ka -. key.bka in
+let[@zero_alloc] copy_cached o (same : level) stale (dst : level) nb =
+  o.j0 <- 0;
+  o.j1 <- 0;
+  let d = same.k0.ka -. o.pm.bka in
   let a = Float.max 0. d and b = Float.min (float_of_int nb) (d +. float_of_int same.nb) in
   if a < b then begin
     let a = int_of_float a and b = ref (int_of_float b) in
@@ -190,8 +184,8 @@ let[@zero_alloc] copy_cached (same : level) stale (dst : level) nb =
       Grow.blit_ints same.bnd oa dst.bnd a (!b - a + 1);
       Float.Array.blit same.lo oa dst.lo a (!b - a);
       Float.Array.blit same.hi oa dst.hi a (!b - a);
-      span.j0 <- a;
-      span.j1 <- !b
+      o.j0 <- a;
+      o.j1 <- !b
     end
   end
 
@@ -199,13 +193,14 @@ let[@zero_alloc] copy_cached (same : level) stale (dst : level) nb =
    next finer level merged when [f] has them and their indices are below
    [stale] (min_int when there's no such level), else computed. Returns the
    number merged. *)
-let[@zero_alloc] fill (s : Series.t) (dst : level) ~lv ~nb (f : level) stale =
+let[@zero_alloc] fill o (s : Series.t) (dst : level) ~lv ~nb (f : level) stale =
+  let key = o.pm and acc = o.mm in
   let w = Float.ldexp 1. lv and ka = key.bka in
   let len = Series.length s and xs = Series.unsafe_xs s and ys = Series.unsafe_ys s in
   let bnd = dst.bnd and lo = dst.lo and hi = dst.hi in
   let merged = ref 0 in
   for j = 0 to nb - 1 do
-    if j < span.j0 || j >= span.j1 then begin
+    if j < o.j0 || j >= o.j1 then begin
       let k = ka +. float_of_int j in
       let c = (2. *. k) -. f.k0.ka in
       if stale > min_int && c >= 0. && c +. 1. < float_of_int f.nb
@@ -217,11 +212,11 @@ let[@zero_alloc] fill (s : Series.t) (dst : level) ~lv ~nb (f : level) stale =
         Array.unsafe_set bnd j a;
         Array.unsafe_set bnd (j + 1) b;
         if b - a > 3 then begin
-          acc_reset ();
-          if m > a then fold_bin ys f c a (m - a);
-          if b > m then fold_bin ys f (c + 1) m (b - m);
-          Float.Array.unsafe_set lo j acc.alo;
-          Float.Array.unsafe_set hi j acc.ahi
+          acc_reset acc;
+          if m > a then fold_bin acc ys f c a (m - a);
+          if b > m then fold_bin acc ys f (c + 1) m (b - m);
+          Float.Array.unsafe_set lo j acc.lo;
+          Float.Array.unsafe_set hi j acc.hi
         end;
         incr merged
       end
@@ -240,9 +235,9 @@ let[@zero_alloc] fill (s : Series.t) (dst : level) ~lv ~nb (f : level) stale =
         Array.unsafe_set bnd (j + 1) stop;
         (* Extrema are only used for bins of four or more points. *)
         if stop - start > 3 then begin
-          Series.minmax s start stop mm;
-          Float.Array.unsafe_set lo j mm.lo;
-          Float.Array.unsafe_set hi j mm.hi
+          Series.minmax s start stop acc;
+          Float.Array.unsafe_set lo j acc.lo;
+          Float.Array.unsafe_set hi j acc.hi
         end
       end
     end
@@ -254,6 +249,7 @@ let[@zero_alloc] fill (s : Series.t) (dst : level) ~lv ~nb (f : level) stale =
    finer level merged, else computed. The result replaces this level's old
    bins in the cache, or else the least recently used level. *)
 let[@zero_alloc] build o (s : Series.t) ~lv ~nb =
+  let key = o.pm in
   let si = find o lv and fi = find o (lv - 1) in
   (* Cached bins whose range reaches the first edited index are stale. *)
   let s_stale = if si >= 0 then Series.min_edit_since s o.levels.(si).ver else min_int in
@@ -268,14 +264,14 @@ let[@zero_alloc] build o (s : Series.t) ~lv ~nb =
   else begin
     let dst = o.spare in
     ensure dst nb;
-    if si >= 0 then copy_cached o.levels.(si) s_stale dst nb
+    if si >= 0 then copy_cached o o.levels.(si) s_stale dst nb
     else begin
-      span.j0 <- 0;
-      span.j1 <- 0
+      o.j0 <- 0;
+      o.j1 <- 0
     end;
     let fine = if fi >= 0 then o.levels.(fi) else dst in
     let f_stale = if fi >= 0 then Series.min_edit_since s fine.ver else min_int in
-    let merged = fill s dst ~lv ~nb fine f_stale in
+    let merged = fill o s dst ~lv ~nb fine f_stale in
     dst.lv <- lv;
     dst.nb <- nb;
     dst.ver <- Series.version s;
@@ -293,18 +289,13 @@ let[@zero_alloc] build o (s : Series.t) ~lv ~nb =
     in
     o.spare <- o.levels.(slot);
     o.levels.(slot) <- dst;
-    o.reused <- span.j1 - span.j0 + merged;
+    o.reused <- o.j1 - o.j0 + merged;
     dst
   end
 
-(* Per-frame pixel mapping, float-only so it isn't boxed: x px = ox + (x - x0) * sx,
-   y px = oy - y * sy. *)
-type map = { mutable x0 : float; mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
-
-let pm = { x0 = 0.; ox = 0.; sx = 0.; oy = 0.; sy = 0. }
-
 (* Point i, whose y is [y], as a vertex. *)
 let[@inline] raw_y o xs i y =
+  let pm = o.pm in
   let k = 2 * o.n in
   let y = if o.log then View.log_y y else y in
   if Float.is_nan y then begin
@@ -322,17 +313,18 @@ let[@inline] raw o xs ys i = raw_y o xs i (Column.get ys i)
 (* The column's extremes ([acc], raw) at its centre, in the direction of
    travel. *)
 let[@inline] extremes o centre up =
+  let pm = o.pm and acc = o.mm in
   let x = Float_u.to_float centre in
-  if acc.alo <= acc.ahi then begin
-    let lo = if o.log then View.log_y acc.alo else acc.alo in
-    let hi = if o.log then View.log_y acc.ahi else acc.ahi in
+  if acc.lo <= acc.hi then begin
+    let lo = if o.log then View.log_y acc.lo else acc.lo in
+    let hi = if o.log then View.log_y acc.hi else acc.hi in
     let a = if up then lo else hi and b = if up then hi else lo in
     let k = 2 * o.n in
     Float.Array.unsafe_set o.pts k x;
     Float.Array.unsafe_set o.pts (k + 1) (pm.oy -. (a *. pm.sy));
     Float.Array.unsafe_set o.pts (k + 2) x;
     Float.Array.unsafe_set o.pts (k + 3) (pm.oy -. (b *. pm.sy));
-    if o.log && acc.alo <= 0. then begin
+    if o.log && acc.lo <= 0. then begin
       if Float.is_nan a then (Float.Array.unsafe_set o.pts k break; Float.Array.unsafe_set o.pts (k + 1) 0.);
       if Float.is_nan b then (Float.Array.unsafe_set o.pts (k + 2) break; Float.Array.unsafe_set o.pts (k + 3) 0.)
     end;
@@ -342,26 +334,25 @@ let[@inline] extremes o centre up =
 (* One pixel column holding bins [j, j2) of [l], points [a, b): its points
    if three or fewer, else first, extremes, last. A column of one large bin,
    the usual case, takes its extremes as they are. *)
-let column o xs ys (l : level) j j2 a b centre =
+let column o s xs ys (l : level) j j2 a b centre =
   if b - a <= 3 then for m = a to b - 1 do raw o xs ys m done
   else begin
+    let acc = o.mm in
     let first = Column.get ys a and last = Column.get ys (b - 1) in
     raw_y o xs a first;
     if j = j2 then begin
       (* The cache is view-independent. A clipped edge needs its own extrema. *)
-      Series.minmax o.owner a b mm;
-      acc.alo <- mm.lo;
-      acc.ahi <- mm.hi
+      Series.minmax s a b acc
     end
     else if j2 = j + 1 then begin
-      acc.alo <- Float.Array.unsafe_get l.lo j;
-      acc.ahi <- Float.Array.unsafe_get l.hi j
+      acc.lo <- Float.Array.unsafe_get l.lo j;
+      acc.hi <- Float.Array.unsafe_get l.hi j
     end
     else begin
-      acc_reset ();
+      acc_reset acc;
       for i = j to j2 - 1 do
         let p = Array.unsafe_get l.bnd i and q = Array.unsafe_get l.bnd (i + 1) in
-        fold_bin ys l i p (q - p)
+        fold_bin acc ys l i p (q - p)
       done
     end;
     extremes o centre (first <= last);
@@ -370,17 +361,19 @@ let column o xs ys (l : level) j j2 a b centre =
 
 (* When adding one to a bin number loses precision, group directly by
    screen column. An empty bin span tells [column] to query the pyramid. *)
-let direct o xs ys i0 i1 =
+let direct o s xs ys i0 i1 =
+  let pm = o.pm in
   let a = ref i0 in
   while !a < i1 do
     let x = Float.floor (pm.ox +. ((Column.get xs !a -. pm.x0) *. pm.sx)) in
     let b = ref (!a + 1) in
     while !b < i1 && pm.ox +. ((Column.get xs !b -. pm.x0) *. pm.sx) < x +. 1. do incr b done;
-    column o xs ys o.spare 0 0 !a !b (Float_u.of_float (x +. 0.5));
+    column o s xs ys o.spare 0 0 !a !b (Float_u.of_float (x +. 0.5));
     a := !b
   done
 
 let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
+  let pm = o.pm in
   o.n <- 0;
   o.visible <- 0;
   o.reduced <- false;
@@ -425,11 +418,11 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
     end
     else begin
       o.reduced <- true;
-      if not (o.owner == s && o.org = Series.origin s) then begin
+      if not (o.owner == This s && o.org = Series.origin s) then begin
         for i = 0 to slots - 1 do
           (Array.unsafe_get o.levels i).lv <- min_int
         done;
-        o.owner <- s;
+        o.owner <- This s;
         o.org <- Series.origin s
       end;
       if i0 > 0 then raw o xs ys (i0 - 1);
@@ -437,10 +430,10 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
       let w = Float.ldexp 1. lv in
       let ka = Float.floor (v.x0 /. w) in
       let kb = Float.floor (v.x1 /. w) in
-      if not (ka > -0x1p52 && kb < 0x1p52) then direct o xs ys i0 i1
+      if not (ka > -0x1p52 && kb < 0x1p52) then direct o s xs ys i0 i1
       else begin
         let nb = int_of_float (kb -. ka) + 1 in
-        key.bka <- ka;
+        pm.bka <- ka;
         let l = build o s ~lv ~nb in
         let bnd = l.bnd in
         (* Bins are one or two to a pixel column: draw each column's bins as
@@ -458,8 +451,8 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
             let b = Array.unsafe_get bnd !next and centre = Float_u.of_float (x +. 0.5) in
             (* Only clipped columns need new extrema. Pass an empty bin
                span for those, as in [direct], and reuse whole bins as-is. *)
-            if a < i0 || b > i1 then column o xs ys l 0 0 (Int.max i0 a) (Int.min i1 b) centre
-            else column o xs ys l j !next a b centre
+            if a < i0 || b > i1 then column o s xs ys l 0 0 (Int.max i0 a) (Int.min i1 b) centre
+            else column o s xs ys l j !next a b centre
           end
         done;
       end;
@@ -475,10 +468,6 @@ let[@zero_alloc] compute (s : Series.t) (v : View.t) (r : View.rect) o =
    are pinned to. At most four vertices per candle, extrema from the
    pyramid, nothing to cache: a frame costs O(visible groups * log group). *)
 
-type gq = { mutable ox : float; mutable sx : float; mutable oy : float; mutable sy : float }
-
-let gq = { ox = 0.; sx = 0.; oy = 0.; sy = 0. }
-
 let[@inline] gap o =
   let k = 2 * o.n in
   Float.Array.unsafe_set o.pts k break;
@@ -487,6 +476,7 @@ let[@inline] gap o =
 
 (* A vertex at data y (raw: transformed here on a log scale). *)
 let[@inline] vert o x y =
+  let gq = o.pm in
   let y = if o.log then View.log_y y else y in
   if y <> y then gap o
   else begin
@@ -497,6 +487,7 @@ let[@inline] vert o x y =
   end
 
 let[@zero_alloc] compute_grouped (s : Series.t) (v : View.t) (r : View.rect) ~group ~origin o =
+  let gq = o.pm and mm = o.mm in
   if group <= 0 || group land (group - 1) <> 0 then invalid_arg "Lod.compute_grouped: group";
   o.n <- 0;
   o.visible <- 0;
