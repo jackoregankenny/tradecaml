@@ -1,9 +1,10 @@
 (* Prices in each index increase with the ghost's priority: complement
    ticks for sells. This swaps the two reserved extremes exactly.
-   - Touch and displayed size tapes hold changes by event. The level
-     directory is sorted by priority, worst first.
-   - Each half-full or sparser hash table maps executed prices to tapes
-     of (highest birth so far, event), one entry per execution event.
+   - Touch and displayed size tapes hold changes by event.
+   - Each directory is a hash table from prices to tapes, at most half
+     full. Those of queues hold (highest birth so far, event), one entry
+     per execution event. Those of levels hold sizes, and prices lists the
+     same levels in order of priority, worst first.
    - A row holds all reports to one side in one event. The range ends
      at ends.(row), exclusive. pending is the lowest reach in the open
      event, max_int if none. A ghost fills strictly above it.
@@ -28,12 +29,13 @@ type tape = {
   mutable n : int;
 }
 
+type directory = { mutable tapes : tape array; mutable used : int }
+
 type index = {
-  mutable queues : tape array;
-  mutable used : int;
+  queues : directory;
   touch : tape;
-  mutable levels : tape array;
-  mutable prices : int;
+  levels : directory;
+  mutable prices : int array;
   mutable ends : int array;
   mutable thresholds : int array;
   mutable births : int array;
@@ -50,9 +52,10 @@ type t = { buys : index; sells : index; mutable count : int; mutable recording :
 
 let tape () = { price = min_int; keys = [||]; values = [||]; n = 0 }
 
+let directory () = { tapes = Array.init 16 (fun _ -> tape ()); used = 0 }
+
 let index () =
-  { queues = Array.init 16 (fun _ -> tape ()); used = 0; touch = tape ();
-    levels = [||]; prices = 0; ends = [||]; thresholds = [||]; births = [||]; lots = [||];
+  { queues = directory (); touch = tape (); levels = directory (); prices = [||]; ends = [||]; thresholds = [||]; births = [||]; lots = [||];
     reports = 0; ordered = true; pending = max_int; events = [||]; tree = [||]; rows = 0 }
 
 let create () = { buys = index (); sells = index (); count = 0; recording = false; frozen = false }
@@ -81,37 +84,35 @@ let[@zero_alloc] upper (keys : int array) n at =
   done;
   !lo
 
-let[@zero_alloc] slot queues price =
-  let mask = Array.length queues - 1 and x = price * 0x4f6cdd1d in
+let[@zero_alloc] slot tapes price =
+  let mask = Array.length tapes - 1 and x = price * 0x4f6cdd1d in
   let i = ref ((x lxor (x lsr 16)) land mask) in
-  while queues.(!i).price <> min_int && queues.(!i).price <> price do
+  while tapes.(!i).price <> min_int && tapes.(!i).price <> price do
     i := (!i + 1) land mask
   done;
   !i
 
+let[@inline] find d price = d.tapes.(slot d.tapes price)
+
 (* Like Grow, exempt only geometric growth. Allocate the empty tape
    records in bulk with the directory; all int buffers go through Grow. *)
-let[@zero_alloc assume] [@inline never] grow_queues s =
-  if s.used = capacity then invalid_arg "Hindsight: too many prices";
-  let queues = Array.init (2 * Array.length s.queues) (fun _ -> tape ()) in
-  Array.iter (fun a -> if a.price <> min_int then queues.(slot queues a.price) <- a) s.queues;
-  s.queues <- queues
+let[@zero_alloc assume] [@inline never] grow d =
+  if d.used = capacity then invalid_arg "Hindsight: too many prices";
+  let tapes = Array.init (2 * Array.length d.tapes) (fun _ -> tape ()) in
+  Array.iter (fun a -> if a.price <> min_int then tapes.(slot tapes a.price) <- a) d.tapes;
+  d.tapes <- tapes
 
-let[@inline] queue s price = s.queues.(slot s.queues price)
+let[@zero_alloc] add d price =
+  if 2 * d.used = Array.length d.tapes then grow d;
+  let a = find d price in
+  reserve a;
+  a.price <- price;
+  d.used <- d.used + 1;
+  a
 
 let[@zero_alloc] execution s price born event =
-  let a = queue s price in
-  let a =
-    if a.price <> min_int then a
-    else begin
-      if 2 * s.used = Array.length s.queues then grow_queues s;
-      let a = queue s price in
-      reserve a;
-      a.price <- price;
-      s.used <- s.used + 1;
-      a
-    end
-  in
+  let a = find s.queues price in
+  let a = if a.price = min_int then add s.queues price else a in
   let last = a.n - 1 in
   let highest = if last < 0 then born else Int.max born a.keys.(last) in
   if last >= 0 && a.values.(last) = event then a.keys.(last) <- highest
@@ -188,43 +189,31 @@ let[@zero_alloc] crossed t ~price =
   report t.sells (lnot price) 0 max_int
 
 let[@zero_alloc] lower s p =
-  let lo = ref 0 and hi = ref s.prices in
+  let lo = ref 0 and hi = ref s.levels.used in
   while !lo < !hi do
     let mid = (!lo + !hi) lsr 1 in
-    if s.levels.(mid).price < p then lo := mid + 1 else hi := mid
+    if s.prices.(mid) < p then lo := mid + 1 else hi := mid
   done;
   !lo
 
-(* As for queues, grow the directory and its empty tapes together. *)
-let[@zero_alloc assume] [@inline never] grow_levels s =
-  if s.prices = capacity then invalid_arg "Hindsight: too many prices";
-  let levels = Array.init (Int.max 4 (2 * s.prices))
-      (fun i -> if i < s.prices then s.levels.(i) else tape ()) in
-  s.levels <- levels
-
-let[@zero_alloc] insert s i p =
-  if s.prices = Array.length s.levels then grow_levels s;
-  let a = s.levels.(s.prices) in
-  for j = s.prices downto i + 1 do s.levels.(j) <- s.levels.(j - 1) done;
-  a.price <- p;
-  s.levels.(i) <- a;
-  s.prices <- s.prices + 1;
+let[@zero_alloc] add_level s p =
+  let n = s.levels.used and i = lower s p in
+  if n = Array.length s.prices then s.prices <- Grow.ints_keep s.prices (Int.max 16 (2 * n)) ~fill:0;
+  let a = add s.levels p in
+  Grow.blit_ints s.prices i s.prices (i + 1) (n - i);
+  s.prices.(i) <- p;
   a
 
 let[@zero_alloc] resized t ~side ~price ~by =
   check_report t price;
   if by <> 0 then begin
     let s = own t side and p = priority side price in
-    let i = lower s p in
-    let a =
-      if i < s.prices && s.levels.(i).price = p then s.levels.(i)
-      else if by < 0 then invalid_arg "Hindsight: negative size"
-      else insert s i p
-    in
+    let a = find s.levels p in
     let last = a.n - 1 in
     let lots = if last < 0 then by else a.values.(last) + by in
     (* Adding to a nonnegative size also goes negative on overflow. *)
     if lots < 0 then invalid_arg "Hindsight: size out of range";
+    let a = if last < 0 then add_level s p else a in
     if last >= 0 && a.keys.(last) = t.count then a.values.(last) <- lots
     else (reserve a; append a t.count lots)
   end
@@ -312,16 +301,14 @@ let[@inline] shown a at =
 
 let[@zero_alloc] size t ~at ~side ~price =
   check_query t at price;
-  let s = own t side and p = priority side price in
-  let i = lower s p in
-  if i = s.prices || s.levels.(i).price <> p then 0 else shown s.levels.(i) at
+  shown (find (own t side).levels (priority side price)) at
 
 let[@zero_alloc] next t ~at ~side ~price =
   check_query t at price;
   let s = own t side in
   let i = ref (lower s (priority side price) - 1) in
-  while !i >= 0 && shown s.levels.(!i) at = 0 do decr i done;
-  priority side (if !i < 0 then min_int else s.levels.(!i).price)
+  while !i >= 0 && shown (find s.levels s.prices.(!i)) at = 0 do decr i done;
+  priority side (if !i < 0 then min_int else s.prices.(!i))
 
 let[@zero_alloc] volume s at event p =
   let row = upper s.events s.rows event - 1 in
@@ -350,7 +337,7 @@ let[@zero_alloc] fill_after t ~at ~after ~side ~price =
   check_query t at price;
   if after < at || after >= t.count then invalid_arg "Hindsight.fill_after";
   let s = own t side and p = priority side price in
-  let a = queue s p in
+  let a = find s.queues p in
   let i = ref (Int.max (upper a.keys a.n at) (upper a.values a.n after)) in
   (* Out of order, the running maximum may belong to a previous event.
      A strict reach is always good, even in a broken queue. *)
@@ -367,7 +354,7 @@ let[@zero_alloc] fill t ~at ~side ~price =
   let s = own t side and p = priority side price in
   if p >= touch_at s at then marketable
   else begin
-    let a = queue s p in
+    let a = find s.queues p in
     let by_queue =
       if a.n = 0 || a.keys.(a.n - 1) <= at then never
       else if at < a.keys.(0) then a.values.(0)
@@ -417,7 +404,7 @@ let[@zero_alloc] raster t ~side ~ats ~low ~height ~dst =
     let s = own t side in
     reaches s side low height ats dst;
     for y = 0 to height - 1 do
-      let a = queue s (priority side (low + y)) in
+      let a = find s.queues (priority side (low + y)) in
       if a.n > 0 then begin
         let i = ref (upper a.keys a.n ats.(width - 1)) in
         for x = width - 1 downto 0 do

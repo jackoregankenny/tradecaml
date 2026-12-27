@@ -45,7 +45,7 @@ val create : unit -> t
     Open one event, report what happened in it in any order, then close it
     with exactly one touch. [lots] are positive. The caller is responsible for
     consistency with the book. Recording costs amortised O(1) per call, except
-    for {!resized}.
+    the first time {!resized} sees a price.
 
     {!executed}, {!rested}, {!crossed} and {!allotted} say what would have
     reached somebody waiting. {!resized} says what the book shows. Most events
@@ -74,8 +74,8 @@ val allotted : t -> side:side -> price:int -> born:int -> lots:int -> unit [@@ze
     in its own queue and reaches no other price, as the auction is over. *)
 
 val resized : t -> side:side -> price:int -> by:int -> unit [@@zero_alloc]
-(** The lots showing at a price changed by [by], for any reason. O(log P) for
-    [P] prices ever shown on that side, and O(P) the first time for each.
+(** The lots showing at a price changed by [by], for any reason. The first
+    time for each price costs O(P), for [P] ever shown on that side.
     @raise Invalid_argument if that leaves fewer than none, or more than
     [max_int]. *)
 
@@ -104,7 +104,7 @@ val best : t -> at:int -> side:side -> int [@@zero_alloc]
     [max_int] for no ask. O(log N) for [N] events. *)
 
 val size : t -> at:int -> side:side -> price:int -> int [@@zero_alloc]
-(** Lots showing at a price, by {!resized}. O(log P + log N). *)
+(** Lots showing at a price, by {!resized}. O(log N). *)
 
 val next : t -> at:int -> side:side -> price:int -> int [@@zero_alloc]
 (** The best price strictly worse than [price] with anything showing, or the

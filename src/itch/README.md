@@ -175,14 +175,14 @@ the books. Times are the mean of two runs.
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 10.70 | 0.0000 |
-| and keep `Md.Orders` | 63.21 | 0.5976 |
-| and follow with `Itch.Stock` instead | 79.67 | 3.0369 |
-| and record `Hindsight` too | 243.87 | 18.9310 |
+| Decode, check and read the header | 10.60 | 0.0000 |
+| and keep `Md.Orders` | 61.71 | 0.5976 |
+| and follow with `Itch.Stock` instead | 73.09 | 3.0369 |
+| and record `Hindsight` too | 218.99 | 19.9238 |
 
 Of those messages, 2,066,551 were stock events. Subtracting the run
-with just `Stock`, recording cost about 183 ns per event, allocated
-141.50 bytes and kept 92.20 bytes live after collection. This includes
+with just `Stock`, recording cost about 162 ns per event, allocated
+150.34 bytes and kept 99.85 bytes live after collection. This includes
 creating the records and growing their buffers. File mapping and the
 table of stocks are outside the timing. With no file, or with
 `--generated`, the benchmark makes adds, partial fills and deletes up

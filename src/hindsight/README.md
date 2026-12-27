@@ -85,9 +85,9 @@ A cross through the limit can fill any remaining size.
 
 With price-time priority and constant-time price probes, finding a fill
 costs O(log N) for N events. Counting lots adds a scan of one event's
-reports. Recording a report costs amortised O(1). Updating a displayed
-size takes O(log P) for P prices ever shown on that side, plus O(P) to
-insert a new price. Space follows reports, size changes and quote changes,
+reports. Recording a report or a displayed size costs amortised O(1),
+except that each new price costs O(P) for P already shown on that side.
+Space follows reports, size changes and quote changes,
 independent of gaps between prices.
 
 The raster walks columns backwards. Between adjacent columns it searches
