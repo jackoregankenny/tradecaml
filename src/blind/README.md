@@ -21,9 +21,8 @@ type seen = { bid : int; ask : int }
 let joiner ~limit =
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
     let { bid; ask } = Blind.Past.seen past in
-    let held = Blind.Past.position past in
-    #( (if held < limit then bid else Blind.no_bid),
-       if held > -limit then ask else Blind.no_ask ))
+    #{ bid; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
+       ask; ask_size = Int.min 1 (Blind.Past.can_sell past ~limit) })
 ```
 
 Record a day as it happens, with whatever your strategies may look at. Then
@@ -93,7 +92,7 @@ take about a second.
 
 ## How orders trade
 
-Orders are for one lot, and trade when [`Hindsight`](../hindsight/README.md)
+Orders trade when [`Hindsight`](../hindsight/README.md)
 says a real one would have: after everyone ahead of it in the queue. That
 takes O(log n) however long it rests, so a run costs little more than calling
 the strategy.
@@ -104,10 +103,10 @@ the strategy.
   nothing.
 - **Too late is too late.** If your order trades before your cancel gets
   there, you own it. So a cancelled order and the next one can both trade.
-  `Past.buying` and `Past.selling` count every order that still could, which is
-  what [a position limit that holds](../../examples/sweep.ml) has to add up.
+  `Past.can_buy` and `Past.can_sell` allow for that when enforcing
+  [a position limit](../../examples/sweep.ml).
 - **The day ends with its last event.** An order that would arrive after it
-  never does. What is still held is priced at the best price to close it at.
+  never does. What is still held is priced by walking the remaining book.
 - **`post_only`** orders are refused if they would trade on arrival. Others
   take the price that is showing.
 
@@ -122,8 +121,8 @@ A finished day never changes, so many strategies can use it at once:
   and running the program again unseals it.
 - What you record for an event is up to you. `Blind` checks that it was
   recorded when the event happened, not that it was true then.
-- Orders are tiny and nobody reacts to them. Hidden orders aren't seen, and
-  there are no fees: `Result` counts trades, so take them off yourself.
+- Orders are tiny and nobody reacts to them. Hidden orders aren't seen.
+  `Result.worth` is before fees and `Result.profit` takes them off.
 - If one event fills your bid and your ask, the bid counts first.
 - Money is an `int` of ticks. In JavaScript that stops at 2³¹, and a run that
   gets there raises an exception.

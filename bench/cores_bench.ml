@@ -24,9 +24,9 @@ let record n =
 let join limit =
   let open Pure in
   Blind.strategy ~start:(fun () -> ()) (fun () past ->
-    let held = Blind.Past.position past and bid = Blind.Past.seen past in
-    #((if held < limit then bid else Blind.no_bid),
-      if held > -limit then bid + 1 else Blind.no_ask))
+    let bid = Blind.Past.seen past in
+    #{ bid; bid_size = Int.min 1 (Blind.Past.can_buy past ~limit);
+       ask = bid + 1; ask_size = Int.min 1 (Blind.Past.can_sell past ~limit) })
 
 let arithmetic seed =
   let x = ref seed in
