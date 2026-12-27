@@ -99,6 +99,115 @@ if (process.argv[2]) {
     console.log("hindsight: a map with no offers shows its bids, an empty one takes input");
     return;
   }
+  if (process.argv[3] === "blind") {
+    const html = require("node:fs").readFileSync("../../demo/blind.html", "utf8");
+    assert.match(html, /defer src="blind\.bc\.js"/);
+    document.getElementById = id => {
+      assert(html.includes('id="' + id + '"'), "missing #" + id);
+      return nodes[id] ??= new Element("div");
+    };
+    const lines = [];
+    Recording.prototype.lineTo = function (x, y) {
+      assert(drawing && Number.isFinite(x) && Number.isFinite(y));
+      lines.push([x, y]);
+    };
+    const start = performance.now();
+    require("../../demo/blind.bc.js");
+    const record = () => {
+      let frames = 0;
+      while (!nodes.progress?.textContent && frames < 60) frame(++frames * 16);
+      assert.equal(nodes.progress.textContent, "0 / 80 runs");
+    };
+    record();
+    const mounted = performance.now();
+    assert.equal(document.documentElement.dataset.theme, theme);
+    const cells = nodes.heat.children.filter(c => c.tag === "button");
+    const filled = () => cells.filter(c => c.style.backgroundColor).length;
+    const finish = () => {
+      let frames = 0;
+      while (next && frames < 100) frame(++frames * 16);
+      assert(!next);
+      assert.equal(filled(), 80);
+      assert.equal(nodes.test.disabled, false);
+      assert.equal(nodes.pm.textContent, "Sealed");
+      return frames;
+    };
+    assert.equal(filled(), 0);
+    frame(0);
+    assert(filled() > 0 && filled() <= 4);
+    assert(nodes.test.disabled);
+    const frames = 1 + finish();
+    const ready = performance.now();
+    console.log("blind:", theme, "mount", Math.round(mounted - start), "ms, heatmap",
+                Math.round(ready - mounted), "ms in", frames, "frames in Node");
+    assert(lines.length > 0);
+    const ctx = nodes.profit.children[0].children[0].ctx;
+    assert(ctx.texts().includes("Sealed"));
+    for (const id of ["honest", "ahead"]) assert.match(nodes[id].textContent, /^[+-]?\d+$/);
+    const buttons = nodes.mistakes.children;
+    assert.equal(buttons.length, 7);
+    for (const button of buttons) {
+      button.fire("click");
+      assert.equal(button.attrs["aria-pressed"], "true");
+      assert(nodes.marked.textContent.length);
+      assert.match(nodes.message.textContent, /^Error:/);
+    }
+    assert.match(nodes.message.textContent, /already been used/);
+    assert.match(nodes.before.textContent, /let slow/);
+    buttons[0].fire("click");
+    assert.equal(nodes.marked.textContent, "prices");
+    assert.match(nodes.after.textContent, /^\.\(Blind.Past.event/);
+
+    nodes.lean.fire("click");
+    assert.equal(nodes.lean.attrs["aria-pressed"], "true");
+    assert.equal(filled(), 0);
+    finish();
+    cells[0].fire("pointerenter");
+    assert.match(nodes.inspect.textContent, /Limit 1 .* 0% queue .* \d+ trades .* [+-]?\d+ ticks/);
+    cells[0].focus();
+    cells[0].key("ArrowDown");
+    assert.equal(document.activeElement, cells[10]);
+    cells[10].key("ArrowRight");
+    assert.equal(document.activeElement, cells[11]);
+    assert.equal(nodes.inspect.textContent, cells[11].attrs["aria-label"]);
+    cells[11].fire("click");
+    frame(0);
+    assert.match(nodes.choice.textContent, /Limit 2 .* 20% queue/);
+    assert.equal(cells[11].attrs["aria-pressed"], "true");
+    assert(nodes.inspect.textContent.endsWith(nodes.am.textContent + " ticks"));
+    ctx.reset();
+    lines.length = 0;
+    nodes.test.fire("click");
+    frame(16);
+    assert(!ctx.texts().includes("Sealed"));
+    assert(lines.some(([x]) => x > 600), "line stops before the close");
+    assert.equal(nodes.test.disabled, true);
+    assert.match(nodes.test.textContent, /used up.*second test.*compile/);
+    assert.equal(nodes.days.textContent, "1");
+    const am = nodes.am.textContent, pm = nodes.pm.textContent;
+    assert.equal(nodes.mornings.textContent, am);
+    assert.equal(nodes.afternoons.textContent, pm);
+    // Bypass the disabled button and exercise the one-shot handoff again.
+    cells[0].fire("click");
+    nodes.test.fire("click");
+    assert.equal(cells[11].attrs["aria-pressed"], "true");
+    assert.equal(nodes.days.textContent, "1");
+    assert(!next);
+    nodes.new.fire("click");
+    assert.equal(filled(), 0);
+    assert(nodes.lean.disabled);
+    record();
+    assert.equal(nodes.lean.disabled, false);
+    frame(0);
+    nodes.flat.fire("click");
+    finish();
+    nodes.test.fire("click");
+    frame(0);
+    assert.equal(nodes.days.textContent, "2");
+    assert.equal(+nodes.mornings.textContent, +am + +nodes.am.textContent);
+    assert.equal(+nodes.afternoons.textContent, +pm + +nodes.pm.textContent);
+    return;
+  }
   if (process.argv[3] === "hindsight") {
     let images = 0, buffers = 0, inView = true;
     Recording.prototype.createImageData = (w, h) => (buffers++, {data:new Uint8ClampedArray(4 * w * h)});
