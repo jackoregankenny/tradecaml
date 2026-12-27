@@ -209,8 +209,8 @@ module Past = struct
     let spare = add limit (-worst) in
     if spare < 0 then spare else add spare w.size
 
-  let[@zero_alloc] can_buy (p @ local) ~limit = room p.position p.buy limit
-  let[@zero_alloc] can_sell (p @ local) ~limit = room (-p.position) p.sell limit
+  let[@zero_alloc] [@inline always] can_buy (p @ local) ~limit = room p.position p.buy limit
+  let[@zero_alloc] [@inline always] can_sell (p @ local) ~limit = room (-p.position) p.sell limit
 end
 
 type ('e : immutable_data) strategy =
@@ -540,15 +540,13 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
             value = #0.; taken_value = #0. } in
   let state = s.start () in
   let rec arrive i =
-    if t.head < t.sent then begin
-      let m = message_at t t.head in
-      let sent = times.(m.event) in
-      if sent <= max_int - delay &&
-         (if i + 1 = stop then sent + delay <= times.(i) else sent + delay < times.(i + 1)) then begin
-        deliver t p m post_only;
-        t.head <- t.head + 1;
-        arrive i
-      end
+    let m = message_at t t.head in
+    let sent = times.(m.event) in
+    if sent <= max_int - delay &&
+       (if i + 1 = stop then sent + delay <= times.(i) else sent + delay < times.(i + 1)) then begin
+      deliver t p m post_only;
+      t.head <- t.head + 1;
+      if t.head < t.sent then arrive i
     end
   in
   for i = first to stop - 1 do
@@ -556,7 +554,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
     if buy.fills = i then passive t p buy;
     if sell.fills = i then passive t p sell;
     let #{ bid; bid_size; ask; ask_size } = s.step state p in
-    let active price size = size > 0 && price <> no_bid && price <> no_ask in
+    let[@inline always] active price size = size > 0 && price <> no_bid && price <> no_ask in
     let bid = if active bid bid_size then bid else no_bid in
     let ask = if active ask ask_size then ask else no_ask in
     if bid >= ask then invalid_arg "Blind.run: bid at or above ask";
@@ -564,7 +562,7 @@ let run ?log (day : _ Day.t) ~delay ~post_only (Strategy s) =
     let ask_size = if ask = no_ask then 0 else ask_size in
     if bid <> buy.wanted || bid_size <> buy.size then change t buy i bid bid_size;
     if ask <> sell.wanted || ask_size <> sell.size then change t sell i ask ask_size;
-    arrive i
+    if t.head < t.sent then arrive i
   done;
   { Result.trades = t.trades; bought = t.bought; sold = t.sold; taken = t.taken; refused = t.refused;
     sent = t.sent; cash = p.cash; closing = closing p t.last;
