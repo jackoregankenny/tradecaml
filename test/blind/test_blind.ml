@@ -710,11 +710,16 @@ let () =
     let events = generate seed in
     properties seed events (fst events.(Array.length events / 2))
   done;
+  (* Long enough for any error in the counts to build up. *)
+  for seed = 501 to 504 do
+    let events = generate ~length:2_000 seed in
+    properties seed events (fst events.(1_000))
+  done;
   Printf.printf "%d orders joined behind displaced lots, %d displacements between orders, \
                  %d fills blocked by gone lots, %d runs unclosed\n%!" !waited !between !blocked !short;
   Printf.printf "%d held up, %d reached several prices, %d behind better prices, %d top to bottom, \
                  %d limited, %d rests reached some prices, %d immediate windfalls\n%!"
     !held_up !several !better_ahead !top_to_bottom !Simulator.limited !some_rest !windfalls;
   List.iter (fun n -> assert (!n > 0)) coverage;
-  if model_only then print_endline "Blind model passed hand cases and 500 seeds."
+  if model_only then print_endline "Blind model passed hand cases, 500 short days and 4 long ones."
   else (Boundaries.check (); invalid_ladders (); allocation ())
