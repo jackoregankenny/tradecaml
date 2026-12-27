@@ -1,0 +1,16 @@
+(rule
+ (alias runtest)
+ (deps
+  (sandbox always)
+  (glob_files *.ml)
+  (:interfaces
+   %{lib:tradecaml.blind:blind.cmi}
+   %{lib:tradecaml.pure:pure.cmi}
+   %{lib:tradecaml.hindsight:hindsight.cmi}
+   %{lib:tradecaml.md:md.cmi})
+  %{lib:tradecaml.md:md__Depth.cmi})
+ (action
+  (progn
+   (with-stdout-to actual
+    (run sh %{dep:check.sh} %{ocamlc} %{interfaces}))
+   (diff expected actual))))
