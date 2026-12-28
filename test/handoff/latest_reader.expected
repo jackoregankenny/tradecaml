@@ -1,0 +1,7 @@
+File "./latest_reader.ml", line 5, characters 44-48:
+5 |   Cores.map ~cores:2 (fun () -> Latest.next side) [|(); ()|]
+                                                ^^^^
+Error: This value is "contended"
+         because it is used inside the function at file "./latest_reader.ml", line 5, characters 21-49
+         which is expected to be "portable".
+       However, the highlighted expression is expected to be "uncontended".

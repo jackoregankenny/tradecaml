@@ -23,10 +23,15 @@
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.keys unix))
 
+(foreign_library
+ (archive_name table_clock)
+ (language c)
+ (names table_clock))
+
 (executable
  (name table_bench)
  (modules table_bench)
- (foreign_stubs (language c) (names table_clock))
+ (foreign_archives table_clock)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.table tradecaml.colstore unix))
 
@@ -99,3 +104,11 @@
  (modes native)
  (ocamlopt_flags (:standard -O3 -inline 200))
  (libraries tradecaml.fix unix))
+
+(executable
+ (name bench_handoff)
+ (modules bench_handoff)
+ (modes native)
+ (foreign_archives table_clock)
+ (ocamlopt_flags (:standard -O3 -inline 200))
+ (libraries tradecaml.handoff tradecaml.stats threads unix))
