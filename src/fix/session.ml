@@ -18,10 +18,12 @@ type t = {
   (* What arrived, up to [limit] in the buffer of [input]. *)
   input : cursor;
   mutable limit : int;
-  mutable busy : bool;  (* Inside [receive]. *)
+  mutable receiving : bool;
   mutable left : bool;  (* An exception cut the last [receive] short. *)
   letters : string array;  (* The kinds of one letter, *)
   mutable words : string list;  (* and those longer we have seen. *)
+
+  mutable inside : bool;  (* One of the caller's functions, other than [receive]'s. *)
 
   (* Every byte sent since number 1. Message [n] starts at [index.(n)]. Those
      sent again are in between, and in no index. *)
@@ -30,7 +32,6 @@ type t = {
   mutable saved : int;
   mutable flushed : int;
   mutable saving : bool;  (* [save] is in use. *)
-  mutable writing : bool;  (* Inside a function that writes fields. *)
   mutable index : int array;
   mutable next : int;
   replay : cursor;  (* Reads our own messages back. *)
@@ -69,9 +70,36 @@ let second = 1_000_000_000
 let after now ns = if now > max_int - ns then max_int else now + ns
 let interval t = if t.interval > max_int / second then max_int else t.interval * second
 
+(* No kind of message is longer than this. *)
+let long_kind = 32
+
 (* The first whole millisecond, so that every time we write can be read. *)
 let earliest = min_int / 1_000_000 * 1_000_000
-let advance t now = t.now <- Int.max t.now now
+
+(* If the clock is put back, so are the times we count from: what matters to them
+   is how long has passed. *)
+let advance t now =
+  let now = Int.max now earliest in
+  if now < t.now then begin
+    let back = t.now - now in
+    let earlier time = if time = max_int then max_int else time - back in
+    t.spoke <- t.spoke - back; t.heard <- t.heard - back;
+    t.retry <- earlier t.retry; t.deadline <- earlier t.deadline
+  end;
+  t.now <- now
+
+let outside t =
+  if t.inside then invalid_arg "Session: called from inside a function given to it"
+
+(* Call a function of the caller's that mustn't change [t]: we are halfway through
+   something. *)
+let call t (f @ local) =
+  outside t;
+  t.inside <- true;
+  match f () with
+  | x -> t.inside <- false; x
+  | exception e -> t.inside <- false; raise e
+
 let due t time = time < max_int && time <= t.now
 
 let check_header s =
@@ -90,10 +118,11 @@ let create ?(heartbeat=30) ?(header="") ?(logon=nothing) v ~sender ~target ~rese
   { version = v; sender; target; heartbeat; logon; resend;
     prefix = "8=" ^ version v ^ "\0019="; header;
     state = Off; reason = ""; accept = false; fresh = false;
-    input = cursor (Bytes.create 8192); limit = 0; busy = false; left = false;
+    input = cursor (Bytes.create 8192); limit = 0; receiving = false; left = false;
     letters = Array.init 256 (fun i -> String.make 1 (Char.chr i)); words = [];
+    inside = false;
     out = { bytes = Bytes.create 8192; pos = 0 };
-    used = 0; saved = 0; flushed = 0; saving = false; writing = false;
+    used = 0; saved = 0; flushed = 0; saving = false;
     index = Grow.ints 128; next = 1; replay = cursor (Bytes.create 0);
     expected = 1; highest = 0; asked = 0; last = max_int; owed = false;
     now = earliest; interval = heartbeat; spoke = 0; heard = 0; testing = false;
@@ -112,10 +141,10 @@ let copy_fields w (m : message @ local) start stop =
 let spare = 31
 
 (* Add message [seq] to [out]. It is a new one if [seq] is next. Otherwise it was
-   first sent at [original]. Nothing counts until [used] moves, so if [f] raises
-   what it wrote is overwritten. *)
+   first sent at [original], and its time can't be before that. Nothing counts
+   until [used] moves, so if [f] raises what it wrote is overwritten. *)
 let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
-  if t.writing then invalid_arg "Session: already writing a message";
+  outside t;
   let w = t.out and is_new = seq = t.next in
   w.pos <- t.used;
   text w t.prefix;
@@ -125,17 +154,15 @@ let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
   let body = length_at + 7 in
   reserve w 7; w.pos <- body;
   field w 35 kind; field w 49 t.sender; field w 56 t.target; integer w 34 seq;
-  if not is_new then (field w 43 "Y"; timestamp w 122 original);
-  timestamp w 52 t.now; text w t.header;
-  t.writing <- true;
-  (match f w with
-   | () -> t.writing <- false
-   | exception e -> t.writing <- false; raise e);
+  if is_new then timestamp w 52 t.now
+  else (field w 43 "Y"; timestamp w 122 original; timestamp w 52 (Int.max t.now original));
+  text w t.header;
+  call t (fun () -> f w);
   let n = w.pos - body in
   w.pos <- length_at;
   number w n; separator w;
-  if w.pos + n + 7 + (if is_new then spare else 0) - t.used > longest then
-    invalid_arg "Session: message too long";
+  let spare = if is_new && (kind = "3" || not (own kind)) then spare else 0 in
+  if w.pos + n + 7 + spare - t.used > longest then invalid_arg "Session: message too long";
   Bytes.blit w.bytes body w.bytes w.pos n;
   w.pos <- w.pos + n;
   let sum = checksum w.bytes t.used w.pos in
@@ -153,6 +180,7 @@ let send t ~now kind (f @ local) =
   if t.state <> Ready then invalid_arg "Session.send: not Ready";
   if own kind then invalid_arg "Session.send: the session sends this kind itself";
   check_text kind;
+  if length kind > long_kind then invalid_arg "Session.send: kind too long";
   advance t now;
   let seq = t.next in
   emit t kind f; seq
@@ -160,7 +188,7 @@ let send t ~now kind (f @ local) =
 (* {1 Coming and going} *)
 
 let over t reason = t.state <- Over; t.reason <- reason
-let goodbye t s = emit t "5" (fun w -> if s <> "" then field w 58 s)
+let goodbye t s = emit t "5" (fun w -> if s <> "" then Writer.string w 58 s)
 let hang_up t reason = goodbye t reason; over t reason
 
 let logon t =
@@ -171,6 +199,7 @@ let logon t =
     t.logon w)
 
 let start t now ~accept ~fresh =
+  outside t;
   if t.state <> Off then invalid_arg "Session: already connected";
   advance t now;
   if fresh then begin
@@ -186,6 +215,8 @@ let connected ?(reset=false) t ~now = start t now ~accept:false ~fresh:reset
 let accepted ?(reset=false) t ~now = start t now ~accept:true ~fresh:reset
 
 let disconnected t =
+  outside t;
+  if t.receiving then invalid_arg "Session.disconnected: wait until receive returns";
   t.state <- Off; t.flushed <- t.used;
   restart t.input 0; t.limit <- 0; t.left <- false
 
@@ -193,9 +224,16 @@ let disconnected t =
 let leave t = t.state <- Logging_out; t.deadline <- after t.now (10 * second)
 
 let logout t ~now reason =
+  outside t;
   match t.state with
   | Off | Logging_out | Over -> ()
-  | Logging_on | Ready -> advance t now; goodbye t reason; leave t
+  | Ready -> advance t now; goodbye t reason; leave t
+  | Logging_on ->
+      (* There is no session to finish yet. Nor do we know who they are, if they
+         opened the connection. *)
+      advance t now;
+      if not t.accept then goodbye t reason;
+      over t ""
 
 let finish t reason =
   if t.state = Ready || t.owed then goodbye t "";
@@ -212,15 +250,22 @@ let farewell t m ~early =
 
 (* {1 Sending again} *)
 
-(* Set what a message says of itself, and return its PossDupFlag. *)
+(* Set what a message says of itself, and return its PossDupFlag. We remember 256
+   kinds at most, and [""] stands for one that is too long. *)
 let identify t m =
   let dup = M.is m 43 "Y" in
   let start = m.fields.(7) in
+  let n = m.fields.(8) - start in
   let rec word = function
     | s :: rest -> if M.is m 35 s then s else word rest
-    | [] -> let s = M.string m 35 in t.words <- s :: t.words; s
+    | [] ->
+        let s = M.string m 35 in
+        if List.length t.words < 256 then t.words <- s :: t.words;
+        s
   in
-  m.kind <- (if m.fields.(8) - start = 1 then t.letters.(code (get m.buf start)) else word t.words);
+  m.kind <-
+    (if n = 1 then t.letters.(code (get m.buf start))
+     else if n > long_kind then "" else word t.words);
   m.again <- dup || M.is m 97 "Y";
   m.seq <- (try M.int m 34 with M.Invalid _ -> -1);
   dup
@@ -234,10 +279,10 @@ let original t n =
   restart c t.index.(n);
   match frame c t.used with
   | Complete -> ignore (identify t c.m : bool); c.m.sent <- M.time c.m 52; c.m
-  | More | Damaged -> failwith "Session: what was sent has changed"
+  | More | Damaged | Lost -> failwith "Session: what was sent has changed"
 
 let wanted t (m @ local) =
-  m.kind = "3" || (not (own m.kind) && (try t.resend m with M.Invalid _ -> false))
+  m.kind = "3" || (not (own m.kind) && (try call t (fun () -> t.resend m) with M.Invalid _ -> false))
 
 let resend t m =
   let first = M.int m 7 and last = M.int m 16 in
@@ -310,13 +355,22 @@ let agreed t m =
   if t.fresh then m.seq = 1 && (theirs || not t.accept) else not theirs
 
 let welcome t m =
-  if t.accept then begin
-    let interval = M.int m 108 in
-    if interval < 1 then invalid 108 5;
-    t.interval <- interval;
-    logon t
-  end;
+  if M.int m 98 <> 0 then invalid 98 5;
+  (match t.version with
+   | Fixt id -> if M.string m 1137 <> id then invalid 1137 5
+   | Fix42 | Fix44 -> ());
+  let interval = M.int m 108 in
+  if interval < 1 then invalid 108 5;
+  t.interval <- interval;
+  if t.accept then logon t;
   t.state <- Ready
+
+(* If [resend] or [logon] raises, what we were sending is incomplete. They can ask
+   for it again next time. *)
+let or_over t (f @ local) =
+  try f () with
+  | M.Invalid _ as e -> raise e
+  | e -> over t "A function given to the session raised"; raise e
 
 let deliver t m (f : (M.t @ local -> unit) @ local) =
   try f m with M.Invalid { tag; reason } -> reject t m tag reason
@@ -324,11 +378,12 @@ let deliver t m (f : (M.t @ local -> unit) @ local) =
 (* A message whose number is expected, or higher if [early]. *)
 let act t m ~dup ~early (f @ local) =
   match m.kind with
-  | "A" when t.state = Logging_on -> welcome t m
-  | "2" when not dup -> resend t m
+  | "A" when t.state = Logging_on -> or_over t (fun () -> welcome t m)
+  | "2" when not dup -> or_over t (fun () -> resend t m)
   | "5" when not dup -> farewell t m ~early
   | _ when early -> ()
   | "4" ->
+      if M.has m 123 then ignore (M.bool m 123 : bool);
       let n = M.int m 36 in
       if n < t.expected then invalid 36 5;
       progress t n
@@ -338,7 +393,9 @@ let act t m ~dup ~early (f @ local) =
   | "1" ->
       let i = find m 112 0 in
       if i < 0 then invalid 112 1;
-      emit t "0" (fun w -> tag w 112; copy_fields w m m.fields.(i+1) (m.fields.(i+2) + 1))
+      let start = m.fields.(i+1) and stop = m.fields.(i+2) in
+      if stop - start > longest/2 then invalid 112 5;
+      emit t "0" (fun w -> tag w 112; copy_fields w m start (stop + 1))
   | "A" -> invalid 35 11
   | _ -> deliver t m f
 
@@ -347,7 +404,7 @@ let handle t m (f @ local) =
   let seq = m.seq and opening = t.state = Logging_on in
   let named = M.is m 49 t.target && M.is m 56 t.sender in
   (* A SequenceReset that isn't a gap fill counts whatever its number. *)
-  let reset = m.kind = "4" && not (M.is m 123 "Y") in
+  let reset = m.kind = "4" && (not (M.has m 123) || M.is m 123 "N") in
   let early = seq > t.expected && not reset in
   if opening && t.accept && not (named && m.kind = "A") then over t "Logon refused"
   else if not (M.is m 8 (version t.version)) then hang_up t "Incorrect BeginString"
@@ -359,20 +416,26 @@ let handle t m (f @ local) =
     if not dup then
       hang_up t (Printf.sprintf "MsgSeqNum too low, expecting %d but received %d" t.expected seq)
   end else begin
+    let before = t.expected in
     if early then t.highest <- Int.max t.highest seq
     else if not reset then progress t (seq + 1);
     (match
        if not named then invalid (if M.is m 49 t.target then 56 else 49) 9;
        check_fields m;
+       if m.kind = "" then invalid 35 11;
        check_time t m ~dup;
        act t m ~dup ~early f
      with
      | () -> ()
      | exception M.Invalid { tag; reason } ->
          reject t m tag reason;
-         if reason = 9 then hang_up t "CompID problem"
-         else if reason = 10 then hang_up t "SendingTime accuracy problem"
-         else if opening then over t "Invalid Logon");
+         if reason = 9 || reason = 10 || opening then begin
+           (* We never had it, so it can come again once this is put right. *)
+           t.expected <- before;
+           if reason = 9 then hang_up t "CompID problem"
+           else if reason = 10 then hang_up t "SendingTime accuracy problem"
+           else over t "Invalid Logon"
+         end);
     if early && (t.expected > t.asked || due t t.retry) then
       match t.state with
       | Ready | Logging_out -> ask t
@@ -386,10 +449,15 @@ let rec consume t (f @ local) =
     match frame c t.limit with
     | More -> ()
     | Damaged -> consume t f
+    | Lost ->
+        let reason = "Damaged message with data in it" in
+        if t.accept && t.state = Logging_on then over t reason else hang_up t reason;
+        consume t f
     | Complete ->
+        t.heard <- t.now; t.testing <- false;
         match handle t c.m f with
         | () -> dealt_with t; consume t f
-        | exception e -> dealt_with t; t.left <- c.start < t.limit; raise e
+        | exception e -> dealt_with t; t.left <- true; raise e
 
 and dealt_with t =
   restart t.input t.input.pos;
@@ -407,36 +475,40 @@ let make_room t =
   end
 
 let receive t ~now (read @ local) (f @ local) =
+  outside t;
   if t.state = Off then invalid_arg "Session.receive: not connected";
-  if t.busy then invalid_arg "Session.receive: already receiving";
+  if t.receiving then invalid_arg "Session.receive: already receiving";
   let n =
     if t.left then -1 else begin
       make_room t;
       let buf = t.input.m.buf in
       let room = size buf - t.limit in
-      let n = read buf t.limit room in
+      let n = call t (fun () -> read buf t.limit room) in
       if n < 0 || n > room then invalid_arg "Session.receive: read returned a wrong count";
       t.limit <- t.limit + n;
       n
     end
   in
   advance t now;
-  if n > 0 then (t.heard <- t.now; t.testing <- false);
-  t.left <- false; t.busy <- true;
+  t.left <- false; t.receiving <- true;
   (match consume t f with
-   | () -> t.busy <- false
-   | exception e -> t.busy <- false; raise e);
+   | () -> t.receiving <- false
+   | exception e -> t.receiving <- false; raise e);
   if n = 0 then disconnected t
 
 let transfer t off stop (write @ local) =
   if off >= stop then off else
-  let n = write t.out.bytes off (stop - off) in
+  let n = call t (fun () -> write t.out.bytes off (stop - off)) in
   if n < 0 || n > stop - off then invalid_arg "Session: write returned a wrong count";
   off + n
 
-let save t (write @ local) = t.saving <- true; t.saved <- transfer t t.saved t.used write
+let save t (write @ local) =
+  outside t;
+  t.saving <- true;
+  t.saved <- transfer t t.saved t.used write
 
 let flush t (write @ local) =
+  outside t;
   t.flushed <- transfer t t.flushed (if t.saving then t.saved else t.used) write
 
 (* {1 Time} *)
@@ -453,6 +525,7 @@ let[@zero_alloc] tick_at t =
   | Ready -> Int.min (silence t) (Int.min t.retry (quiet t))
 
 let tick t ~now =
+  outside t;
   advance t now;
   match t.state with
   | Off | Over -> ()
@@ -477,7 +550,7 @@ let rec load t c off =
   if not (matches bytes off t.prefix there) then invalid 0 0;
   match if off = size bytes then More else frame c (size bytes) with
   | More -> off
-  | Damaged -> invalid 0 0
+  | Damaged | Lost -> invalid 0 0
   | Complete ->
       let m = c.m in
       check_fields m;
@@ -493,20 +566,21 @@ let rec load t c off =
         t.index.(t.next) <- off;
         t.next <- t.next + 1
       end;
-      advance t (M.time m 52);
+      ignore (M.time m 52 : int);
       load t c c.pos
 
 let restore t ~sent ~expected =
+  outside t;
   if t.state <> Off || t.used > 0 || t.expected > 1 then
     invalid_arg "Session.restore: already used";
   if expected < 1 then invalid_arg "Session.restore: numbers start from 1";
   let bytes = Bytes.of_string sent in
   match load t (cursor bytes) 0 with
   | exception M.Invalid _ ->
-      t.next <- 1; t.now <- earliest;
+      t.next <- 1;
       invalid_arg "Session.restore: not what this session sent"
   | kept ->
       t.out.bytes <- bytes;
       t.used <- kept; t.saved <- kept; t.flushed <- kept;
-      t.expected <- expected;
+      t.expected <- expected; t.saving <- true;
       kept

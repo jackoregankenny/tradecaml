@@ -13,7 +13,8 @@ at once, without waiting for theirs.
 |---|---|---|
 | 1B a, b | `connected` | Queue a `Logon` (A) with `EncryptMethod` 98=0, `HeartBtInt` 108, 141=Y if resetting, 1137 on FIXT, then the caller's fields. |
 | 1B c | They answer with a `Logon` | `Ready`. If its number is above expected, ask for what is missing. |
-| 1B d, 1S d | Their `Logon` is wrong in some way below | As that way says, then `Over` without going through `Ready`. |
+| 1B d, 1S d | Their `Logon` is wrong in some way below | As that way says, then `Over` without going through `Ready`. Doesn't count. |
+| | It has no 98 or 108, or no 1137 on FIXT | The same: `Reject`, reason 1. Reason 5 if 98 isn't 0, 108 isn't above 0, or 1137 isn't ours. |
 | 1B e | Something else comes first | Hang up. A `Logout` instead is a refusal: `Over`, and `reason` is its text. It doesn't count, as they may not count it either: a number too high can be put right, and one too low can't. |
 | 1S a | `accepted`, and a `Logon` comes | Answer with ours, using their 108, then as 1B c. |
 | 1S b, c | `accepted`, and the names are wrong | `Over`, and send nothing. |
@@ -31,15 +32,20 @@ at once, without waiting for theirs.
 | 2 c | Below expected, without 43=Y | Hang up: `MsgSeqNum too low, expecting 7 but received 5`. |
 | 2 d, m, t; 3 b, c, e | Damaged: see below | Skip it. Doesn't count. |
 | 2 e | Below expected, with 43=Y | Ignore it. We have had it. |
-| 2 f | 43=Y and 122 after 52 | `Reject`, reason 10, and hang up. Counts if expected. |
+| 2 f | 43=Y and 122 after 52 | `Reject`, reason 10, and hang up. Doesn't count: see below. |
 | 2 g | 43=Y without 122 | `Reject`, reason 1, tag 122. Counts. But a `SequenceReset` (4) is taken as it is: some leave 122 out of those, where it says nothing. |
 | 2 i | Wrong `BeginString` (8) | Hang up. |
-| 2 k | Wrong 49 or 56 | `Reject`, reason 9, and hang up. Counts if expected. |
-| 2 o | `SendingTime` (52) more than 120 s from now | `Reject`, reason 10, and hang up. Counts if expected. |
+| 2 k | Wrong 49 or 56 | `Reject`, reason 9, and hang up. Doesn't count: see below. |
+| 2 o | `SendingTime` (52) more than 120 s from now | `Reject`, reason 10, and hang up. Doesn't count: see below. |
 | | 34 or 52 missing or unreadable | 34: hang up. 52: `Reject`, reason 1 or 6, tag 52, and it counts. |
 | 14 d | A tag with no value | `Reject`, reason 4. Counts. |
 | | A tag that isn't a number from 1 up, or a field without `=` | `Reject`, reason 0. Counts. |
 | | Data that isn't as long as the field before it says | `Reject`, reason 6, with its tag. Counts. |
+| | A kind (35) longer than 32 bytes | `Reject`, reason 11, tag 35. Counts. |
+
+In 2 f, k and o FIX counts the message. We don't, because the caller never saw it: if
+our clock was wrong, that would lose a fill for good. This way the next connection
+starts by asking for it.
 
 Which fields a kind of message may or must have is up to the exchange, and so up
 to you: 2 q, 2 r and the rest of 14 are what `Message.Invalid` is for. Header fields
@@ -56,8 +62,15 @@ for bytes that will never come once one has arrived whole.
 The value of a data field may contain separators, and even something that looks like
 a whole message. It comes straight after its length, such as 95 and 96. Take the
 length at its word only if the value then ends inside the message, going by 9: if it
-doesn't, one of the two is wrong, and the end might never come. The pairs are the 83
-of FIX 5.0 SP2, which include those of every version before it.
+doesn't, one of the two is wrong. The pairs are the 83 of FIX 5.0 SP2, which include
+those of every version before it.
+
+So if a damaged message has any such tag in it, what looks like the next message might
+be data inside this one, a fill that never happened. Nothing after it can be trusted.
+Hang up, or if we are waiting for the first `Logon` just `Over`, and drop the rest. It
+doesn't count, so it is asked for on the next connection. If a message stops short
+inside data, those after it are taken for the rest. Then the checksum is wrong, or
+too little comes and case 6 ends the connection.
 
 A `Reject` has 45, 372, 371 if there is a tag to blame, and 373, except that FIX 4.2 has
 no reasons above 11, so there a higher one from the caller is left out.
@@ -67,10 +80,11 @@ no reasons above 11, so there a higher one from the caller is left out.
 | Case | What happens | What we do |
 |---|---|---|
 | 4 a | We have sent nothing for the heartbeat interval | `Heartbeat` (0). |
-| 4 b | A `TestRequest` (1) | `Heartbeat` with its 112. |
+| 4 b | A `TestRequest` (1) | `Heartbeat` with its 112. `Reject`, reason 5, if that is longer than half a million bytes. |
 | 5, 7 | A `Heartbeat`, a `Reject` | Counts. A `Reject` goes to the caller. |
-| 6 | Nothing has come for the interval and a fifth | `TestRequest`. Bytes of a message still arriving are something. |
-| | Then nothing for as long again | Hang up. |
+| 6 | No whole message has come for the interval and a fifth | `TestRequest`. |
+| | Then none for as long again | Hang up. Any whole message will do, not only a `Heartbeat` with our 112: it shows that they are there, and if they can't hear us they will hang up themselves. |
+| | The clock is put back | Everything due stays as far off as it was. A message sent again has the later of now and its first 52. |
 
 ## Sending again
 
@@ -83,8 +97,9 @@ no reasons above 11, so there a higher one from the caller is left out.
 | 10 b | At expected, and 36 above it | Expected becomes 36. |
 | 10 c, d | Below expected | As 2 e and 2 c. |
 | 10 e | At expected, and 36 not above it | `Reject`, reason 5, tag 36. Counts. |
-| 11 a, b | 123 not Y, 36 at or above expected | Expected becomes 36, whatever its number. |
+| 11 a, b | 123 absent or N, 36 at or above expected | Expected becomes 36, whatever its number. |
 | 11 c | 36 below expected | `Reject`, reason 5, tag 36. Doesn't count. |
+| | 123 is something else | It isn't a reset, so its number counts as any other's: 2 b above expected. At expected, `Reject`, reason 6, tag 123. Counts. |
 | | Their session message marked 43=Y, at expected | Counts. Nothing else, except a `Reject`, which goes to the caller, and 10 and 11. |
 
 ## Logging off
@@ -92,6 +107,7 @@ no reasons above 11, so there a higher one from the caller is left out.
 | Case | What happens | What we do |
 |---|---|---|
 | 12 | `logout` | Send a `Logout`. `Over` when theirs comes, or after ten seconds. |
+| | `logout` before their `Logon` has come | `Over`. Send a `Logout` first if we opened the connection. |
 | 13 a | Theirs, answering ours | Counts. `Over`. |
 | 13 b | Theirs, unasked | Answer with ours. `Over`, and `reason` is its text. |
 | | Theirs, numbered above expected | `Logging_out`, and ask for what is missing: it may be the last fill of the day, and there may be no next time. Once expected has passed it, as 13 a or b. If that takes more than ten seconds, the same, with `Logout timeout` as the reason. |

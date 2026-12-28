@@ -160,17 +160,17 @@ let start ?(reset=false) (version,v) accepted =
   p
 
 let step ?(chunk=max_int) p a =
-  let raw = Model.input p.t a in
+  let raw = Model.input p.t a and now = p.t.now * second in
   let given = ref [] in
   p.asked := [];
   (match a with
    | Model.Send id ->
-       let seq = S.send p.s ~now:0 "D" (fun w -> Writer.int w 11 id) in
+       let seq = S.send p.s ~now "D" (fun w -> Writer.int w 11 id) in
        equal "send" (Model.next p.t) seq
    | Tick seconds -> S.tick p.s ~now:(seconds * second)
-   | Logout -> S.logout p.s ~now:0 "done"
+   | Logout -> S.logout p.s ~now "done"
    | _ ->
-       feed ~chunk p.s raw (fun m ->
+       feed ~now ~chunk p.s raw (fun m ->
            text "delivered" (show raw) (M.to_string m);
            match decode raw with
            | [_,fields] ->
