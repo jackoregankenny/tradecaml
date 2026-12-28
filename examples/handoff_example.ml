@@ -5,7 +5,8 @@ open Handoff
 let instruments = 500
 let count = 100_000
 
-let feed trades quotes () =
+let feed trades quotes stopped () =
+  Fun.protect ~finally:(fun () -> Atomic.set stopped true) @@ fun () ->
   let t = Ring.writer trades and q = Latest.writer quotes in
   for i = 1 to count do
     let instrument = i mod instruments and price = 10_000 + (i mod 7) in
@@ -19,21 +20,26 @@ let feed trades quotes () =
 let () =
   let trades = Ring.create ~width:3 ~capacity:4096 in
   let quotes = Latest.create ~keys:instruments ~width:2 in
-  (match Multicore.spawn (feed trades quotes) () with
+  let stopped = Atomic.make false in
+  (match Multicore.spawn (feed trades quotes stopped) () with
    | Spawned -> ()
    | Failed ((), e, _) -> raise e);
 
-  (* Every trade, in order. *)
+  (* Every trade, in order, until the feed stops, whether it finished or failed. Ask
+     about that before looking for a trade, not after, or the last could slip by. *)
   let t = Ring.reader trades and seen = ref 0 and lots = ref 0 in
-  while !seen < count do
+  let rec trade () =
+    let last = Atomic.get stopped in
     if Ring.next t then begin
       incr seen;
       assert (Ring.get t 0 = !seen mod instruments);
-      lots := !lots + Ring.get t 2
+      lots := !lots + Ring.get t 2;
+      trade ()
     end
-    else Domain.cpu_relax ()
-  done;
-  assert (!lots = 3 * count);
+    else if not last then (Domain.cpu_relax (); trade ())
+  in
+  trade ();
+  assert (!seen = count && !lots = 3 * count);
 
   (* A hundred thousand quotes later, the first frame draws each instrument once. *)
   let q = Latest.reader quotes and drawn = ref 0 in
