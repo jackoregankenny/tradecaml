@@ -53,14 +53,15 @@ You made 18 cents. The split shows how:
 | `Fees` | What you paid | −2 |
 
 So this trade was saved by holding on. If `After` keeps coming out negative, the people you
-trade with know something you don’t. If all your profit is `Holding`, you’re betting on the
-price, whether you meant to or not.
+trade with may know something you don’t. If all your profit is `Holding`, you’re betting on
+the price, whether you meant to or not.
 
 The four parts always add up to your whole profit. You choose how many seconds count as
 “after”, and one `Ledger` can follow many stocks.
 
-Traders call the first three *spread capture*, *markout* (or *adverse selection*) and
-*inventory profit*.
+Traders call the first three *spread capture*, *adverse selection* and *inventory profit*.
+`Edge` and `After` together are the *markout*, which [`micro`](../micro/README.md) can
+measure over several lengths of time at once.
 
 ## The worst fall
 
@@ -81,15 +82,16 @@ You were down seven cents at row 1, and back at row 2.
 | `range` | The lowest and highest your profit went |
 | `row_at` | The row for a moment in time |
 
-Each one takes a first and last row, so you can ask about an hour, a day or a year. Only what
-happens inside the stretch counts.
+The first three take a first and last row, so you can ask about an hour, a day or a year.
+Only what happens inside the stretch counts. `row_at` finds those rows from the time.
 
 (Add `stdlib_upstream_compatible`, which comes with the compiler, to `libraries` too. It
 turns the answers into ordinary numbers.)
 
 ## Good to know
 
-- **Record profit so far, not changes.** Then a row you skip does no harm.
+- **Record profit so far, not changes.** Then skipping a row never changes what you made
+  in the end. A fall between two rows can’t be found, though, so record often.
 - **Start with a row of zeros.** A stretch is measured from its first row, so without one,
   whatever you had made by then is left out.
 - **The parts can be anything that adds up.** Use one for each strategy or each stock if that
@@ -99,5 +101,6 @@ turns the answers into ordinary numbers.)
   gave.
 - **Yesterday’s position goes in with `carry`.** It comes in at the latest price, so it
   doesn’t look like profit.
-- **Rows can’t be changed later.** If the exchange cancels a trade, record the opposite trade
-  at the same price.
+- **Rows can’t be changed later.** If the exchange cancels a trade, start again and replay
+  the day without it. Recording the opposite trade puts your position right, but the four
+  parts then describe two trades that never happened.

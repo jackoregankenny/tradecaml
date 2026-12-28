@@ -18,8 +18,11 @@ val create :
 (** Fill a sized parent. Rows are equally spaced, even at the same time.
     Times are UTC seconds since the epoch. Defaults to dark and whole
     amounts with thousands separators. [format] writes amounts in the
-    curve's units, without a plus sign. Supply one name per part to show
-    the breakdown. Raises [Invalid_argument] for a different count.
+    curve's units, without a plus sign. Each amount is rounded by itself,
+    so the parts on screen can add up to slightly more or less than the
+    profit. If [format] raises, the picture may be half drawn until the next
+    change. Supply one name per part to show the breakdown. Raises
+    [Invalid_argument] for a different count.
     O(parts) plus drawing. *)
 
 val changed : t -> unit
@@ -43,7 +46,8 @@ val last : t -> int
 
 val set_on_select : t -> (unit -> unit) -> unit
 (** Replace the callback run after each user change to the selection,
-    including during a drag. Programmatic changes don't call it. O(1). *)
+    including during a drag. {!first} and {!last} are already the new ones.
+    Programmatic changes don't call it. O(1). *)
 
 val show : t -> from:float -> until:float -> unit
 (** Show the rows in this closed time interval, including ties. If there

@@ -34,17 +34,31 @@ let sync t =
   t.origin <- float t.plot.lo;
   t.span <- float (t.plot.hi - t.plot.lo)
 
+let cursor t i keyboard =
+  if i < 0 then t.anchor <- -1;
+  if t.cursor <> i || t.keyboard <> keyboard then begin
+    t.cursor <- i; t.keyboard <- keyboard;
+    Frame.request t.frame
+  end
+
+(* The cursor stays on its row, and goes when that row leaves the view. *)
+let window t lo hi =
+  let p = t.plot in
+  if lo <> p.lo || hi <> p.hi then begin
+    p.lo <- lo; p.hi <- hi;
+    if t.cursor < lo || t.cursor > hi then cursor t (-1) false;
+    repaint t
+  end;
+  sync t
+
 let changed t =
   let p = t.plot in
   let n = Curve.length p.curve in
-  if n <> t.length then begin
-    if p.hi = t.length - 1 then begin
-      if p.lo > 0 then p.lo <- p.lo + (n - t.length);
-      p.hi <- n - 1;
-      sync t;
-      repaint t
-    end;
-    t.length <- n
+  let more = n - t.length in
+  if more > 0 then begin
+    let newest = p.hi = t.length - 1 in
+    t.length <- n;
+    if newest then window t (if p.lo > 0 then p.lo + more else 0) (n - 1)
   end
 
 let pick t left right =
@@ -63,15 +77,6 @@ let select t ~first ~last =
 let clear t =
   t.anchor <- -1;
   ignore (pick t (-1) (-1))
-
-let window t lo hi =
-  let p = t.plot in
-  if lo <> p.lo || hi <> p.hi then begin
-    p.lo <- lo; p.hi <- hi;
-    if t.cursor < lo || t.cursor > hi then t.cursor <- -1;
-    repaint t
-  end;
-  sync t
 
 let show_all t =
   changed t;
@@ -96,12 +101,6 @@ let draw t _ dirty =
   if dirty land 1 <> 0 then Plot.draw t.plot t.theme ~first ~last ~selected:(t.left >= 0);
   Plot.inspect t.plot ~first ~last ~cursor:t.cursor ~keyboard:t.keyboard ~dragging:t.dragging;
   false
-
-let cursor t i keyboard =
-  if t.cursor <> i || t.keyboard <> keyboard then begin
-    t.cursor <- i; t.keyboard <- keyboard;
-    Frame.request t.frame
-  end
 
 let navigate t ~at ~scale ~shift =
   if t.length > 1 then begin
@@ -231,8 +230,8 @@ let listen t =
     let jump start i =
       prevent e;
       let span = p.hi - p.lo in
-      if i < p.lo then window t i (i + span) else if i > p.hi then window t (i - span) i;
       cursor t i true;
+      if i < p.lo then window t i (i + span) else if i > p.hi then window t (i - span) i;
       if extend then begin
         if t.anchor < 0 then t.anchor <- start;
         choose t.anchor i
