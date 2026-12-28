@@ -1,0 +1,22 @@
+type t = unit
+type version = Fix42 | Fix44 | Fixt of string
+type state = Off | Logging_on | Ready | Logging_out | Over
+
+let todo () = failwith "not written yet"
+let create ?heartbeat:_ ?header:_ ?logon:_ _ ~sender:_ ~target:_ ~resend:_ = todo ()
+let state _ = todo ()
+let connected ?reset:_ _ ~now:_ = todo ()
+let accepted ?reset:_ _ ~now:_ = todo ()
+let logout _ ~now:_ _ = todo ()
+let disconnected _ = todo ()
+let reason _ = todo ()
+let receive _ ~now:_ (_ @ local) (_ @ local) = todo ()
+let flush _ (_ @ local) = todo ()
+let unsent _ = todo ()
+let tick _ ~now:_ = todo ()
+let tick_at _ = todo ()
+let send _ ~now:_ _ (_ @ local) = todo ()
+let save _ (_ @ local) = todo ()
+let expected _ = todo ()
+let next _ = todo ()
+let restore _ ~sent:_ ~expected:_ = todo ()
