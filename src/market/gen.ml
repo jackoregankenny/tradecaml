@@ -72,9 +72,10 @@ let bars ?(seed = 7l) ?(start = start_time) ?(step = 60.) ?(p0 = 100.) ?(sub = 4
   done;
   b
 
-(* A made-up path through both extremes. Split each stop between two
-   prints, favouring the direction of travel. Use the remainder at the
-   close so the sizes sum to the supplied volume. *)
+(* A made-up path through both extremes. Each stop takes a random share,
+   on average an even one, of the volume left for it and those after it.
+   It is split between two prints, favouring the direction of travel. The
+   close takes the rest so the sizes sum to the supplied volume. *)
 let synthetic_trades ?(from = 0) ?until b =
   let n = Option.value until ~default:(Bars.length b) in
   if from < 0 || from > n || n > Bars.length b then invalid_arg "Gen.synthetic_trades";
@@ -85,9 +86,8 @@ let synthetic_trades ?(from = 0) ?until b =
     if not (Float.is_finite l && Float.is_finite h && l <= o && o <= h && l <= c && c <= h
             && Float.is_finite v && v >= 0.) then invalid_arg "Gen.synthetic_trades: invalid bar";
     let a, z = if c >= o then l, h else h, l in
-    let total = ref 0. in
-    let print price side weight =
-      let amount = v *. weight in
+    let total = ref 0. and left = ref 33. in
+    let print price side amount =
       let size = Float.min (v -. !total) (if v >= 200. && Float.round v = v then Float.round amount else amount) in
       Md.Trades.append tape ~time ~price ~size ~side;
       total := !total +. size
@@ -97,16 +97,17 @@ let synthetic_trades ?(from = 0) ?until b =
         let f = float_of_int j /. float_of_int steps in
         let p = if j = steps then y else Float.max l (Float.min h ((1. -. f) *. x +. f *. y)) in
         let buy = (if y >= x then 0.67 else 0.33) +. (0.5 *. (next rng -. 0.5)) in
-        let w = (0.3 +. 1.15 *. next rng) /. 40. in
-        print p Sell (w *. (1. -. buy));
-        print p Buy (w *. buy)
+        let amount = (v -. !total) /. !left *. (0.4 +. 1.2 *. next rng) in
+        left := !left -. 1.;
+        print p Sell (amount *. (1. -. buy));
+        print p Buy (amount *. buy)
       done
     in
-    print o (if c >= o then Buy else Sell) 0.035;
+    print o (if c >= o then Buy else Sell) (v *. 0.035);
     leg o a 8;
     leg a z 16;
     leg z c 8;
-    print c (if c >= z then Buy else Sell) 1.
+    print c (if c >= z then Buy else Sell) v
   done;
   tape
 

@@ -2,12 +2,18 @@
 
 (** Volume at each price inside a bar. For example:
     {[
-      let fp = Footprint.create () in
+      let fp = Footprint.create ~tick:0.25 () in
       Footprint.record fp bars trades;
       Footprint.fill fp bars 0 ~merge:1
     ]} *)
 type t : mutable_data
-val create : unit -> t
+
+val create : ?tick:float -> unit -> t
+(** One row per [tick] of price. Give the market's own tick to see every
+    price, at 16 bytes a row between a bar's lowest and highest trade.
+    Without one, the first [record] with bars picks about 1/14 of the recent
+    average bar range, never under 1/100,000 of the last close. Raises
+    Invalid_argument unless [tick] is positive and finite. *)
 
 val record : t -> Bars.t -> Md.Trades.t -> unit [@@zero_alloc]
 (** Call after changing either input, before reading. A bar runs from its
@@ -25,7 +31,7 @@ val check_trade : t -> Bars.t -> price:float -> size:float -> unit [@@zero_alloc
 (** Check the price and size as [record] would, before appending. O(1). *)
 
 val tick : t -> float
-(** Price per row, chosen once at about 1/14 of the recent average bar range. *)
+(** Price per row, 1 until chosen. O(1). *)
 
 val recorded : t -> int
 val has_trades : t -> Bars.t -> int -> bool

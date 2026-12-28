@@ -46,7 +46,8 @@ declare namespace tradecaml {
     tick(price: number, volume: number, side?: Side): void;
     /** Full snapshot in ascending price order. Positive lots for bids, negative for asks. */
     recordDepth(tick: number, row0: number, lots: Numbers): void;
-    setTrades(trades: readonly Trade[]): void;
+    /** Oldest first. `tick` sets the footprint's price per row. Left out, the rows stay as they are. */
+    setTrades(trades: readonly Trade[], tick?: number): void;
     setData(bars: Bars): void;
     reset(): void;
     addIndicator(name: "sma" | "ema" | "bb" | "rsi" | "macd" | "vwap", params?: Record<string, number>): number;

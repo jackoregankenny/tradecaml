@@ -56,5 +56,9 @@ val version : t -> k:int -> j:int -> int
     read its change counter (may wrap). Invalid_argument outside [entries].
     O(1) cached, plus O(rows) per missing group down to the bars. *)
 
-val peak : t -> k:int -> j0:int -> j1:int -> int
-(** Largest byte across groups [j0..j1], clipped to [entries]. One read per group. *)
+val brightest : t -> k:int -> j0:int -> j1:int -> int
+(** The byte to draw in the brightest colour, and anything above it too, across
+    groups [j0..j1] clipped to [entries]. In each group 99% of the prices with
+    orders are at or under it, so one huge order can't darken the rest. It is
+    also at least 8 times the middle size, so a lone big order still stands
+    out, and never more than the largest. O(1) per cached group. *)

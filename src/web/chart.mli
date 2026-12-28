@@ -63,9 +63,12 @@ val tick : ?side:Trades.side -> t -> price:float -> volume:float -> unit
 (** One trade in the forming bar. Defaults to Unknown. Uses the bar start
     or the last trade time, whichever is later. *)
 
-val set_trades : t -> Trades.t -> unit
-(** Replace the chart's tape without changing bar totals. The chart appends
-    live trades to this same tape. Call again after loading older trades. *)
+val set_trades : ?tick:float -> t -> Trades.t -> unit
+(** Replace the chart's tape without changing bar totals. [tick] sets the
+    footprint's price per row, see {!Tradecaml.Footprint.create}. Left out,
+    the rows stay as they are. The chart appends live trades to this same
+    tape, about 33 bytes each. A late trade takes the last one's time. Call
+    again after loading older trades. *)
 
 val book : t -> Book.t option
 val set_book : t -> Book.t -> unit

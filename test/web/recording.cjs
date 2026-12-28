@@ -434,11 +434,20 @@ if (process.argv[2]) {
     c.setTrades([{time:1, price:10, size:17, side:"sell"}]);
     send(65, 11, 23, "sell"); send(66, 9, 41, "buy");
     c.tick(10, 7); c.tick(10, 13, "sell");
+    // A trade reported late, but from the same bar.
+    send(62, 9, 5, "sell");
     frame(0);
-    for (const label of ["-17", "23", "41", "7", "13", "+12"])
+    for (const label of ["-17", "23", "41", "5", "7", "13", "+7"])
       assert(ctx.texts().includes(label), "missing footprint " + label + " in " + ctx.texts());
     assert.throws(() => c.tick(10, 13, "bad"));
     assert.throws(() => c.setTrades([{time:1,price:1,size:-1}]));
+    for (const tick of [0, -1, NaN, "wide"]) assert.throws(() => c.setTrades([], tick));
+    // One row per tick of 2, so 8 and 9 share one. Without a tick the rows stay.
+    for (const tick of [2, undefined]) {
+      c.setTrades([{time:1, price:8, size:4, side:"sell"}, {time:2, price:9, size:15, side:"sell"}], tick);
+      ctx.reset(); frame(0);
+      assert(ctx.texts().includes("19"), "8 and 9 in one row: " + ctx.texts());
+    }
     c.setData(bars); ctx.reset(); frame(1);
     assert(!ctx.texts().includes("-17") && !ctx.texts().includes("+12"));
     let pixels;

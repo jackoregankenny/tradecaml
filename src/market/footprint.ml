@@ -14,6 +14,7 @@ type cell = {
 }
 
 type t = {
+  given : bool;  (* the caller chose the tick *)
   mutable owner : Bars.t or_null;
   mutable tape : Trades.t;
   mutable org : int;
@@ -32,8 +33,10 @@ type t = {
   mutable tick : float#;
 }
 
-let create () =
-  { owner = Null; tape = Trades.create (); tick = #1.; org = 0; origin = 0; seen = 0; bar = -1; bars = 0;
+let create ?tick () =
+  let given = Option.is_some tick and tick = Option.value tick ~default:1. in
+  if not (tick > 0. && Float.is_finite tick) then invalid_arg "Footprint.create";
+  { given; owner = Null; tape = Trades.create (); tick = Float_u.of_float tick; org = 0; origin = 0; seen = 0; bar = -1; bars = 0;
     up = true; start = 0; cells = [||]; recorded = 0; r0 = 0; rows = 0;
     bid = Grow.floats 0; ask = Grow.floats 0 }
 
@@ -45,6 +48,8 @@ let bid t k = check t k; Float.Array.get t.bid k
 let ask t k = check t k; Float.Array.get t.ask k
 let recorded t = t.recorded
 
+(* Quiet or new markets have little or no range to go by, so rows are
+   never finer than a hundred thousandth of the price. *)
 let[@inline] step b =
   let n = Bars.length b in
   let k = Int.min n 200 and sum = ref 0. in
@@ -52,6 +57,7 @@ let[@inline] step b =
     sum := !sum +. (Bars.high b i -. Bars.low b i)
   done;
   let raw = !sum /. float_of_int (Int.max 1 k) /. 14. in
+  let raw = if n = 0 then raw else Float.max raw (Float.abs (Bars.close b (n - 1)) *. 1e-5) in
   if Float.is_finite raw then Ticks.nice_step raw else 1.
 
 let[@inline] row tick x =
@@ -64,7 +70,7 @@ let[@inline] validate tick price size =
   if not (Float.is_finite size && size >= 0.) then invalid_arg "Footprint: invalid size"
 
 let[@zero_alloc] check_trade t b ~price ~size =
-  validate (if t.owner == This b && t.bars > 0 then tick t else step b) price size
+  validate (if t.given || (t.owner == This b && t.bars > 0) then tick t else step b) price size
 
 (* Only growth of the directory and the first buffers of a traded bar
    allocate. Grow handles subsequent changes of price range. *)
@@ -125,7 +131,7 @@ let[@zero_alloc] record t b tape =
      can change even the first unknown side, so replay in time order. *)
   let replay = fresh || t.tape != tape || t.org <> Bars.origin b || t.origin <> Trades.origin tape
     || (n > t.bars && t.seen > 0 && Trades.time tape (t.seen - 1) >= Bars.time b t.bars) in
-  let tick = if fresh then step b else tick t and from = if replay then 0 else t.seen in
+  let tick = if fresh && not t.given then step b else tick t and from = if replay then 0 else t.seen in
   for j = from to m - 1 do
     validate tick (Trades.price tape j) (Trades.size tape j)
   done;

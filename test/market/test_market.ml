@@ -210,7 +210,7 @@ let footprint_frames () =
 let () = footprint_frames ()
 
 let () =
-  let b = Bars.create () and fp = Footprint.create () and tape = Trades.create () in
+  let b = Bars.create () and fp = Footprint.create ~tick:1. () and tape = Trades.create () in
   append b 0. 10.;
   let send price size side = Trades.append tape ~time:1. ~price ~size ~side in
   send 9. 1. Buy; send 11. 6. Sell; send 11. 6. Unknown; send 10. 4. Buy;
@@ -231,8 +231,46 @@ let () =
     Trades.append bad ~time:0. ~price:p ~size:1. ~side:Unknown;
     invalid (fun () -> Footprint.record fp b bad)) [nan; infinity; max_float]
 
+(* Row sizes. A chosen one stays whatever the bars do. Otherwise it follows
+   their range, but a still market must not get absurdly fine rows. *)
+let () =
+  List.iter (fun tick -> invalid (fun () -> Footprint.create ~tick ())) [0.; -1.; nan; infinity];
+  let tick ?tick ranges price =
+    let b = Bars.create () and fp = Footprint.create ?tick () in
+    Footprint.check_trade fp b ~price ~size:1.;
+    List.iteri (fun i range ->
+      Bars.append b ~time:(float_of_int i) ~open_:price ~high:(price +. range) ~low:price ~close:price ~volume:1.) ranges;
+    let tape = Gen.synthetic_trades b in
+    Footprint.check_trade fp b ~price ~size:1.;
+    Footprint.record fp b tape;
+    Bars.tick b ~price:(price *. 1.5) ~volume:1.;
+    Trades.append tape ~time:1e9 ~price:(price *. 1.5) ~size:1. ~side:Buy;
+    Footprint.record fp b tape;
+    Footprint.tick fp
+  in
+  assert (tick ~tick:0.25 [0.; 1000.] 5000. = 0.25);
+  assert (tick [6.; 6.5] 100. = 0.5);
+  let still = tick [0.] 100. in
+  assert (still >= 0.001 && still <= 0.002);
+  (* 200 rows of history, all but one of them flat, at a high price *)
+  assert (tick (List.init 200 (fun i -> if i = 7 then 0.01 else 0.)) 1e5 >= 1.);
+  assert (tick [0.] (-100.) = still && tick [0.] 0. = 1.)
+
 (* Replay the list of snapshots into a new book at each step. Independently
    count the largest number of lots by physical bar and price. *)
+let naive_brightest book ~k ~j0 ~j1 =
+  let a, z = Book.entries book k in
+  let column j =
+    let sizes = List.filter (( < ) 0) (List.map Char.code (List.of_seq (Bytes.to_seq (Book.column book ~k ~j)))) in
+    match List.sort (fun a b -> Int.compare b a) sizes with
+    | [] -> 0
+    | largest :: _ as sizes ->
+        let n = List.length sizes in
+        Int.min largest (Int.max (List.nth sizes (n / 100)) (List.nth sizes (n / 2) + 12))
+  in
+  let j0 = Int.max a j0 and j1 = Int.min (z - 1) j1 in
+  List.fold_left Int.max 0 (List.init (Int.max 0 (j1 - j0 + 1)) (fun d -> column (j0 + d)))
+
 let book_frames () =
   let b = Bars.create () and d = Depth.create () and rng = Random.State.make [|781|] in
   let create () = Book.create ~tick:0.25 ~row0:(-8) ~rows:16 b in
@@ -272,7 +310,9 @@ let book_frames () =
     done;
     for k = 0 to 6 do
       let a,z = Book.entries book k in
-      for j = a to z - 1 do assert (Book.column fresh ~k ~j = Book.column book ~k ~j) done
+      for j = a to z - 1 do assert (Book.column fresh ~k ~j = Book.column book ~k ~j) done;
+      let j0 = a - 1 + Random.State.int rng 5 and j1 = z - Random.State.int rng 3 in
+      assert (Book.brightest book ~k ~j0 ~j1 = naive_brightest book ~k ~j0 ~j1)
     done
   done
 
@@ -289,12 +329,40 @@ let () =
   invalid (fun () -> Book.record_rows t [|1;min_int|]);
   assert (Book.latest t 0 = 0 && Book.latest t 1 = -2);
   for i = 1 to Book.cap do append b (float_of_int i) 0. done;
-  assert (Book.first t = 1 && Book.peak t ~k:3 ~j0:0 ~j1:0 = 0);
+  assert (Book.first t = 1 && Book.brightest t ~k:3 ~j0:0 ~j1:0 = 0);
   for i = Book.cap + 1 to Book.cap + 3 do
     append b (float_of_int i) 0.;
     Book.record_rows t [|0; 1|];
     assert (Book.depth t i 0 = 0 && Book.depth t i 1 = 1)
   done
+
+(* What the brightest colour stands for, in columns of 1,000 prices. *)
+let () =
+  let b = Bars.create () in
+  let t = Book.create ~tick:1. ~row0:0 ~rows:1000 b and time = ref 0. in
+  let brightest lots =
+    append b !time 0.;
+    time := !time +. 1.;
+    Book.record_rows t (Array.init 1000 lots);
+    let j = Bars.length b - 1 in
+    let bright = Book.brightest t ~k:0 ~j0:j ~j1:j in
+    assert (bright = naive_brightest t ~k:0 ~j0:j ~j1:j);
+    bright
+  in
+  let byte lots = 1 + int_of_float (4. *. Float.log2 (float_of_int lots)) in
+  assert (brightest (fun _ -> 0) = 0);
+  assert (brightest (fun _ -> 5) = byte 5);
+  (* ten huge orders among sizes that double every 100 prices *)
+  assert (brightest (fun r -> if r mod 100 = 50 then 1_000_000 else 1 lsl (r / 100)) = byte 512);
+  (* a lone wall in an even book keeps the rest dark *)
+  assert (brightest (fun r -> if r = 500 then 400 else 8) = byte 64);
+  assert (brightest (fun r -> if r = 500 then 20 else 8) = byte 20);
+  (* more orders in the same bar replace the answer *)
+  Book.record_rows t (Array.make 1000 4096);
+  let j = Bars.length b - 1 in
+  assert (Book.brightest t ~k:0 ~j0:j ~j1:j = byte 4096);
+  (* the group of all these bars still has the huge orders *)
+  assert (Book.brightest t ~k:9 ~j0:0 ~j1:0 = byte (8 * 4096))
 
 let () =
   let bars = Gen.bars 300 and j = ref 0 in
@@ -309,6 +377,7 @@ let () =
       incr j
     done;
     assert (!hi = Bars.high bars i && !lo = Bars.low bars i && !volume = Bars.volume bars i);
-    assert (Trades.price tape (!j - 1) = Bars.close bars i)
+    assert (Trades.price tape (!j - 1) = Bars.close bars i);
+    assert (Trades.size tape (!j - 1) > 0. && Trades.size tape (!j - 1) < 0.1 *. Bars.volume bars i)
   done;
   assert (!j = Trades.length tape)
