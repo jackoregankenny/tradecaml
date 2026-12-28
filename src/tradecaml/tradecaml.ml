@@ -35,6 +35,7 @@ module Lob = Lob
 module Hindsight = Hindsight
 module Slice = Slice
 module Profit = Profit
+module Still = Still
 module Blind = Blind
 module Working = Working
 module Pure = Pure

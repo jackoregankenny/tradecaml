@@ -20,6 +20,7 @@ type gap = #{ low : float#; high : float# }
 
 type t = {
   back : A.t;
+  expected : float#;
   ties : int array;
   mutable length : int;
   mutable live : A.t;
@@ -61,8 +62,14 @@ let create a =
   Array.sort (fun i j ->
       let c = Float.compare (A.get a i) (A.get a j) in
       if c = 0 then Int.compare (coin i) (coin j) else c) rows;
+  let back = A.init m (fun i -> A.get a rows.(i)) in
+  (* Divide first, or a few huge results could overflow the sum. Rounding
+     mustn't push the average past the smallest or largest result either. *)
+  let average = A.fold_left (fun sum x -> sum +. x /. float m) 0. a in
+  let expected = Float.max (A.get back 0) (Float.min (A.get back (m - 1)) average) in
   let empty = A.create 0 in
-  { back = A.init m (fun i -> A.get a rows.(i)); ties = Array.map coin rows;
+  { back; expected = unbox expected;
+    ties = Array.map coin rows;
     length = 0; live = empty; order = [||]; scratch = [||]; ranks = [||];
     chances = empty; lows = empty; highs = empty;
     money = A.make 16 (0.5 /. 16.); runs = A.make 16 1.; powers = Array.make 16 0;
@@ -71,6 +78,7 @@ let create a =
     grid = A.make (last + 1) 0.; bets = A.make ((last + 1) * 16) (1. /. 16.);
     better = A.create (last + 1); worse = A.create (last + 1); replayed = 0 }
 
+let expected t = t.expected
 let length t = t.length
 
 let grow t i =

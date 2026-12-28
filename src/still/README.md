@@ -54,8 +54,9 @@ let () =
   interval should hold that amount every time you look. A wide interval, even
   one open to infinity, means it’s too early to say.
 
-`length` counts the live days. For any one of them, `result`, `chance_at` and `gap_at`
-give you the result and the answers you had that day.
+`expected` is the average day in the backtest. If the whole `gap` is below `-expected`,
+your strategy is losing money. `length` counts the live days. For any one of them,
+`result`, `chance_at` and `gap_at` give you the result and the answers you had that day.
 
 ## What makes the daily check fair?
 
@@ -96,8 +97,8 @@ The ideas come from Ville’s inequality (1939), Vovk’s conformal test marting
   the average log growth per day to allow for that. We fitted 3.7 by comparing
   estimates with middle waiting times in simulated bell-shaped results, using
   250 to 2,000 backtest days and falls of 0.1 to 1 standard deviation. That’s a
-  tenth to one times the usual size of the daily swings. `max_int` means the
-  estimate never gets there or is too large to count.
+  tenth to one times the usual size of the daily swings. `max_int` means you
+  may never know: the fall is too small to see against a backtest that short.
 
 ## Speed
 

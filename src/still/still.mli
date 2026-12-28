@@ -31,6 +31,10 @@ val add : t -> float -> unit [@@zero_alloc]
     O(m + n) space in all.
     @raise Invalid_argument without changing anything for a non-finite result or a full history. *)
 
+val expected : t -> float# [@@zero_alloc]
+(** The average backtest result: what to expect of each live one if
+    nothing changed. O(1). *)
+
 val length : t -> int
 (** Number of live results. O(1). *)
 
@@ -68,6 +72,6 @@ val gap_at : t -> int -> gap [@@zero_alloc]
 val wait : t -> worse:float -> int
 (** Rough guide to the number of live results needed to reach 0.05
     half the time if each result is lower by [worse] from day one.
-    Uses only the backtest. [max_int] if the estimated growth is too
-    small to get there or the estimate exceeds [max_int]. O(m).
+    Uses only the backtest. [max_int] means maybe never: a fall that
+    small is lost among the ups and downs of a backtest that short. O(m).
     @raise Invalid_argument unless [worse] is positive and finite. *)
