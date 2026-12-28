@@ -1,135 +1,217 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `web` · `tradecaml-web`
+# `tradecaml-web`: charts, ladders, tables and a command bar
 
-The browser layer: canvases, WebGPU and input. js_of_ocaml only.
+Fast pieces for a trading screen in the browser. Each one fills a box on your page. You
+give it data, and tell it when the data changes.
 
-| Module | What it is |
+- [A chart](#a-chart)
+- [A price ladder](#a-price-ladder)
+- [A live table](#a-live-table)
+- [A command bar](#a-command-bar)
+- [A tiny line chart](#a-tiny-line-chart)
+- [A map of past orders](#a-map-of-past-orders)
+- [Make your own](#make-your-own)
+
+## Add it to your project
+
+1. [Install tradecaml](../../docs/building.md#install).
+2. Name it in your `dune` file:
+
+   ```lisp
+   (executable
+    (name page)
+    (modes js)
+    (libraries tradecaml tradecaml-web))
+   ```
+
+3. Put a box for each piece on your page, and give the box a size:
+
+   ```html
+   <div id="chart" style="height: 500px"></div>
+   <script src="page.bc.js"></script>
+   ```
+
+4. Start your code with these lines. `place` finds a box by its name.
+
+   ```ocaml
+   open Tradecaml
+   open Tradecaml_web
+
+   let place id = Jsx.meth Jsx.document "getElementById" [| Jsx.str id |]
+   ```
+
+The code below comes from [one small page](../../examples/page/page.ml) with everything
+on it. To see it, run `scripts/build.sh @demo` and open
+`_build/default/examples/page/page.html`. For a bigger one, see
+[the trading terminal](../../demo/terminal.ml).
+
+## A chart
+
+```ocaml
+let bars = Gen.bars 5_000
+let chart = Chart.create_candles ~parent:(place "chart") ~name:"TEST" bars
+let average = Chart.add_indicator chart (Sma 20)
+let trade price = Chart.tick chart ~price ~volume:5.
+```
+
+`Gen.bars` makes up prices to try things with. For your own, use `Bars.of_arrays`. Call
+`Chart.tick` for each new trade and `Chart.append_bar` to start the next candle.
+
+- [Kinds of chart](../../docs/chart-types.md), with pictures
+- [Indicators, drawing tools, live data and your own trades on the chart](../../docs/api.md)
+- [Every function](chart.mli)
+
+It draws with the graphics card (WebGPU) if the browser can, and with ordinary canvas if
+not. When nothing changes, it does nothing.
+
+## A price ladder
+
+Every price in a column, with the buyers on the left and the sellers on the right.
+
+```ocaml
+let book = Depth.create ()
+let ladder = Ladder.create book
+let ladder_view = Ladder_view.create ~parent:(place "ladder") ladder
+
+let quote side price size =
+  Depth.set book ~side ~price ~size;
+  Ladder_view.changed ladder_view
+```
+
+Prices are whole numbers of ticks. A tick is the smallest step the price can move. You can
+also show your own orders and how much has traded at each price.
+
+| To do this | Do this |
 |---|---|
-| [`Chart`](chart.mli) | The public widget: data, styles, indicators, drawings, feeds and input. It keeps a source model and a displayed model, which hold bricks for price-only styles. |
-| [`Spark`](spark.mli) | A minimal sparkline: a series through `Lod` into any rect of a canvas (a table cell), or as a widget of its own. The smallest widget on the plumbing below, and the pattern to copy. |
-| [`Ladder_view`](ladder_view.mli) | Canvas depth ladder over [`Ui.Ladder`](../ui/ladder.mli), with optional cumulative and traded lots. |
-| [`Hindsight_view`](hindsight_view.mli) | Time and price map of hypothetical fills and waits over [`Ui.Fill_map`](../ui/fill_map.mli). |
-| [`Table_view`](table_view.mli) | Virtual Canvas table over [`Datatable`](../table/datatable.mli), for a watchlist or a following tape. |
-| [`Palette_view`](palette_view.mli) | DOM combobox and listbox over [`Command`](../keys/command.mli), with fuzzy titles, shortcuts and argument completion. |
-| [`Frame`](frame.mli) | On-demand `requestAnimationFrame`: one loop for the page, each widget queued at most once. It runs the widget's drivers and hands its draw the dirty bits. |
-| [`Surface`](surface.mli) | A widget's root element and stacked canvases, sized in device pixels, following resizes and the device pixel ratio. |
-| [`Paint`](paint.mli) | The theme as ready JS values (colours, fonts, alignments), built once per theme or DPR change. |
-| [`Pointer`](pointer.mli) | Pointer position and hover, flick inertia, wheel deltas and keydowns. The drags themselves stay with each widget. |
-| [`Pane`](pane.mli) | A band of a plot with its own y scale, ticks and labels; stacking by weight, separators, grid. |
-| [`Canvas`](canvas.mli) | Canvas 2D for widgets: thin bindings, clipped polylines and areas, a text-width cache. |
-| [`Jsx`](jsx.mli) | A minimal FFI on js_of_ocaml runtime primitives. The `Js_of_ocaml` library isn't linked, which saves its Printf-heavy exception printers. |
-| `Gpu` | WebGPU: instanced quads for rectangles, analytic capsule lines, a fragment-shader heatmap over a texture ring. One device and one set of pipelines per page; a context and buffers per canvas. A lost device is requested again. |
-| `C2d` | The chart's Canvas 2D series renderer, drawing what `Gpu` draws: lines, rectangle batches, bubbles, heatmap. |
-| `Chart_paint` | The chart's colours beyond `Paint`: rectangle kinds, baseline and band fills, footprint tints, dashes. |
-| `Footprint_view`, `Bricks_view` | Footprint bars, and Kagi and point & figure, drawn in Canvas 2D on the chart's background for both renderers. |
+| Move up or down | Scroll |
+| Go back to the current price | Double-click a price, or press Home |
+| Pick a price | Click it, or use the arrow keys and Enter |
 
-## Market widgets
+Picking a price calls your `on_click` function. It never sends an order by itself.
+[Every function](ladder_view.mli).
 
-Link `tradecaml-web` and open `Tradecaml_web`. Give each canvas a sized
-parent. Mount a single palette, typically under the document body. See
-[terminal.ml](../../demo/terminal.ml) and [terminal.html](../../demo/terminal.html)
-in the `@demo` build. Use `?theme=light` or `?theme=dark`. The time readout
-is the mean interval between animation frames, including missed frames.
+## A live table
 
-- **Depth.** The view fits the row count to the surface. Keep updating the
-  book, traded volume and own orders, then call `Ladder_view.changed`.
-  Wheel to scroll, double-click price or press Home to centre. Arrows
-  choose a row and side, Enter or a click on a wing reports the displayed
-  low tick. Bids are left of price, asks right. The callback alone decides
-  what to do with a click. No order is sent.
-- **Table.** Call `Table_view.changed` after edits to the data, layout or
-  selection. Click headers to sort, Shift-click to add a key, drag a
-  divider to resize or a header to move within its pin group. Widths are
-  multiples of 8 CSS px. Scroll horizontally with a trackpad or Shift-wheel.
-  Left/right enter and traverse the header, Enter sorts, Alt-left/right
-  resizes and Alt-Shift-left/right moves. Up/down, Home, End and Page keys
-  select rows. Click a group or press Enter on it to toggle. The sticky
-  totals line uses the model's aggregates. Vertical scrolling stops
-  follow. Use `Table_view.set_follow` to resume, for either source order.
-  Selection is whole-row, and pinning controls display order only.
-- **Commands.** Cmd-K or Ctrl-K opens the palette. Type part of a title
-  or a command line. Use arrows to choose, Tab to complete, Enter to
-  execute and Escape to close. Attach a keymap to the registry to show
-  active shortcuts. Dispatch those shortcuts in the host, as in the demo.
-  A parse error keeps the palette open. Labels are inserted as text.
+For watchlists, orders and trades. It only draws the rows you can see, so 100,000 of them
+are fine. First say what the columns are, then add rows:
 
-The canvases use a monospaced font for tabular figures and colours from
-`Paint`. [Grid](../ui/grid.mli) gives drawing and picking the same rounded
-boundaries. Each screen slot remembers its entry, version and decorations.
-The ladder also watches the bar maximum. The table reads one window, treats
-regrouped headers as new entries and compares formatted text for optional
-300 ms flashes. A flash repaints on arrival and expiry, with no intermediate
-canvas work. `cell_colour` should depend on the entry and paint, returning
-a prepared JS colour. Renderers cache formatted labels, but changed
-numbers, `Datatable.cell_text`, ellipsis candidates and JS string conversion
-can allocate. Layout and view snapshots allocate per update. The table
-renders schema values as text, including Bar, Spark and Custom columns.
+```ocaml
+open Table
 
-[Node tests](../../test/web/recording.cjs) record the actual draw calls
-and exercise input, palette semantics and teardown. No widget is exported
-by the chart JavaScript API.
+let rows = Source.log ~nums:2 ~texts:1 ()
 
-## Hindsight
+let table =
+  Datatable.create
+    Schema.[| column ~width:10 "Symbol" Text (Str 0);
+              column ~width:10 "Last" (Number { decimals = 2 }) (Num 0);
+              column ~width:10 "Change" (Change { decimals = 2 }) (Num 1) |]
+    rows
 
-[The demo](../../demo/hindsight.html) runs a seeded [Lob market](../../demo/hindsight_market.ml)
-through Hindsight, preloading 30 simulated minutes in batches before
-switching to live updates. Open the `@demo` build with `?theme=light`
-for a white background. See [hindsight.ml](../../demo/hindsight.ml) for
-the controls and the two time-weighted tables. Both use a two-minute
-sample ending far enough back for 30 seconds of patience plus the full
-horizon. The sample follows the simulation clock independently of zoom.
+let table_view = Table_view.create ~parent:(place "table") ~flash:true table
 
-Mount `Hindsight_view.create ~parent map` and call `Hindsight_view.changed`
-after appending events or changing the horizon. Each column samples one
-placement time, each row a price tick. A mid at the horizon better than the
-fill price tints the background green, a worse one red. Blue means filled with no mid at the horizon, as
-yet or because a side was missing, and blank means no observed fill or no mid
-at placement. Wait mode shades longer
-waits more strongly on a log scale. These moves ignore fees, size and
-market impact.
+let last_price row price =
+  Datatable.set_num table ~row ~col:1 (Float_u.of_float price);
+  Table_view.changed table_view
+```
 
-The view scales one ImageData pixel per sample without smoothing, then
-draws the bid and ask, sampled at the same times. A narrow spike can
-fall between columns. Hover to trace an order to its fill and the mid
-thereafter. Click to pin, click again or Escape to release. This uses a
-separate canvas, so moving the pointer costs no new raster. Wheel or
-+/− zooms time, dragging or arrows pan, double-click or Home restores
-the latest 30 minutes. Enter pins an order without a pointer, arrows then
-move it, and a status element describes it for screen readers. Vertical panning disables automatic price fitting
-until reset. The display caps the price window at 512 ticks.
+`Num 0` is the first number in each row and `Str 0` is the first piece of text.
+`~flash:true` lights up a cell when it changes.
 
-## A widget's lifecycle
+| To do this | Do this |
+|---|---|
+| Sort | Click a heading. Shift-click another to sort by both |
+| Resize a column | Drag the line beside its heading |
+| Move a column | Drag its heading |
+| Pick a row | Click it, or use the arrow keys |
+| Open or close a group | Click it, or press Enter |
+| Use the headings from the keyboard | Left and Right to move, Enter to sort, Alt with an arrow to resize, Alt and Shift with an arrow to move the column |
 
-[`spark.ml`](spark.ml) does each step in a few lines; [`chart.ml`](chart.ml) does the same with three layers.
+Set `~follow:true` to stay at the newest row, as a list of trades should. Scrolling stops
+it, and `Table_view.set_follow` starts it again. [Every function](table_view.mli), and
+[filters, groups and totals](../table/README.md).
 
-1. **Create.** `Surface.create ~parent n` for the root and `n` canvases, a
-   `Canvas.get` context per layer, `Frame.create` with `Frame.set_draw`,
-   and `Paint.make`. Register `Surface.on_resize` with the widget's
-   `layout`, and call `layout` once.
-2. **Layout.** `Surface.layout` sizes every layer to the root in device
-   pixels; when it returns `true` the pixel ratio changed, so rebuild
-   `Paint` (fonts and dashes are scaled by it). Then invalidate every
-   layer.
-3. **Change.** Anything that changes what is shown calls
-   `Frame.invalidate` with the bits of the layers it touches (or
-   `Frame.mark` several, then one `Frame.request`). Nothing draws outside
-   a frame.
-4. **Draw.** `draw ts dirty` repaints the layers whose bit is set, across
-   `Surface.px_width` by `px_height`. Frame has already run the drivers
-   (`Frame.add_driver`, for scripted animation) and cleared the bits.
-   Return `true` only while the widget animates by itself, as with
-   inertia after a flick.
-5. **Destroy.** The widget cancels its own frames: `Frame.cancel` drops a
-   queued frame, its drivers and later requests. Then free GPU resources
-   and anything still on its way (the chart's WebGPU device may arrive
-   after destroy), and `Surface.destroy` disconnects the observer and
-   takes the root off the page.
+## A command bar
 
-## OxCaml here
+Press Cmd-K or Ctrl-K, type part of a name, press Enter.
 
-- OxCaml compiled to JavaScript: the unboxed and kind-annotated engine code runs unchanged under js_of_ocaml 6.3+ox.
+```ocaml
+let commands = Command.create ()
 
-## Interview topics it exercises
+let () =
+  Command.register commands
+    (Command.make "fit" ~title:"Show every bar" (fun _ -> Chart.fit chart))
 
-GPU instancing and shaders; layered redraw (background, series and overlay canvases); FFI design that keeps a bundle at 72 KB gzip.
+let palette = Palette_view.create ~parent:(Jsx.get Jsx.document "body") commands
+```
+
+Commands can take words after them, such as a symbol, and Tab finishes the word for you.
+Make one command bar for the whole page. It shows your keyboard shortcuts but doesn’t
+listen for them. [The terminal](../../demo/terminal.ml) shows how to do that.
+[Every function](palette_view.mli), and [more on commands and shortcuts](../keys/README.md).
+
+## A tiny line chart
+
+```ocaml
+let line = Spark.create ~parent:(place "spark") series in
+Series.append series x y;
+Spark.changed line
+```
+
+A line and a dot on the last value, with nothing else. `Spark.draw` puts the same thing in
+a table cell. [Every function](spark.mli).
+
+## A map of past orders
+
+Time runs left to right and price runs up. Every point is an order you could have placed
+there and then. Green means that a while after it traded, the price had moved its way.
+Red means it hadn’t. Blank means it never traded.
+
+```ocaml
+let view = Hindsight_view.create ~parent:(place "map") map in
+Ui.Fill_map.set_horizon map 60.;     (* look a minute past each trade *)
+Hindsight_view.changed view
+```
+
+| To do this | Do this |
+|---|---|
+| Zoom in and out of time | Scroll, or press + and − |
+| Move about | Drag, or use the arrow keys |
+| See one order’s life | Point at it. Click to keep it there, Escape to let go |
+| Go back to the last 30 minutes | Double-click, or press Home |
+
+It leaves out fees, the size of your order, and how others would have reacted to it.
+[Try it](https://jackoregankenny.github.io/tradecaml/hindsight.html), read
+[the demo](../../demo/hindsight.ml), or see [every function](hindsight_view.mli) and
+[where the answers come from](../hindsight/README.md).
+
+## Make your own
+
+The pieces above are built from smaller ones, and you can use those too. Start by copying
+[`spark.ml`](spark.ml), the shortest.
+
+| Name | What it does |
+|---|---|
+| [`Surface`](surface.mli) | Makes the box and its layers, and keeps them the right size and sharp |
+| [`Frame`](frame.mli) | Redraws at most once per screen refresh, and only if something changed |
+| [`Paint`](paint.mli) | Colours and fonts, in light and dark |
+| [`Pointer`](pointer.mli) | Mouse, touch, scrolling and keys |
+| [`Pane`](pane.mli) | A strip of a chart with its own scale and labels |
+| [`Canvas`](canvas.mli) | Drawing lines, areas and text |
+| [`Jsx`](jsx.mli) | Calling JavaScript from OCaml |
+
+Every piece lives the same way:
+
+1. **Create.** Make a `Surface`, a `Frame` and a `Paint`. Tell the surface what to do when
+   its size changes.
+2. **Lay out.** When the size changes, work out where things go. If `Surface.layout` says
+   the screen’s sharpness changed, make a new `Paint`. Then ask for everything to be drawn.
+3. **Change.** When something changes, call `Frame.invalidate` and say which layers need
+   drawing again. Don’t draw yet.
+4. **Draw.** The frame calls you once, just before the screen refreshes. Draw the layers it
+   names. Return `true` only if you want to be called again straight away, to animate.
+5. **Destroy.** Cancel the frame, free anything on the graphics card, and remove the
+   surface.
+
+[Tests](../../test/web/recording.cjs) record what each piece draws, press its keys and check
+that it cleans up after itself.

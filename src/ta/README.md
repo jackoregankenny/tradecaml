@@ -1,27 +1,37 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `ta` · `tradecaml.ta`
+# `ta`: indicators, and the parts to make your own
 
-Technical indicators, computed incrementally.
+Moving averages, Bollinger bands, RSI, MACD and VWAP, worked out the way TradingView does.
+When a price changes, only that bar is worked out again, however long the chart.
 
-| Module | What it is |
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.ta` to
+`libraries` in your `dune` file.
+
+To put one on a chart, use `Chart.add_indicator chart (Rsi 14)`
+([how](../../docs/api.md)). To use the parts on their own, from
+[an example you can run](../../examples/bars_example.ml):
+
+```ocaml
+(* The average of the last three closes. *)
+Kernel.sma ~src:closes ~dst:average ~first:0 ~p:3 ~from:0 ~n:5;
+assert (Column.get average 4 = 4.);
+(* The last price changed, so start from there. *)
+Column.set closes 4 8.;
+Kernel.sma ~src:closes ~dst:average ~first:0 ~p:3 ~from:4 ~n:5;
+assert (Column.get average 4 = 5.)
+```
+
+| Name | What it is |
 |---|---|
-| [`Kernel`](kernel.mli) | The cores: `sma`, `ema`, `rma`, `wma`, `stdev`, `highest`, `lowest`, `change`, `true_range` and `cumsum` over float columns. Each is incremental (an O(p) warm start, then O(1) a bar) and `[@zero_alloc]`. |
-| [`Indicator`](indicator.mli) | SMA, EMA, Bollinger, RSI (Wilder), MACD and daily VWAP, with TradingView's definitions, plus `Custom` studies built from kernels. Each output is a bar-indexed `Series`, recomputed from the first bar that changed. |
+| [`Indicator`](indicator.mli) | The six ready-made ones, and `Custom` for yours |
+| [`Kernel`](kernel.mli) | The parts: four kinds of moving average, spread around the average, highest and lowest of the last few bars, change, true range (how far a bar moved, gaps included) and running totals |
 
-## Scope
+## Make your own
 
-Most named indicators are variations on a few cores:
-- weighted averages
-- smoothed change
-- centre ± dispersion
-- rolling extremes
-- smoothed true range
-- volume- or sign-weighted sums
-
-`Kernel` ships those cores, and `Indicator.Custom` turns a few kernel
-calls into a study with everything the built-ins get: incremental ticks,
-history in front, panes, legends and autoscaling. ATR, for example:
+Most of the hundreds of indicators out there are a small twist on these few parts. So we
+ship the parts and let you do the twist. This is ATR, the usual measure of how much a price
+moves:
 
 ```ocaml
 let atr p = Indicator.Custom {
@@ -33,17 +43,7 @@ let atr p = Indicator.Custom {
     Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n) }
 ```
 
-The tests build ATR, Stochastic %K, WMA and OBV this way and check them
-against from-scratch definitions. New named indicators aren't planned:
-the six built-ins stay for TradingView compatibility. See
-[scope](../../docs/scope.md).
-
-## OxCaml here
-
-- Every kernel, `recompute` and `advance` are `[@zero_alloc]`; helpers return `float#` so nothing is boxed. A live tick costs one step per output.
-- `stdev` slides Welford's update (mean and M2) instead of re-summing the window, which made Bollinger bands 1.8× faster over 1M bars (52 → 29 ms, native).
-- A custom study's `compute` is user code, so it's called through one `[@zero_alloc assume]` function kept out of line: the built-in path stays checked. `Indicator.t` is `value mod non_float` rather than `mutable_data` because a custom spec holds a function.
-
-## Interview topics it exercises
-
-Streaming and online algorithms (rolling windows, exponential smoothing, Wilder's RSI, sliding variance, rolling extremes in amortised O(1)); incremental recomputation after edits and backfills.
+It gets everything the ready-made ones have: live prices, older bars added in front, its own
+strip under the chart and a label. The tests build ATR, Stochastic, a weighted average and
+OBV this way, and check them against the plain textbook sums.
+[Why we don’t add more by name](../../docs/scope.md).

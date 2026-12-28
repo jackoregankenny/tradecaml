@@ -1,0 +1,17 @@
+; The smallest page with a chart, a depth ladder, a live table and a command
+; bar. Build it with `scripts/build.sh @demo`, then open
+; _build/default/examples/page/page.html.
+(executable
+ (name page)
+ (modes js)
+ (libraries tradecaml tradecaml-web))
+
+(rule
+ (alias demo)
+ (deps page.html page.bc.js)
+ (action (progn)))
+
+(rule
+ (alias js)
+ (deps page.html page.bc.js)
+ (action (progn)))
