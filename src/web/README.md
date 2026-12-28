@@ -172,7 +172,7 @@ those trades.
 let view = Slice_view.create charts in
 Slice_view.mount view ~parent:(place "time") ~title:"Time of day" ~chart:0 hours;
 Slice_view.mount view ~parent:(place "wait") ~title:"Seconds waited" ~chart:1 waits;
-Slice_view.set_on_select view (fun () -> show (Charts.kept charts))
+Slice_view.set_on_select view (fun () -> show (Slice.Charts.kept charts))
 ```
 
 Each chart goes in its own box, so you decide the layout. The bars show the average result.

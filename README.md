@@ -182,8 +182,9 @@ side, and they lose money whatever the time of day.
 Look for long enough and you will always find something that seems to lose. So the page also
 runs the same search on mixed-up results, and tells you how often luck does as well as you
 did. [Try it](https://jackoregankenny.github.io/tradecaml/slice.html), then press “Scramble
-the results” and see what you can find in pure noise. It is made with
-[`Slice_view`](src/web/README.md#linked-charts-of-your-trades) and
+the results”. That gives every trade another one’s result. See what you can still find.
+
+It is made with [`Slice_view`](src/web/README.md#linked-charts-of-your-trades) and
 [`slice`](src/slice/README.md).
 
 ## Backtests that can’t cheat
