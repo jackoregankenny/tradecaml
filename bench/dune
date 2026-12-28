@@ -92,3 +92,10 @@
  (modes native)
  (ocamlopt_flags (:standard -O3 -inline 200))
  (libraries tradecaml.working unix))
+
+(executable
+ (name bench_fix)
+ (modules bench_fix)
+ (modes native)
+ (ocamlopt_flags (:standard -O3 -inline 200))
+ (libraries tradecaml.fix unix))

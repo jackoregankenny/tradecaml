@@ -1,4 +1,4 @@
-@@ portable
+@@ stateless portable
 
 (** Civil dates in the proleptic Gregorian calendar, as day numbers.
 

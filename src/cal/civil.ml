@@ -4,7 +4,7 @@
    supported day number. The era arithmetic floors, so
    negative years and days work without special cases. *)
 
-module Fu = Stdlib_upstream_compatible.Float_u
+open Pure
 
 let[@inline] check_month y m =
   if y < -5_000_000 || y > 5_000_000 || m < 1 || m > 12 then invalid_arg "Civil: year or month out of range"
@@ -77,11 +77,11 @@ let[@zero_alloc] nth_weekday y m n wd =
   end
 
 let seconds_per_day = 86400.
-let[@zero_alloc] time_of_day d = check d; Fu.of_float (float_of_int d *. seconds_per_day)
+let[@zero_alloc] time_of_day d = check d; Float_u.of_float (float_of_int d *. seconds_per_day)
 
 let[@zero_alloc] day_of_time t =
-  let t = Fu.to_float t in
+  let t = Float_u.to_float t in
   let d = Float.floor (t /. seconds_per_day) in
-  if not (d >= float_of_int first && d <= float_of_int last) then invalid_arg "Civil.day_of_time: out of range";
+  if not Float.(d >= of_int first && d <= of_int last) then invalid_arg "Civil.day_of_time: out of range";
   (* A negative subnormal can divide to -0. *)
-  if d = 0. && t < 0. then -1 else int_of_float d
+  if Float.(d = 0. && t < 0.) then -1 else int_of_float d
