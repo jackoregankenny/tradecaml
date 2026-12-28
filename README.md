@@ -52,6 +52,9 @@ your project.
   Press Cmd-K, type a few letters, press Enter.
 - **Tiny line charts**, called [`Spark`](src/web/README.md#a-tiny-line-chart). Small enough
   for a table cell.
+- **Linked charts that show where a strategy loses money**, called
+  [`Slice_view`](src/web/README.md#linked-charts-of-your-trades). Pick some trades in one
+  chart, and the others follow.
 - **A map of every order you could have placed**, called
   [`Hindsight_view`](src/web/README.md#a-map-of-past-orders).
 
@@ -77,6 +80,8 @@ your project.
   order placed on Nasdaq in a day, in every stock.
 - **A report card for your trades**, called [`micro`](src/micro/README.md). What the price
   did after each one, who was pushing the market, and the day’s average price.
+- **A check on your luck**, called [`slice`](src/slice/README.md). Find the trades that lose
+  money, then see how often luck alone would look as bad.
 - **Indicators**, called [`ta`](src/ta/README.md). Moving averages, RSI, MACD, Bollinger
   bands, and the parts to make your own.
 - **Trading hours**, called [`cal`](src/cal/README.md). When exchanges open and close, with
@@ -158,6 +163,28 @@ that ten seconds after it traded, the price had moved its way. Red means it hadn
 to follow its life. The answers come from [`hindsight`](src/hindsight/README.md). On a real
 Nasdaq day we checked 120,000 random orders one message at a time, and
 [every answer matched](src/hindsight/README.md#on-real-orders).
+
+## Where does it lose money?
+
+<p align="center">
+  <a href="https://jackoregankenny.github.io/tradecaml/slice.html">
+    <picture>
+      <source media="(prefers-color-scheme: light)" srcset="docs/img/slice-light.png">
+      <img src="docs/img/slice-dark.png" alt="Six linked charts of 60,605 simulated trades. Trades made when few orders were waiting on our side are picked in the first chart. They lost 2.27 ticks each on average, and the other five charts show only those trades" width="100%">
+    </picture>
+  </a>
+</p>
+
+Each chart shows the same 60,000 made-up trades in a different way. Drag across one, and the
+others follow at once. Here we picked the trades made when few orders were waiting on our
+side, and they lose money whatever the time of day.
+
+Look for long enough and you will always find something that seems to lose. So the page also
+runs the same search on mixed-up results, and tells you how often luck does as well as you
+did. [Try it](https://jackoregankenny.github.io/tradecaml/slice.html), then press “Scramble
+the results” and see what you can find in pure noise. It is made with
+[`Slice_view`](src/web/README.md#linked-charts-of-your-trades) and
+[`slice`](src/slice/README.md).
 
 ## Backtests that can’t cheat
 
