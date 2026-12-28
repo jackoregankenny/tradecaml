@@ -9,6 +9,7 @@ let () =
               Cases.rules version accepted;
               Cases.damage version accepted;
               Cases.timers version accepted;
+              Cases.answers version accepted;
               Cases.interface version accepted;
               Fields.read version accepted;
               Fields.write version accepted;

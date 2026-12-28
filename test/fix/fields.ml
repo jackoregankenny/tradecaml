@@ -125,7 +125,7 @@ let read ((_,v) as version) accepted =
           let n = S.expected s in
           feed s (message v n "D" []) (fun _ -> raise (M.Invalid {tag=55;reason}));
           let r = one s in
-          check_reject r n reason;
+          check_reject ~version:v r n reason;
           equal "tag" 55 (int r 371);
           equal "count" (n+1) (S.expected s)) (99 :: List.init 18 Fun.id))
 

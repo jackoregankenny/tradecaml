@@ -19,22 +19,24 @@ let bounds (m @ local) k =
 let[@zero_alloc] is (m @ local) k s =
   let i = find m k m.first in
   i >= 0 && m.fields.(i+2) - m.fields.(i+1) = length s &&
-  matches m.buf m.fields.(i+1) s (length s - 1)
+  matches m.buf m.fields.(i+1) s (length s)
 
 let string (m @ local) k = let #(a,b) = bounds m k in copy m.buf a (b-a) false
 let[@zero_alloc] char (m @ local) k =
   let #(a,b) = bounds m k in if b-a <> 1 then invalid k 6; get m.buf a
 
 let[@zero_alloc] bool (m @ local) k =
-  match char m k with 'Y' -> true | 'N' -> false | _ -> invalid k 5
+  match char m k with 'Y' -> true | 'N' -> false | _ -> invalid k 6
 
 let digit buf k i =
   let d = code (get buf i) - 48 in if d < 0 || d > 9 then invalid k 6; d
 
+(* Build the number up below 0, where there is room for min_int. *)
 let append k n d =
   if n < min_int / 10 || n * 10 < min_int + d then invalid k 5;
   n * 10 - d
 
+(* A number with up to [p] digits after a point, times 10^[p]. No point if [p] < 0. *)
 let decimal (m @ local) k p =
   let #(a,b) = bounds m k in
   let neg = get m.buf a = '-' in
@@ -53,7 +55,7 @@ let decimal (m @ local) k p =
   if neg then !n else if !n = min_int then invalid k 5 else - !n
 
 let[@zero_alloc] int (m @ local) k = decimal m k (-1)
-let[@zero_alloc] scaled (m @ local) k ~places:p = places p; decimal m k p
+let[@zero_alloc] scaled (m @ local) k ~places:p = check_places p; decimal m k p
 
 let[@zero_alloc] time (m @ local) k =
   let #(a,b) = bounds m k in
@@ -76,6 +78,8 @@ let[@zero_alloc] time (m @ local) k =
      (s = min_int / billion - 1 && !ns < billion + min_int mod billion) then invalid k 5;
   s * billion + !ns
 
+(* An entry starts at each [tags.(0)], and runs on for as long as the fields are
+   in [tags]. *)
 let group (m : t @ local) k ~tags (f @ local) =
   let rec member x j = j < Array.length tags && (tags.(j) = x || member x (j+1)) in
   let i = find m k m.first in
@@ -92,6 +96,7 @@ let group (m : t @ local) k ~tags (f @ local) =
     if !seen <> count then invalid k 16
   end
 
+(* From the start of the first field, whose value [fields] points at. *)
 let to_string (m : t @ local) =
   let a = ref m.fields.(m.first+1) in
   while !a > 0 && get m.buf (!a-1) <> '\001' do decr a done;
