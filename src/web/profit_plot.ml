@@ -1,4 +1,5 @@
 open Tradecaml
+open Plot_dom
 module Curve = Profit.Curve
 module C = Canvas
 
@@ -31,17 +32,6 @@ type t = {
   mutable highs : float array;
   mutable points : Float.Array.t;
 }
-
-let styles el = List.iter (fun (k,v) -> Jsx.style el k v)
-let attr el k s = ignore (Jsx.meth el "setAttribute" [| Jsx.str k; Jsx.str s |])
-let content el s = Jsx.set el "textContent" (Jsx.str s)
-let px n = Text.fixed 1 n ^ "px"
-let append parent tag =
-  let el = Jsx.el tag in
-  Jsx.append_child parent el; el
-
-let truncate el =
-  styles el ["whiteSpace", "nowrap"; "textOverflow", "ellipsis"; "overflow", "hidden"]
 
 let make_bar footer name =
   let row = append footer "div" in
@@ -82,9 +72,7 @@ let create surface theme curve format names =
   styles footer ["position", "absolute"; "bottom", "0"; "left", "0"; "right", "0"; "boxSizing", "border-box";
                  "overflowY", "auto"; "touchAction", "pan-y"];
   let bars = Array.map (make_bar footer) names in
-  let status = append root "div" in
-  attr status "role" "status";
-  styles status ["position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)"];
+  let status = status root in
   { surface; ctx = C.get (Surface.layer surface 0); overlay = C.get (Surface.layer surface 1);
     cache = C.measure_cache (); curve; format; header; title = titles.(0); facts; footer; bars; status; said = ""; selection = "";
     paint = Paint.make theme 1.; weight = theme.line_width; lo = 0; hi = Curve.length curve - 1;

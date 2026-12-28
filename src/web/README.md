@@ -225,6 +225,40 @@ The view follows new rows until you move back. A selection stays on the rows you
 [Try it](https://jackoregankenny.github.io/tradecaml/profit.html), read
 [the demo](../../demo/profit.ml), or see [every function](profit_view.mli).
 
+## Is it still working?
+
+Your strategy earned a tick a day in the backtest. Now it’s had a bad week.
+How much has changed? Give the view a box with a width and a height.
+
+```ocaml
+let mount ~theme ~parent backtest =
+  let history = Tradecaml.Still.create backtest in
+  let view = Still_view.create ~theme ~parent history in
+  fun profit ->
+    Tradecaml.Still.add history profit;
+    Still_view.changed view
+```
+
+Add each day’s profit. The thin line shows how much more or less you’ve earned
+per day than in the backtest. The band shows how big the gap could be, assuming
+it was the same from day one. A single big loss can pull the line down with
+hardly a dent in the band. “Backtest profit gone” marks a drop equal to the
+average profit in the backtest. The band alone can’t tell you whether the
+strategy makes money.
+
+The steps remember the strongest sign of a change so far. If nothing changes,
+the chance of ever reaching the 1 in 20 line is at most 1 in 20. The dot marks
+the first alarm. The vertical line marks the likely start of the change,
+as estimated when the evidence was strongest.
+
+Point at a day or use Left and Right to see what you knew then. Home and End
+jump to the first and last results. Escape clears the reading. Use a longer
+period, such as a week, if one day tells you about the next.
+
+[Try it](https://jackoregankenny.github.io/tradecaml/still.html), read
+[the demo](../../demo/still.ml), or see [every function](still_view.mli) and
+[what the numbers mean](../still/README.md).
+
 ## A map of past orders
 
 Time runs left to right and price runs up. Every point is an order you could have placed

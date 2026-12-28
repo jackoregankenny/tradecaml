@@ -55,6 +55,8 @@ your project.
 - **A profit curve you can question**, called
   [`Profit_view`](src/web/README.md#profit-over-time). Drag across any stretch to see its
   worst fall, how long it took to get back, and where the money went.
+- **A chart of live results against the backtest**, called
+  [`Still_view`](src/web/README.md#is-it-still-working). See how much has changed and when.
 - **Linked charts that show where a strategy loses money**, called
   [`Slice_view`](src/web/README.md#linked-charts-of-your-trades). Pick some trades in one
   chart, and the others follow.
