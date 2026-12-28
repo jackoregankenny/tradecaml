@@ -20,46 +20,53 @@
 
     Outcomes are finite. Sums are exact for whole numbers while they and the
     sums of their squares stay under 2{^53}, so count money in ticks or
-    cents. *)
+    cents.
+
+    Chart and bar numbers start at zero. Invalid indices raise
+    [Invalid_argument]. Reads cost O(1). Only growth allocates on add,
+    focus and selection changes. *)
 
 type t : mutable_data
 
 val create : bins:int array -> t
 (** [create ~bins] has a chart for each entry, [bins.(c)] bars wide, 1 to
-    255. No rows yet and nothing selected.
+    255. No rows yet and nothing selected. O(total bars).
     @raise Invalid_argument for no charts, or a width out of range. *)
 
 val charts : t -> int
 val bins : t -> chart:int -> int
 
-val add : t -> outcome:float -> int array -> unit
+val add : t -> outcome:float -> int array -> unit [@@zero_alloc]
 (** [add t ~outcome bars] adds a row in bar [bars.(c)] of chart [c], or [-1]
     if that is unknown: the row is then left out of that chart, and of the
     others while that chart has a selection. The array can be used again.
     Add rows in time order if you use {!Luck}. O(charts) amortised.
     @raise Invalid_argument, changing nothing, for an outcome that isn't
-    finite, the wrong number of bars or one out of range. *)
+    finite, the wrong number of bars, one out of range, or a full table. *)
 
 val length : t -> int
-(** Rows added. *)
+(** Rows added, up to [max_int] (2{^31} - 1 in the browser), subject to memory. *)
 
 (** {2 Selecting} *)
 
-val select : t -> chart:int -> first:int -> last:int -> unit
+val select : t -> chart:int -> first:int -> last:int -> unit [@@zero_alloc]
 (** Keep only the rows in bars [first] to [last] of this chart, both
     included. This replaces the chart's last selection and leaves the others
     alone. Moving a selection in one chart costs O(all bars), however many
-    rows there are, once {!focus} has prepared it.
+    rows there are, once {!focus} has prepared it. It adds one set of
+    bars per selected bar, at most 255 sets.
     @raise Invalid_argument unless [0 <= first <= last < bins]. *)
 
-val clear : t -> chart:int -> unit
+val clear : t -> chart:int -> unit [@@zero_alloc]
+(** Remove this selection. Same cost as {!select}. *)
+
 val first : t -> chart:int -> int
 val last : t -> chart:int -> int
 (** The chart's selection. [-1] and [-1] if it has none. *)
 
-val focus : t -> chart:int -> unit
+val focus : t -> chart:int -> unit [@@zero_alloc]
 (** Get ready for the selection in this chart to move: O(rows * charts),
-    unless it is ready already. {!select} and {!clear} do it for you, so call
+    plus clearing the tables, or O(1) if ready. {!select} and {!clear} do it for you, so call
     this when the pointer arrives and the first drag has nothing to wait
     for. *)
 
@@ -71,18 +78,18 @@ type group = #{ rows : int; total : float#; mean : float#; error : float# }
     the error of fewer than two. The error treats rows as independent, so it
     is too small for trades that overlap in time. {!Luck} doesn't. *)
 
-val bar : t -> chart:int -> int -> group
+val bar : t -> chart:int -> int -> group [@@zero_alloc]
 (** The rows in one bar that are inside every {e other} chart's selection.
     A chart's own selection doesn't empty its other bars, so you can see
     where to move it. O(1). *)
 
-val whole : t -> chart:int -> int -> group
+val whole : t -> chart:int -> int -> group [@@zero_alloc]
 (** Every row in that bar, whatever is selected. O(1). *)
 
-val kept : t -> group
+val kept : t -> group [@@zero_alloc]
 (** The rows inside every selection. O(1). *)
 
-val all : t -> group
+val all : t -> group [@@zero_alloc]
 (** Every row. O(1). *)
 
 (**/**)
