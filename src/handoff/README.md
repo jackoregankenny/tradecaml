@@ -1,0 +1,83 @@
+[← all libraries](../../README.md#libraries)
+
+# `handoff` · `tradecaml.handoff`
+
+Get numbers from one core to another without either waiting. `Ring` passes on every
+row, in order: trades to a strategy. `Latest` passes on the newest row for each key and
+says which keys changed: quotes to a screen. No locks, no allocation, and the compiler
+won't let a second core use either end. Native only: link `(libraries tradecaml.handoff)`.
+
+From [the example](../../examples/handoff_example.ml), the feed's side:
+
+```ocaml
+Latest.set q 0 (price - 1); Latest.set q 1 (price + 1);
+Latest.publish q instrument;
+while Ring.full t do Domain.cpu_relax () done;
+Ring.set t 0 instrument; Ring.set t 1 price; Ring.set t 2 3;
+Ring.push t
+```
+
+After a hundred thousand of those, this draws each instrument once:
+
+```ocaml
+let rec frame () =
+  let instrument = Latest.next q in
+  if instrument >= 0 then begin
+    let bid = Latest.get q 0 and ask = Latest.get q 1 in
+    ...
+    frame ()
+  end
+```
+
+## Which to use
+
+| | `Ring` | `Latest` |
+|---|---|---|
+| The reader gets | Every row | The newest row of each key that changed |
+| If the reader is slow | It fills up, and `full` tells the writer | It misses what was replaced in between |
+| Space | As many rows as you ask for | Three rows a key |
+| For | Trades, orders, a log | Quotes, positions, anything on a screen |
+
+A row is a fixed number of fields, each an `int` or a `float`. For something else, send
+the position of it in an array that never changes.
+
+Neither blocks, so waiting is up to you: spin with `Domain.cpu_relax` if it has to be
+fast, or look once a frame. One writer and one reader each. For two readers, make two.
+
+## What the compiler checks
+
+`Ring.t` can go to any core, and there you ask it for `Ring.writer` or `Ring.reader`.
+Those can't leave. Use one on another core and it doesn't compile:
+
+```
+Error: This value is "contended"
+```
+
+A second writer on the same ring raises, so there is never more than one of each.
+
+What the compiler can't check is that the two ends never touch the same row at once. The
+bytes they share are declared safe [by hand](mem.ml), and everything shared goes through
+that one file. So the tests check it.
+
+## How it works
+
+`Ring` is an array of rows and two counts, the rows written and the rows read. Each end
+moves only its own count, and looks at the other's only when it seems to have run out.
+
+`Latest` keeps three rows a key. The writer fills one in, the reader reads another, and
+the third lies between them. To publish, the writer swaps its own for that one in a single
+step, and to see the newest, so does the reader. Each always has a row to itself, so the
+writer never waits and the reader never sees half a row. A key goes into a `Ring` of
+changed keys only if the reader has seen all there was, so it is in there at most once.
+
+## How it's tested
+
+[The tests](../../test/handoff/README.md) compile these same two files against a pretend
+memory that can stop either side before each step. Then they run small cases in every
+order that could make a difference, 6,583 in all. In each, no word may be written while
+the other side could be using it, and what arrives must be what was sent. A program with no such
+clashes behaves the same on real hardware as it does there, by OCaml's
+[memory model](https://ocaml.org/manual/5.2/memorymodel.html). It caught all 18 mistakes
+put in on purpose, which are listed there. Longer runs go through both on two real cores.
+
+That covers small cases, not every case. Nor does it cover the compiler.
