@@ -61,7 +61,8 @@ let () =
   It measures live minus backtest. Suppose the only change was a fixed amount
   added to each result from day one. In at least 95 out of 100 such runs, the
   interval should hold that amount every time you look. A wide interval, even
-  one open to infinity, means it’s too early to say.
+  one open to infinity, means it’s too early to say. Now and then no fixed amount
+  fits at all, say if results climb every single day. Then both ends are `nan`.
 
 `length` counts the live days. For any one of them, `result`, `chance_at` and `gap_at`
 give you the result and the answers you had that day. `expected` is the average day in
@@ -83,8 +84,7 @@ So `chance` is one divided by the most money we’ve ever had.
 To measure the gap, try taking different amounts off every live result and bet
 again, this time with the whole pound from day one. Keep every amount that
 hasn’t made £20 at this look. We try 129 amounts, and rule out the ones between two
-guesses only when every one of them must have made £20. If nothing is left, we show
-the full spread of the observed differences.
+guesses only when every one of them must have made £20.
 
 The ideas come from Ville’s inequality (1939), Vovk’s conformal test martingales and
 Shafer and Vovk on testing by betting.
@@ -96,10 +96,10 @@ Shafer and Vovk on testing by betting.
   units throughout. Use a backtest you didn’t pick for looking unusually good.
   The odds include the luck of that backtest and apply to one strategy.
 - **Equal days share a place.** Many strategies do nothing on most days. Those days
-  sit together in the middle of their places, so they say next to nothing. The proof
-  needs every result to differ. With equal ones it still covers any single look. For
-  all looks together we tried 45 mixes, from coin flips to strategies that trade one
-  day in 50, 400 runs each. False alarms came in 0 to 2.3% of them.
+  sit together in the middle of their places, so they say next to nothing. But the
+  proof needs every result to differ. For equal ones we only have simulations. We
+  tried 45 mixes, from coin flips to strategies that trade one day in 50, with 400
+  runs of 600 days each. False alarms came in 0 to 2.3% of them.
 - **A huge loss still counts as one bad day.** Ranks pick up changes in typical
   results. Watch the worst fall in [`profit`](../profit/README.md) too.
 - **Small changes take a long time.** `wait` is a rough guide to how long it takes
@@ -107,25 +107,27 @@ Shafer and Vovk on testing by betting.
   best bet would grow. As live days pile up, each new one is compared mostly with
   other live days, and they’ve changed too. So a small change can hide for good if
   the backtest is short. To allow for that we take 3.7 divided by the backtest length
-  off the growth per day, a number we fitted to simulations. The guess was usually
-  within a third of the real wait for 20 to 5,000 backtest days, whether results were
-  bell-shaped, lopsided, prone to extremes or in whole ticks. It gets worse when the
-  wait is many hundreds of days. `max_int` means we can’t give you a number.
+  off the growth per day, a number we fitted to simulations. We tried falls of four
+  sizes on 20 to 5,000 backtest days, with results that were bell-shaped, lopsided,
+  prone to extremes or in whole ticks. In 68 of those mixes the real wait was 500 days
+  or less, and the guess came within a third of it 64 times. Longer waits are much
+  harder to guess. `max_int` means we can’t give you a number.
 
 To check the simulations yourself, run `scripts/build.sh test/still/simulation.exe`, then
 `_build/default/test/still/simulation.exe full`. It takes about half a minute.
 
 ## Speed
 
-On an Apple M4 Pro, with 1,000 backtest days, running `scripts/bench.sh still_bench`:
+On an Apple M4 Pro laptop that was busy with other work, so expect better. There were
+1,000 backtest days, and we ran `scripts/bench.sh still_bench`:
 
 | Operation | Average time | Longest single add | Words allocated per call |
 |---|---:|---:|---:|
-| Add the first 100 days | 7.42 µs | 798 µs | 16.87 |
-| Add the first 1,000 | 4.23 µs | 320 µs | 27.30 |
-| Add the first 10,000 | 4.13 µs | 330 µs | 21.62 |
-| Add without growing storage | 3.95 µs | | 0 |
-| `wait` | 40.83 µs | | 25 |
+| Add the first 100 days | 14.8 µs | 0.6 ms | 16.87 |
+| Add the first 1,000 | 10.4 µs | 2.8 ms | 27.30 |
+| Add the first 10,000 | 7.5 µs | 2.8 ms | 21.62 |
+| Add without growing storage | 7.0 µs | | 0 |
+| `wait` | 55 µs | | 25 |
 
 The first three rows include growing the history. We time individual calls on a
 second pass. We keep 129 guesses at the gap, close together around the answer and
