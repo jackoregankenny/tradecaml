@@ -57,15 +57,19 @@ turns the answers into ordinary numbers.)
 Look at enough charts and you will always find a bad hour or a bad stock, even when none of
 it means anything. So `Luck` goes looking too, in a table where nothing can mean anything.
 
-It slides the profits along, so that each trade gets the profit of another one far away.
-Then it hunts through the same charts for the range that stands out most. It does that again
-and again. If it often finds something as striking as yours, yours may well be luck.
+It slides the profits along, so that each trade gets the profit of a different one. Then it
+hunts through the same charts for the range that stands out most. It does that again and
+again. If it often finds something as striking as yours, yours may well be luck.
 
 ```ocaml
-let luck = Luck.create charts in
+Charts.select t ~chart:0 ~first:2 ~last:4;
+let luck = Luck.create t in
 while Luck.rounds luck < 199 do Luck.run luck ~rows:100_000 done;
 Luck.chance luck        (* 0.31: luck does this about a third of the time *)
 ```
+
+Pick something first. With nothing selected, or no trades, there is nothing to count and that
+loop would never end.
 
 Sliding keeps good and bad spells together, because real trades come in spells. That
 matters. We made 3,000 sets of trades where nothing means anything, and picked out the most
@@ -75,10 +79,10 @@ how often it was:
 
 | The made-up trades | Looking in one chart | In up to two |
 |---|---:|---:|
-| Each one separate | 4.4% | 5.3% |
-| Good and bad spells | 2.3% | 4.4% |
-| Long spells | 4.7% | 5.5% |
-| Spells, and a daily pattern in every chart | 5.6% | 5.5% |
+| Each one separate | 4.8% | 4.9% |
+| Good and bad spells | 2.1% | 4.2% |
+| Long spells | 2.7% | 5.1% |
+| Spells, and a daily pattern in every chart | 5.1% | 5.9% |
 
 To check it yourself, run `scripts/build.sh test/slice/test_luck.exe` and then
 `_build/default/test/slice/test_luck.exe 3000`. It takes about 15 seconds.
@@ -90,15 +94,15 @@ With a million trades in six charts of 48 bars each:
 | | Time |
 |---|---:|
 | Move the edge of a selection, and update every chart | 6 µs |
-| Get a chart ready, once, when the pointer reaches it | 33 ms |
-| Add one trade | 62 ns |
-| One round of `Luck` over 100,000 trades | 2.1 ms |
-| The same, looking in up to two charts | 3.2 ms |
+| Get a chart ready, once, when the pointer reaches it | 30 ms |
+| Add one trade | 67 ns |
+| One round of `Luck` over 100,000 trades | 2.0 ms |
+| The same, looking in up to two charts | 3.0 ms |
 
-A microsecond (µs) is a millionth of a second. Moving a selection takes the same time for a
-thousand trades as for a million, because it only adds up bars and never goes back to the
-trades. Nothing here makes garbage for the computer to clean up, except when the table grows
-to make room for more trades.
+A microsecond (µs) is a millionth of a second and a nanosecond (ns) a billionth. Moving a
+selection takes no longer with more trades, because it only adds up bars and never goes back
+to the trades. It makes no garbage for the computer to clean up either. New memory is only
+needed to make room, for more trades, a wider chart or more rounds.
 
 Measured on an M4 Pro laptop. To repeat it, run `scripts/bench.sh slice_bench`.
 
@@ -106,8 +110,9 @@ Measured on an M4 Pro laptop. To repeat it, run `scripts/bench.sh slice_bench`.
 
 - **Add trades in time order.** `Luck` needs it to keep the spells together. You can’t change
   or remove a trade once it’s in.
-- **Count money in ticks or cents.** Whole numbers add up exactly, until the total of their
-  squares passes 2⁵³ (about nine thousand trillion). Fractions can be off in the last digit.
+- **Count money in ticks or cents.** Whole numbers add up exactly, as long as the number of
+  trades times the biggest result stays under 2⁵² (about 4,500 trillion). Fractions can be
+  off in the last digit.
 - **If you don’t know a value, leave it out.** Use `-1` as its bar, which is what `Axis.bin`
   gives for a missing number (NaN). That trade stays out of that chart, and out of the
   others too while that chart has a selection.
@@ -116,11 +121,13 @@ Measured on an M4 Pro laptop. To repeat it, run `scripts/bench.sh slice_bench`.
   each trade is separate. `Luck` doesn’t.
 - **`Luck` can still be fooled.** It looks in as many charts at once as you did. If you tried
   a hundred combinations and kept the best, it doesn’t know. It ignores ranges with fewer
-  than 30 trades. And a pattern that is real today may be gone tomorrow.
+  than 30 trades. Fifty trades can only slide 49 ways, so more rounds than that tell you
+  nothing new. And a pattern that is real today may be gone tomorrow.
 
 ## How it’s tested
 
 A second version, [written to be simple](../../test/slice/naive_charts.ml), goes back to every
-trade for every answer. Both go through 6,000 random changes, natively and in JavaScript, and
-must agree after each one. [`Luck` has one too](../../test/slice/naive_luck.ml). To run them,
-use `scripts/build.sh @test/slice/runtest @test/slice/js`.
+trade for every answer. Both go through 7,000 random changes, natively and in JavaScript, and
+must agree after each one. [`Luck` has one too](../../test/slice/naive_luck.ml), which moves
+every profit by hand and tries every range. To run them, use
+`scripts/build.sh @test/slice/runtest @test/slice/js`.
