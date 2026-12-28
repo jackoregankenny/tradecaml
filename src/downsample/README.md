@@ -1,18 +1,29 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `downsample` · `tradecaml.downsample`
+# `downsample`: a million points on a small screen
 
-Level of detail: drawing a million points as a few thousand.
+A screen is a few thousand dots wide. This turns a million points into the few thousand that
+matter, and the picture looks the same.
 
-| Module | What it is |
-|---|---|
-| [`Lod`](lod.mli) | M4 reduction (first/min/max/last per pixel column) over power-of-two bins cached per zoom width, plus lines drawn one stroke per merged candle. |
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.downsample` to
+`libraries` in your `dune` file.
 
-## OxCaml here
+From [an example you can run](../../examples/bars_example.ml):
 
-- `compute`, `compute_grouped`, `stepped` and the bin builders are `[@zero_alloc]`. Growth goes through `Grow`, and the zoom level is passed as `float#`.
-- The cached result is property-tested against a from-scratch build after random pans, zooms, resizes, appends and edits.
+```ocaml
+let view = { View.x0 = 0.; x1 = 999_999.; y0 = 0.; y1 = 1000. } in
+let screen = { View.left = 0.; top = 0.; width = 800.; height = 400. } in
+let line = Lod.out () in
+Lod.compute points view screen line;
+assert (Lod.visible line = 1_000_000 && Lod.length line < 3_300)
+```
 
-## Interview topics it exercises
+`points` is a [`Series`](../colstore/series.mli). `Lod.points line` is what to draw.
 
-Downsampling that's visually lossless; cache invalidation by data position, not view; binary search over sorted data.
+There is one module, [`Lod`](lod.mli). For each column of dots on the screen it keeps four
+points: the first, the lowest, the highest and the last. So no spike is ever lost.
+
+It also remembers its work. When you drag the chart it only works out the part that comes
+into view, and when a price changes it only redoes the columns that price is in. The tests
+move, zoom and edit at random, and check that the answer is the same as starting from
+nothing.
