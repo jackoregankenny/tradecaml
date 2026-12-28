@@ -6,7 +6,13 @@ Keep your profit over time and ask about any stretch of it. What did I make? Wha
 worst fall, and how long did it take to get back? Was it good prices, or did I just get
 lucky holding something that went up?
 
-[Try it](https://jackoregankenny.github.io/tradecaml/profit.html) on a made-up week.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/img/profit-light.png">
+  <img src="../../docs/img/profit-dark.png" alt="A made-up week of profit. Wednesday’s fall is selected: it lost 5,783, and the bars below show that 8,405 went on shares still held" width="100%">
+</picture>
+
+[Try it](https://jackoregankenny.github.io/tradecaml/profit.html) on a made-up week. Drag
+across Wednesday’s fall, and the bars show that the loss came from holding on.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.profit` to
 `libraries` in your `dune` file. This library does the sums and draws nothing. For the
@@ -84,6 +90,10 @@ You were down seven cents at row 1, and back at row 2.
 
 The first three take a first and last row, so you can ask about an hour, a day or a year.
 Only what happens inside the stretch counts. `row_at` finds those rows from the time.
+
+They stay quick however long you record. The worst fall in any stretch of ten million rows
+takes about a millionth of a second to find, and each row takes 51 bytes with four parts.
+Run `scripts/bench.sh profit_bench` to check.
 
 (Add `stdlib_upstream_compatible`, which comes with the compiler, to `libraries` too. It
 turns the answers into ordinary numbers.)
