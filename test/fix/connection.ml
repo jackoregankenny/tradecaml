@@ -19,6 +19,11 @@ type side = {
   mutable last : int;
 }
 
+(* A checksum can't tell two errors that cancel out. These don't: it takes 64 to
+   come to a multiple of 256, and a digit becomes something else. *)
+let damage s i =
+  String.mapi (fun j c -> if i = j then Char.chr ((Char.code c + 100) land 255) else c) s
+
 let trial version seed =
   run "connection" seed (fun draw log ->
       let note fmt = Printf.ksprintf log fmt in
@@ -63,7 +68,8 @@ let trial version seed =
             end in
           note "%s restore %d/%d plus %d bytes" name expected next (String.length tail);
           let s = fresh () in
-          S.restore s ~sent:(Buffer.contents side.journal ^ tail) ~expected;
+          let kept = S.restore s ~sent:(Buffer.contents side.journal ^ tail) ~expected in
+          equal "kept" (Buffer.length side.journal) kept;
           equal "restored next" next (S.next s);
           equal "restored expected" expected (S.expected s);
           side.session <- s;
@@ -120,7 +126,7 @@ let trial version seed =
         let bytes = !bytes in
         let corrupt = noisy && bytes <> "" && S.state x.session = Ready &&
                       S.state y.session = Ready && draw 16 = 0 in
-        let bytes = if corrupt then change bytes (draw (String.length bytes)) else bytes in
+        let bytes = if corrupt then damage bytes (draw (String.length bytes)) else bytes in
         if bytes <> "" then begin
           note "%s %d bytes%s" x.name (String.length bytes) (if corrupt then " damaged" else "");
           feed ~now:!now ~chunk:(1 + draw 150) y.session bytes (deliver x y);

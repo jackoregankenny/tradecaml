@@ -3,17 +3,52 @@ module M = Message
 
 type version = Fix42 | Fix44 | Fixt of string
 type state = Off | Logging_on | Ready | Logging_out | Over
+
 type t = {
-  prefix : string; version : version; sender : string; target : string; header : string;
+  version : version; sender : string; target : string;
   heartbeat : int; logon : Writer.t @ local -> unit; resend : M.t @ local -> bool;
-  input : cursor; replay : cursor; mutable limit : int; mutable receiving : bool; mutable fresh : bool;
-  kinds : string array; mutable longer : string list;
-  out : writer; mutable used : int; mutable flushed : int; mutable saved : int;
-  mutable saving : bool; mutable writing : bool; mutable index : int array; mutable next : int;
-  mutable state : state; mutable reason : string; mutable accept : bool; mutable reset : bool;
-  mutable expected : int; mutable highest : int; mutable asked : int; mutable retry : int;
-  mutable now : int; mutable beat : int; mutable last : int; mutable heard : int;
-  mutable testing : bool; mutable deadline : int;
+  prefix : string;  (* How each of our messages starts, up to its length. *)
+  header : string;  (* What follows SendingTime in each of them. *)
+
+  mutable state : state;
+  mutable reason : string;
+  mutable accept : bool;  (* They opened this connection. *)
+  mutable fresh : bool;  (* Both sides are to start from 1 on it. *)
+
+  (* What arrived, up to [limit] in the buffer of [input]. *)
+  input : cursor;
+  mutable limit : int;
+  mutable busy : bool;  (* Inside [receive]. *)
+  mutable left : bool;  (* An exception cut the last [receive] short. *)
+  letters : string array;  (* The kinds of one letter, *)
+  mutable words : string list;  (* and those longer we have seen. *)
+
+  (* Every byte sent since number 1. Message [n] starts at [index.(n)]. Those
+     sent again are in between, and in no index. *)
+  out : writer;
+  mutable used : int;  (* Past the last whole message. *)
+  mutable saved : int;
+  mutable flushed : int;
+  mutable saving : bool;  (* [save] is in use. *)
+  mutable writing : bool;  (* Inside a function that writes fields. *)
+  mutable index : int array;
+  mutable next : int;
+  replay : cursor;  (* Reads our own messages back. *)
+
+  mutable expected : int;
+  mutable highest : int;  (* The highest number to arrive too early, *)
+  mutable asked : int;  (* and what it was when we last asked for the rest. *)
+  mutable last : int;  (* The number of a Logout that came too early. *)
+  mutable owed : bool;  (* We have yet to answer it. *)
+
+  (* Times. [max_int] is never. *)
+  mutable now : int;
+  mutable interval : int;  (* Of heartbeats, in seconds. *)
+  mutable spoke : int;  (* When we last sent something, *)
+  mutable heard : int;  (* and they did, or we last asked if they were there. *)
+  mutable testing : bool;  (* We have asked, and heard nothing since. *)
+  mutable retry : int;  (* When to ask again for what is missing. *)
+  mutable deadline : int;  (* When to stop waiting for their Logout. *)
 }
 
 let[@zero_alloc] state t = t.state
@@ -21,353 +56,455 @@ let[@zero_alloc] next t = t.next
 let[@zero_alloc] expected t = t.expected
 let[@zero_alloc] unsent t = t.used - t.flushed
 let reason t = t.reason
+
 let version = function Fix42 -> "FIX.4.2" | Fix44 -> "FIX.4.4" | Fixt _ -> "FIXT.1.1"
-let admin = function "0" | "1" | "2" | "3" | "4" | "5" | "A" -> true | _ -> false
-let empty (_ @ local) = ()
-let interval t = if t.beat > max_int / 1_000_000_000 then max_int else t.beat * 1_000_000_000
-let after now n = if now > max_int - n then max_int else now + n
-(* Rounding min_int down to milliseconds would put 52 outside the range
-   that can be read back from the journal. *)
+
+(* The kinds that are the session's own business. *)
+let own = function "0" | "1" | "2" | "3" | "4" | "5" | "A" -> true | _ -> false
+
+let nothing (_ @ local) = ()
+let invalid tag reason = raise (M.Invalid { tag; reason })
+
+let second = 1_000_000_000
+let after now ns = if now > max_int - ns then max_int else now + ns
+let interval t = if t.interval > max_int / second then max_int else t.interval * second
+
+(* The first whole millisecond, so that every time we write can be read. *)
 let earliest = min_int / 1_000_000 * 1_000_000
-let advance t now = t.now <- max earliest (max now t.now)
+let advance t now = t.now <- Int.max t.now now
+let due t time = time < max_int && time <= t.now
 
-let create ?(heartbeat=30) ?(header="") ?(logon=empty) v ~sender ~target ~resend =
-  if heartbeat < 1 then invalid_arg "FIX: heartbeat";
-  check sender; check target;
-  (match v with Fixt id -> check id | _ -> ());
-  let c = cursor (Bytes.of_string header) in
-  while c.pos < length header do
-    if not (read_field c (length header)) then invalid_arg "FIX: incomplete header";
-    let i = c.m.stop-3 in
+let check_header s =
+  let c = cursor (Bytes.of_string s) in
+  while c.pos < length s do
+    if not (read_field c (length s)) then invalid_arg "Session.create: header is cut short";
+    let i = c.m.stop - 3 in
     check_tag c.m.fields.(i);
-    if c.m.fields.(i+1) = c.m.fields.(i+2) then invalid_arg "FIX: empty header field"
-  done;
-  { prefix = "8=" ^ version v ^ "\0019="; version = v; sender; target; header; heartbeat; logon;
-    resend; input = cursor (Bytes.create 8192); replay = cursor (Bytes.create 0); limit = 0;
-    receiving = false; fresh = true; kinds = Array.init 256 (fun i -> String.make 1 (Char.chr i)); longer = [];
-    out = { bytes = Bytes.create 8192; pos = 0 }; used = 0; flushed = 0; saved = 0;
-    saving = false; writing = false; index = Grow.ints 128; next = 1; state = Off;
-    reason = ""; accept = false; reset = false; expected = 1; highest = 0; asked = 0;
-    retry = max_int; now = min_int; beat = heartbeat; last = 0; heard = 0;
-    testing = false; deadline = max_int }
+    if c.m.fields.(i+1) = c.m.fields.(i+2) then invalid_arg "Session.create: empty header field"
+  done
 
-let identify t m =
-  let a = m.fields.(7) and n = m.fields.(8) - m.fields.(7) in
-  let rec lookup = function
-    | [] -> let s = M.string m 35 in t.longer <- s :: t.longer; s
-    | s :: more -> if M.is m 35 s then s else lookup more
-  in
-  m.kind <- (if n = 1 then t.kinds.(code (get m.buf a)) else lookup t.longer);
-  m.again <- M.is m 43 "Y" || M.is m 97 "Y";
-  m.seq <- M.int m 34
+let create ?(heartbeat=30) ?(header="") ?(logon=nothing) v ~sender ~target ~resend =
+  if heartbeat < 1 then invalid_arg "Session.create: heartbeat must be positive";
+  check_text sender; check_text target; check_header header;
+  (match v with Fixt id -> check_text id | Fix42 | Fix44 -> ());
+  { version = v; sender; target; heartbeat; logon; resend;
+    prefix = "8=" ^ version v ^ "\0019="; header;
+    state = Off; reason = ""; accept = false; fresh = false;
+    input = cursor (Bytes.create 8192); limit = 0; busy = false; left = false;
+    letters = Array.init 256 (fun i -> String.make 1 (Char.chr i)); words = [];
+    out = { bytes = Bytes.create 8192; pos = 0 };
+    used = 0; saved = 0; flushed = 0; saving = false; writing = false;
+    index = Grow.ints 128; next = 1; replay = cursor (Bytes.create 0);
+    expected = 1; highest = 0; asked = 0; last = max_int; owed = false;
+    now = earliest; interval = heartbeat; spoke = 0; heard = 0; testing = false;
+    retry = max_int; deadline = max_int }
 
-let index t off =
-  if t.next = Array.length t.index then
-    t.index <- Grow.ints_keep t.index (2*t.next) ~fill:0;
-  t.index.(t.next) <- off; t.next <- t.next+1
+(* {1 Writing messages} *)
 
-(* Only [used] bytes are committed. A failed writer leaves its scratch
-   after that point. Six digits suffice for any permitted BodyLength. *)
-let queue t seq kind original (f : (Writer.t @ local -> unit) @ local) =
-  if t.writing then invalid_arg "FIX: recursive write";
-  let w = t.out in
-  w.pos <- t.used; text w t.prefix;
-  let len = w.pos in
-  reserve w 7; w.pos <- len+7;
+let copy_fields w (m : message @ local) start stop =
+  let n = stop - start in
+  reserve w n;
+  Bytes.blit m.buf start w.bytes w.pos n;
+  w.pos <- w.pos + n
+
+(* Room for the PossDupFlag and OrigSendingTime a message needs if it is sent
+   again, which mustn't make it too long. *)
+let spare = 31
+
+(* Add message [seq] to [out]. It is a new one if [seq] is next. Otherwise it was
+   first sent at [original]. Nothing counts until [used] moves, so if [f] raises
+   what it wrote is overwritten. *)
+let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
+  if t.writing then invalid_arg "Session: already writing a message";
+  let w = t.out and is_new = seq = t.next in
+  w.pos <- t.used;
+  text w t.prefix;
+  (* The length comes first but is known last. Leave room for six digits and the
+     separator, then close the gap. *)
+  let length_at = w.pos in
+  let body = length_at + 7 in
+  reserve w 7; w.pos <- body;
   field w 35 kind; field w 49 t.sender; field w 56 t.target; integer w 34 seq;
-  if seq <> t.next then (field w 43 "Y"; timestamp w 122 original);
+  if not is_new then (field w 43 "Y"; timestamp w 122 original);
   timestamp w 52 t.now; text w t.header;
   t.writing <- true;
-  (try f w with e -> t.writing <- false; raise e);
-  t.writing <- false;
-  let n = w.pos - len - 7 in
-  w.pos <- len; number w n; finish w;
-  (* Leave room for PossDupFlag and OrigSendingTime on a replay. *)
-  let extra = if seq = t.next && (kind = "3" || not (admin kind)) then 31 else 0 in
-  if w.pos + n + 7 + extra - t.used > 1_000_000 then invalid_arg "FIX: too long";
-  Bytes.blit w.bytes (len+7) w.bytes w.pos n; w.pos <- w.pos+n;
+  (match f w with
+   | () -> t.writing <- false
+   | exception e -> t.writing <- false; raise e);
+  let n = w.pos - body in
+  w.pos <- length_at;
+  number w n; separator w;
+  if w.pos + n + 7 + (if is_new then spare else 0) - t.used > longest then
+    invalid_arg "Session: message too long";
+  Bytes.blit w.bytes body w.bytes w.pos n;
+  w.pos <- w.pos + n;
   let sum = checksum w.bytes t.used w.pos in
-  tag w 10; digits w sum 3; finish w;
-  if seq = t.next then index t t.used;
-  t.used <- w.pos; t.last <- t.now; t.fresh <- false
+  tag w 10; digits w sum 3; separator w;
+  if is_new then begin
+    if seq = Array.length t.index then t.index <- Grow.ints_keep t.index (2*seq) ~fill:0;
+    t.index.(seq) <- t.used;
+    t.next <- seq + 1
+  end;
+  t.used <- w.pos; t.spoke <- t.now
 
-let emit t kind (f @ local) = queue t t.next kind 0 f
+let emit t kind (f @ local) = write t t.next kind 0 f
+
 let send t ~now kind (f @ local) =
-  if t.state <> Ready || admin kind then invalid_arg "FIX: send";
-  check kind; advance t now;
-  let n = t.next in emit t kind f; n
+  if t.state <> Ready then invalid_arg "Session.send: not Ready";
+  if own kind then invalid_arg "Session.send: the session sends this kind itself";
+  check_text kind;
+  advance t now;
+  let seq = t.next in
+  emit t kind f; seq
 
-let transfer t off stop (write @ local) =
-  if off >= stop then off else
-  let n = write t.out.bytes off (stop-off) in
-  if n < 0 || n > stop-off then invalid_arg "FIX: write count";
-  off+n
+(* {1 Coming and going} *)
 
-let save t (write @ local) =
-  t.saving <- true; t.saved <- transfer t t.saved t.used write
-let flush t (write @ local) =
-  t.flushed <- transfer t t.flushed (if t.saving then t.saved else t.used) write
+let over t reason = t.state <- Over; t.reason <- reason
+let goodbye t s = emit t "5" (fun w -> if s <> "" then field w 58 s)
+let hang_up t reason = goodbye t reason; over t reason
 
 let logon t =
   emit t "A" (fun w ->
-    integer w 98 0; integer w 108 t.beat;
-    if t.reset then field w 141 "Y";
-    (match t.version with Fixt id -> field w 1137 id | _ -> ());
+    integer w 98 0; integer w 108 t.interval;
+    if t.fresh then field w 141 "Y";
+    (match t.version with Fixt id -> field w 1137 id | Fix42 | Fix44 -> ());
     t.logon w)
 
-let start t now accept reset =
-  if t.state <> Off then invalid_arg "FIX: connected";
+let start t now ~accept ~fresh =
+  if t.state <> Off then invalid_arg "Session: already connected";
   advance t now;
-  if reset then (t.next <- 1; t.expected <- 1; t.used <- 0; t.saved <- 0; t.flushed <- 0);
-  t.accept <- accept; t.reset <- reset; t.beat <- t.heartbeat;
-  t.last <- t.now; t.heard <- t.now; t.testing <- false;
-  t.highest <- 0; t.asked <- 0; t.retry <- max_int;
+  if fresh then begin
+    t.next <- 1; t.expected <- 1; t.used <- 0; t.saved <- 0; t.flushed <- 0
+  end;
+  t.accept <- accept; t.fresh <- fresh; t.interval <- t.heartbeat;
+  t.highest <- 0; t.asked <- 0; t.last <- max_int; t.owed <- false;
+  t.spoke <- t.now; t.heard <- t.now; t.testing <- false; t.retry <- max_int;
   if not accept then logon t;
   t.state <- Logging_on
 
-let accepted ?(reset=false) t ~now = start t now true reset
-let connected ?(reset=false) t ~now = start t now false reset
-let disconnected t = t.state <- Off; t.flushed <- t.used; reset t.input 0; t.limit <- 0
-let over t reason = t.state <- Over; t.reason <- reason
-let goodbye t s = emit t "5" (fun w -> if s <> "" then Writer.string w 58 s)
-let hang t s = goodbye t s; over t s
-let logout t ~now s =
-  if t.state = Ready || t.state = Logging_on then begin
-    advance t now; goodbye t s; t.state <- Logging_out; t.deadline <- after t.now 10_000_000_000
-  end
+let connected ?(reset=false) t ~now = start t now ~accept:false ~fresh:reset
+let accepted ?(reset=false) t ~now = start t now ~accept:true ~fresh:reset
 
-let invalid tag reason = raise (M.Invalid { tag; reason })
-let reject t m tag reason =
-  emit t "3" (fun w ->
-    integer w 45 m.seq; integer w 371 tag;
-    if m.kind <> "" then field w 372 m.kind;
-    integer w 373 reason)
+let disconnected t =
+  t.state <- Off; t.flushed <- t.used;
+  restart t.input 0; t.limit <- 0; t.left <- false
 
-(* The fixed header ends at SendingTime on originals and replays alike. *)
+(* Wait ten seconds at most for the other side to finish. *)
+let leave t = t.state <- Logging_out; t.deadline <- after t.now (10 * second)
+
+let logout t ~now reason =
+  match t.state with
+  | Off | Logging_out | Over -> ()
+  | Logging_on | Ready -> advance t now; goodbye t reason; leave t
+
+let finish t reason =
+  if t.state = Ready || t.owed then goodbye t "";
+  over t reason
+
+(* Their Logout. If something before it is missing, that has to come first: there
+   may be no next time to ask for it. *)
+let farewell t m ~early =
+  let reason = if M.has m 58 then M.string m 58 else "" in
+  if early then begin
+    if t.state = Ready then (t.owed <- true; leave t);
+    t.last <- m.seq; t.reason <- reason
+  end else finish t reason
+
+(* {1 Sending again} *)
+
+(* Set what a message says of itself. *)
+let identify t m =
+  let start = m.fields.(7) in
+  let rec word = function
+    | s :: rest -> if M.is m 35 s then s else word rest
+    | [] -> let s = M.string m 35 in t.words <- s :: t.words; s
+  in
+  m.kind <- (if m.fields.(8) - start = 1 then t.letters.(code (get m.buf start)) else word t.words);
+  m.again <- M.is m 43 "Y" || M.is m 97 "Y";
+  m.seq <- M.int m 34
+
+(* Where the caller's fields start, in a message of ours. *)
 let body t m = m.fields.(find m 52 0 + 2) + 1 + length t.header
-
-let copy_fields w m a stop =
-  let n = stop-a in
-  reserve w n; Bytes.blit m.buf a w.bytes w.pos n; w.pos <- w.pos+n
 
 let original t n =
   let c = t.replay in
-  c.m.buf <- t.out.bytes; reset c t.index.(n);
-  if frame c t.used <> Complete then invalid_arg "FIX: corrupt journal";
-  identify t c.m; c.m.sent <- M.time c.m 52; c.m
+  c.m.buf <- t.out.bytes;
+  restart c t.index.(n);
+  match frame c t.used with
+  | Complete -> identify t c.m; c.m.sent <- M.time c.m 52; c.m
+  | More | Damaged -> failwith "Session: what was sent has changed"
 
-let answer t m =
+let wanted t (m @ local) =
+  m.kind = "3" || (not (own m.kind) && (try t.resend m with M.Invalid _ -> false))
+
+let resend t m =
   let first = M.int m 7 and last = M.int m 16 in
   if first < 1 || first >= t.next then invalid 7 5;
   if last <> 0 && last < first then invalid 16 5;
-  let stop = if last = 0 || last >= t.next then t.next else last+1 in
-  let local_ gap = ref first in
-  let local_ fill until =
-    if !gap < until then queue t !gap "4" t.now (fun w -> field w 123 "Y"; integer w 36 until)
+  let stop = if last = 0 || last >= t.next then t.next else last + 1 in
+  (* Everything before [filled] has been sent again, or skipped. *)
+  let local_ filled = ref first in
+  let local_ skip_to n =
+    if !filled < n then
+      write t !filled "4" t.now (fun w -> field w 123 "Y"; integer w 36 n)
   in
-  for n = first to stop-1 do
+  for n = first to stop - 1 do
     let old = original t n in
-    if old.kind = "3" || (not (admin old.kind) && t.resend old) then begin
-      fill n; gap := n+1;
-      queue t n old.kind old.sent (fun w -> copy_fields w old (body t old) (t.replay.pos-7))
+    if wanted t old then begin
+      skip_to n;
+      write t n old.kind old.sent (fun w ->
+        copy_fields w old (body t old) (t.replay.pos - 7));
+      filled := n + 1
     end
   done;
-  fill stop; t.replay.m.buf <- t.input.m.buf
+  skip_to stop [@nontail]
 
-(* [asked] is fixed for the life of a request. Later high numbers can be
-   covered by the same reply. Allow another request if progress stalls. *)
-let request t =
+(* {1 What arrives} *)
+
+(* A side that is asked answers up to its latest, so one request covers whatever
+   else comes too early before the answer. Ask again only if that runs dry. *)
+let ask t =
   emit t "2" (fun w -> integer w 7 t.expected; integer w 16 0);
-  t.asked <- t.highest; t.retry <- after t.now (interval t)
+  t.asked <- t.highest;
+  t.retry <- after t.now (interval t)
 
+(* Every number below [n] has come. *)
 let progress t n =
-  if n <> t.expected then t.retry <- (if n > t.highest then max_int else after t.now (interval t));
-  t.expected <- n
+  if n <> t.expected then begin
+    t.expected <- n;
+    t.retry <- if n > t.highest then max_int else after t.now (interval t)
+  end
+
+let reject t m tag reason =
+  emit t "3" (fun w ->
+    integer w 45 m.seq;
+    if tag > 0 then integer w 371 tag;
+    if m.kind <> "" then field w 372 m.kind;
+    match t.version with
+    | Fix42 when reason > 11 -> ()  (* It has no such reasons. *)
+    | Fix42 | Fix44 | Fixt _ -> integer w 373 reason)
 
 let check_fields m =
   let i = ref 0 in
   while !i < m.stop do
     let k = m.fields.(!i) in
-    if k <= 0 then invalid 0 0;
+    if k = 0 then invalid 0 0;
+    if k < 0 then invalid (-k) 6;
     if m.fields.(!i+1) = m.fields.(!i+2) then invalid k 4;
     i := !i + 3
   done
 
-let check_time t m dup =
-  m.sent <- (try M.time m 52 with M.Invalid {reason; _} -> invalid 52 (if reason=1 then 1 else 6));
-  if after t.now 120_000_000_000 < m.sent || after m.sent 120_000_000_000 < t.now then invalid 52 10;
-  if dup && M.time m 122 > m.sent then invalid 122 10
+let check_time t m ~dup =
+  m.sent <- (try M.time m 52 with M.Invalid { reason = 5; _ } -> invalid 52 6);
+  let slack = 120 * second in
+  if after t.now slack < m.sent || after m.sent slack < t.now then invalid 52 10;
+  (* Some leave 122 out of a gap fill, where it says nothing. *)
+  if dup && (m.kind <> "4" || M.has m 122) && M.time m 122 > m.sent then invalid 122 10
 
-exception Pause
+(* Both sides start from 1, or neither. If we asked for it and their answer is
+   number 1, they did, whether or not it says so. *)
+let agreed t m =
+  let theirs = M.is m 141 "Y" in
+  if t.fresh then m.seq = 1 && (theirs || not t.accept) else not theirs
+
+let welcome t m =
+  if t.accept then begin
+    let interval = M.int m 108 in
+    if interval < 1 then invalid 108 5;
+    t.interval <- interval;
+    logon t
+  end;
+  t.state <- Ready
+
 let deliver t m (f : (M.t @ local -> unit) @ local) =
-  try f m with M.Invalid { tag; reason } -> reject t m tag reason; raise Pause
+  try f m with M.Invalid { tag; reason } -> reject t m tag reason
 
-let dispatch t m dup high (f @ local) =
+(* A message whose number is expected, or higher if [early]. *)
+let act t m ~dup ~early (f @ local) =
   match m.kind with
-  | "A" when t.state = Logging_on ->
-      if t.reset && m.seq <> 1 ||
-         (M.is m 141 "Y" <> t.reset && not (t.reset && not t.accept && m.seq = 1))
-      then hang t "ResetSeqNumFlag mismatch"
-      else begin
-        if t.accept then begin
-          let n = M.int m 108 in
-          if n < 1 then invalid 108 5;
-          t.beat <- n; logon t
-        end;
-        t.state <- Ready
-      end
-  | "5" when not dup ->
-      if t.state = Ready then goodbye t "";
-      over t (if M.has m 58 then M.string m 58 else "")
-  | "2" when not dup -> answer t m
-  | _ when high -> ()
-  | "4" -> let n = M.int m 36 in if n < t.expected then invalid 36 5; progress t n
+  | "A" when t.state = Logging_on -> welcome t m
+  | "2" when not dup -> resend t m
+  | "5" when not dup -> farewell t m ~early
+  | _ when early -> ()
+  | "4" ->
+      let n = M.int m 36 in
+      if n < t.expected then invalid 36 5;
+      progress t n
   | "3" -> deliver t m f
-  | k when dup && admin k -> ()
-  | "A" -> invalid 35 11
+  | kind when dup && own kind -> ()
   | "0" -> ()
   | "1" ->
       let i = find m 112 0 in
       if i < 0 then invalid 112 1;
-      emit t "0" (fun w -> tag w 112; copy_fields w m m.fields.(i+1) (m.fields.(i+2)+1))
+      emit t "0" (fun w -> tag w 112; copy_fields w m m.fields.(i+1) (m.fields.(i+2) + 1))
+  | "A" -> invalid 35 11
   | _ -> deliver t m f
 
 let handle t m (f @ local) =
-  let opening = t.state = Logging_on in
-  let names = M.is m 49 t.target && M.is m 56 t.sender in
+  (match identify t m with () -> () | exception M.Invalid _ -> m.seq <- -1);
+  let seq = m.seq and opening = t.state = Logging_on in
+  let named = M.is m 49 t.target && M.is m 56 t.sender in
   let dup = M.is m 43 "Y" in
-  let reset = M.is m 35 "4" && not (M.is m 123 "Y") in
-  let seq = try identify t m; m.seq with M.Invalid _ -> 0 in
-  let high = seq > t.expected && not reset in
-  if opening && t.accept && (not names || m.kind <> "A") then over t "Logon refused"
-  else if not (M.is m 8 (version t.version)) then hang t "Incorrect BeginString"
-  else if opening && m.kind <> "A" && m.kind <> "5" then hang t "Expected Logon"
-  else if seq <= 0 then hang t "Invalid MsgSeqNum"
+  (* A SequenceReset that isn't a gap fill counts whatever its number. *)
+  let reset = m.kind = "4" && not (M.is m 123 "Y") in
+  let early = seq > t.expected && not reset in
+  if opening && t.accept && not (named && m.kind = "A") then over t "Logon refused"
+  else if not (M.is m 8 (version t.version)) then hang_up t "Incorrect BeginString"
+  else if opening && m.kind = "5" then farewell t m ~early:false
+  else if opening && m.kind <> "A" then hang_up t "Expected Logon"
+  else if seq < 0 || seq = max_int then hang_up t "Invalid MsgSeqNum"
+  else if opening && not (agreed t m) then hang_up t "ResetSeqNumFlag mismatch"
   else if seq < t.expected && not reset then begin
-    if not dup then hang t (Printf.sprintf "MsgSeqNum too low, expecting %d but received %d" t.expected seq)
-  end else if seq = max_int && seq = t.expected && not reset then hang t "MsgSeqNum exhausted"
-  else begin
-    if not high && not reset then progress t (seq+1);
-    if high then t.highest <- max t.highest seq;
-    (try
-       if not names then invalid (if M.is m 49 t.target then 56 else 49) 9;
-       check_fields m; check_time t m dup;
-       dispatch t m dup high f
-     with M.Invalid { tag; reason } ->
-       reject t m tag reason;
-       if reason = 9 then hang t "CompID problem"
-       else if reason = 10 then hang t "SendingTime accuracy problem"
-       else if opening then over t "Invalid Logon");
-    if high && t.state = Ready && t.expected > t.asked then request t
+    if not dup then
+      hang_up t (Printf.sprintf "MsgSeqNum too low, expecting %d but received %d" t.expected seq)
+  end else begin
+    if early then t.highest <- Int.max t.highest seq
+    else if not reset then progress t (seq + 1);
+    (match
+       if not named then invalid (if M.is m 49 t.target then 56 else 49) 9;
+       check_fields m;
+       check_time t m ~dup;
+       act t m ~dup ~early f
+     with
+     | () -> ()
+     | exception M.Invalid { tag; reason } ->
+         reject t m tag reason;
+         if reason = 9 then hang_up t "CompID problem"
+         else if reason = 10 then hang_up t "SendingTime accuracy problem"
+         else if opening then over t "Invalid Logon");
+    if early && (t.expected > t.asked || due t t.retry) then
+      match t.state with
+      | Ready | Logging_out -> ask t
+      | Off | Logging_on | Over -> ()
   end
 
 let rec consume t (f @ local) =
   let c = t.input in
-  if t.state <> Over && c.start < t.limit then
+  if t.state = Over then (restart c 0; t.limit <- 0)
+  else if c.start < t.limit then
     match frame c t.limit with
     | More -> ()
     | Damaged -> consume t f
     | Complete ->
-        (match handle t c.m f with
-         | () -> reset c c.pos; consume t f
-         | exception Pause -> reset c c.pos
-         | exception e -> reset c c.pos; raise e)
+        match handle t c.m f with
+        | () -> dealt_with t; consume t f
+        | exception e -> dealt_with t; t.left <- c.start < t.limit; raise e
+
+and dealt_with t =
+  restart t.input t.input.pos;
+  if t.state = Logging_out && t.expected > t.last then finish t t.reason
+
+(* Make room to read into, moving what is left to the front. *)
+let make_room t =
+  let c = t.input in
+  if c.start = t.limit then (restart c 0; t.limit <- 0)
+  else if t.limit = size c.m.buf then begin
+    let n = t.limit - c.start in
+    let buf = if c.start = 0 then Bytes.create (2*n) else c.m.buf in
+    Bytes.blit c.m.buf c.start buf 0 n;
+    c.m.buf <- buf; restart c 0; t.limit <- n
+  end
 
 let receive t ~now (read @ local) (f @ local) =
-  if t.state = Off || t.receiving then invalid_arg "FIX: receive";
-  let c = t.input in
-  if c.start = t.limit then (reset c 0; t.limit <- 0);
-  if t.limit = size c.m.buf then begin
-    let n = t.limit - c.start in
-    let b = if c.start = 0 then Bytes.create (2*n) else c.m.buf in
-    Bytes.blit c.m.buf c.start b 0 n;
-    c.m.buf <- b; t.limit <- n; reset c 0
-  end;
-  let room = size c.m.buf - t.limit in
-  let n = read c.m.buf t.limit room in
-  if n < 0 || n > room then invalid_arg "FIX: read count";
-  if n > 0 then t.fresh <- false;
-  advance t now; t.limit <- t.limit+n; t.heard <- t.now; t.testing <- false;
-  t.receiving <- true;
-  (try consume t f with e -> t.receiving <- false; raise e);
-  t.receiving <- false;
+  if t.state = Off then invalid_arg "Session.receive: not connected";
+  if t.busy then invalid_arg "Session.receive: already receiving";
+  let n =
+    if t.left then -1 else begin
+      make_room t;
+      let buf = t.input.m.buf in
+      let room = size buf - t.limit in
+      let n = read buf t.limit room in
+      if n < 0 || n > room then invalid_arg "Session.receive: read returned a wrong count";
+      t.limit <- t.limit + n;
+      n
+    end
+  in
+  advance t now;
+  if n > 0 then (t.heard <- t.now; t.testing <- false);
+  t.left <- false; t.busy <- true;
+  (match consume t f with
+   | () -> t.busy <- false
+   | exception e -> t.busy <- false; raise e);
   if n = 0 then disconnected t
 
+let transfer t off stop (write @ local) =
+  if off >= stop then off else
+  let n = write t.out.bytes off (stop - off) in
+  if n < 0 || n > stop - off then invalid_arg "Session: write returned a wrong count";
+  off + n
+
+let save t (write @ local) = t.saving <- true; t.saved <- transfer t t.saved t.used write
+
+let flush t (write @ local) =
+  t.flushed <- transfer t t.flushed (if t.saving then t.saved else t.used) write
+
+(* {1 Time} *)
+
+(* When to ask if they are there, or give up on them if we have. *)
 let silence t = after (after t.heard (interval t)) (interval t / 5)
+let quiet t = after t.spoke (interval t)
+
 let[@zero_alloc] tick_at t =
   match t.state with
   | Off | Over -> max_int
-  | Logging_out -> t.deadline
   | Logging_on -> silence t
-  | Ready -> Int.min (silence t) (Int.min t.retry (after t.last (interval t)))
+  | Logging_out -> t.deadline
+  | Ready -> Int.min (silence t) (Int.min t.retry (quiet t))
 
 let tick t ~now =
   advance t now;
-  let due at = at <> max_int && t.now >= at in
   match t.state with
-  | Logging_out when due t.deadline -> over t "Logout timeout"
-  | Logging_on when due (silence t) -> over t "Logon timeout"
+  | Off | Over -> ()
+  | Logging_on -> if due t (silence t) then over t "Logon timeout"
+  | Logging_out -> if due t t.deadline then finish t "Logout timeout"
+  | Ready when t.testing && due t (silence t) -> hang_up t "TestRequest timeout"
   | Ready ->
-      if due (silence t) && t.testing then hang t "TestRequest timeout"
-      else begin
-        if due t.retry && t.expected <= t.highest then request t;
-        if due (silence t) then begin
-          emit t "1" (fun w -> integer w 112 t.next); t.heard <- t.now; t.testing <- true
-        end else if due (after t.last (interval t)) then emit t "0" empty
-      end
-  | _ -> ()
+      if due t t.retry then ask t;
+      if due t (silence t) then begin
+        emit t "1" (fun w -> integer w 112 t.next);
+        t.heard <- t.now; t.testing <- true
+      end else if due t (quiet t) then emit t "0" nothing
 
-let bad () = invalid_arg "FIX: invalid journal"
+(* {1 Starting again after a crash} *)
+
+(* Go through the messages from [off] on, and return where the last whole one
+   stops. *)
+let rec load t c off =
+  let bytes = c.m.buf in
+  restart c off;
+  let there = Int.min (size bytes - off) (length t.prefix) in
+  if not (matches bytes off t.prefix there) then invalid 0 0;
+  match if off = size bytes then More else frame c (size bytes) with
+  | More -> off
+  | Damaged -> invalid 0 0
+  | Complete ->
+      let m = c.m in
+      check_fields m; identify t m;
+      if not (M.is m 49 t.sender && M.is m 56 t.target) then invalid 0 0;
+      if not (M.is m 43 "Y") then begin
+        let stop = body t m in
+        let start = stop - length t.header in
+        if m.seq <> t.next || stop > c.pos - 7 || not (matches bytes start t.header (stop - start))
+        then invalid 0 0;
+        if t.next = Array.length t.index then
+          t.index <- Grow.ints_keep t.index (2 * t.next) ~fill:0;
+        t.index.(t.next) <- off;
+        t.next <- t.next + 1
+      end;
+      advance t (M.time m 52);
+      load t c c.pos
+
 let restore t ~sent ~expected =
-  if t.state <> Off || not t.fresh || expected < 1 then bad ();
-  let b = Bytes.of_string sent in
-  let c = cursor b in
-  t.out.bytes <- b;
-  let rec load off =
-    if off < size b then begin
-      if not (matches b off t.prefix (min (size b-off) (length t.prefix)-1)) then bad ();
-      reset c off;
-      match frame c (size b) with
-      | More ->
-          let a = off + length t.prefix in
-          if c.m.stop >= 6 then begin
-            let z = c.m.fields.(5) in
-            let n = unsigned b a z in
-            if n < 1 || n > 1_000_000 || size b - z >= n+8 then bad ()
-          end else if size b > a && unsigned b a (size b) < 0 then bad ()
-      | Damaged -> bad ()
-      | Complete ->
-          let m = c.m in
-          check_fields m; identify t m;
-          let dup = M.is m 43 "Y" in
-          if m.stop < (if dup then 30 else 24) ||
-             not (M.is m 49 t.sender && M.is m 56 t.target) ||
-             m.fields.(9) <> 49 || m.fields.(12) <> 56 || m.fields.(15) <> 34 ||
-             m.fields.(if dup then 24 else 18) <> 52 then bad ();
-          let a = body t m and len = length t.header in
-          if a > c.pos-7 || not (matches b (a-len) t.header (len-1)) then bad ();
-          let time = M.time m 52 in
-          if time < t.now then bad ();
-          if dup then begin
-            if m.seq < 1 || m.seq >= t.next || m.fields.(18) <> 43 || m.fields.(21) <> 122 ||
-               M.time m 122 > time then bad ();
-            if m.kind = "4" then begin
-              let n = M.int m 36 in
-              if not (M.is m 123 "Y") || n <= m.seq || n > t.next then bad ()
-            end else begin
-              let old = original t m.seq in
-              let start = body t old in
-              if old.kind <> m.kind || (admin m.kind && m.kind <> "3") ||
-                 old.sent <> M.time m 122 || t.replay.pos-start <> c.pos-a then bad ();
-              for i = 0 to c.pos-a-8 do if get b (start+i) <> get b (a+i) then bad () done
-            end
-          end else begin
-            if m.seq <> t.next || M.has m 43 || M.has m 122 || m.kind = "4" then bad ();
-            index t off
-          end;
-          t.used <- c.pos; t.now <- max t.now time; load c.pos
-    end
-  in
-  (try load 0 with M.Invalid _ | Invalid_argument _ ->
-     t.used <- 0; t.next <- 1; t.now <- min_int; bad ());
-  t.fresh <- false; t.saved <- t.used; t.flushed <- t.used; t.expected <- expected
+  if t.state <> Off || t.used > 0 || t.expected > 1 then
+    invalid_arg "Session.restore: already used";
+  if expected < 1 then invalid_arg "Session.restore: numbers start from 1";
+  let bytes = Bytes.of_string sent in
+  match load t (cursor bytes) 0 with
+  | exception M.Invalid _ ->
+      t.next <- 1; t.now <- earliest;
+      invalid_arg "Session.restore: not what this session sent"
+  | kept ->
+      t.out.bytes <- bytes;
+      t.used <- kept; t.saved <- kept; t.flushed <- kept;
+      t.expected <- expected;
+      kept

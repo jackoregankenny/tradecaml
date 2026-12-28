@@ -75,10 +75,12 @@ let ready ?heartbeat ?header ?resend (version,v) accepted =
   text "logon" "A" (get a 35);
   s
 
-let check_reject m seq reason =
+let check_reject ?(version="") m seq reason =
   text "reject" "3" (get m 35);
   equal "ref" seq (int m 45);
-  equal "reason" reason (int m 373)
+  match List.assoc_opt 373 m with
+  | Some got -> equal "reason" reason (decimal got)
+  | None -> assert (String.starts_with ~prefix:"FIX.4.2" version && reason > 11)
 
 let check_stop s m =
   assert (S.state s = Over && S.tick_at s = max_int);

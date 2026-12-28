@@ -52,10 +52,11 @@ let () =
   let journal = ref "" in
   save a (fun buf off len -> journal := take buf off len; len);
   let cut = make "A" "B" in
-  restore cut ~sent:(String.sub !journal 0 (String.length !journal - 1)) ~expected:(expected a);
+  let sent = String.sub !journal 0 (String.length !journal - 1) in
+  assert (restore cut ~sent ~expected:(expected a) < String.length sent);
   assert (next cut = next a);
   let c = make "A" "B" in
-  restore c ~sent:!journal ~expected:(expected a);
+  assert (restore c ~sent:!journal ~expected:(expected a) = String.length !journal);
   assert (next a = next c && unsent c = 0);
   disconnected b; join c b
 
@@ -91,5 +92,6 @@ let () =
   flush a (fun b off n -> Bytes.blit b off buf 0 n; n);
   let deliver b i _ = let n = Bytes.length buf in Bytes.blit buf 0 b i n; n in
   (try receive b ~now deliver (fun _ -> raise Exit); assert false with Exit -> ());
-  receive b ~now (fun _ _ _ -> 0) (fun m -> assert (Message.seq m = next a - 1); incr seen);
-  assert (!seen = 3 && state b = Off)
+  receive b ~now (fun _ _ _ -> assert false)
+    (fun m -> assert (Message.seq m = next a - 1); incr seen);
+  assert (!seen = 3 && state b = Ready)

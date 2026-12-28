@@ -23,6 +23,8 @@ type t = {
   mutable output : fields list;
   mutable given : fields list;
   mutable asked : int list;
+  mutable last : int;
+  mutable owed : bool;
 }
 
 let time t = Printf.sprintf "19700101-00:%02d:%02d.000" (t.now / 60) (t.now mod 60)
@@ -35,14 +37,15 @@ let send t kind body =
 
 let start ?(reset=false) version accepted =
   let t = { version; accepted; reset; state = Waiting; expected = 1; high = 0; now = 0; heartbeat = 30;
-            sent = []; output = []; given = []; asked = [] } in
+            sent = []; output = []; given = []; asked = []; last = max_int; owed = false } in
   if not accepted then send t "A" (logon ~reset version 30);
   t
 
 let clear t = t.output <- []; t.given <- []; t.asked <- []
 let reject t seq reason tag =
   let ref_tag = if tag = 0 then [] else [number 371 tag] in
-  send t "3" ([number 45 seq; number 373 reason] @ ref_tag)
+  let reason = if t.version = "FIX.4.2" && reason > 11 then [] else [number 373 reason] in
+  send t "3" (number 45 seq :: reason @ ref_tag)
 
 let stop t =
   t.state <- Over;
@@ -53,6 +56,10 @@ let ask t n =
     t.high <- n;
     send t "2" (request t.expected 0)
   end
+
+let finish t =
+  if t.state = Ready || t.owed then send t "5" [];
+  t.state <- Over
 
 let keep id = id mod 3 <> 0
 
@@ -95,8 +102,9 @@ let receive t m =
   else if t.state = Waiting && kind <> "A" then stop t
   else if wrong_name then fatal 9
   else if get m 52 < "19691231-23:58:00" || get m 52 > "19700101-00:02:00.000000000" then fatal 10
-  else if duplicate && not (List.mem_assoc 122 m) then (count (); reject t seq 1 122)
-  else if duplicate && get m 122 > get m 52 then fatal 10
+  else if duplicate && kind <> "4" && not (List.mem_assoc 122 m) then
+    (count (); reject t seq 1 122)
+  else if duplicate && List.mem_assoc 122 m && get m 122 > get m 52 then fatal 10
   else if t.state = Waiting then begin
     if yes m 141 <> t.reset && not (t.reset && not t.accepted && seq = 1) then stop t
     else begin
@@ -107,15 +115,19 @@ let receive t m =
       t.state <- Ready;
       if seq > t.expected then ask t seq else count ()
     end
-  end else if kind = "4" && not (yes m 123) && not duplicate then begin
+  end else if kind = "4" && not (yes m 123) then begin
     let n = int m 36 in
     if n < t.expected then reject t seq 5 36 else t.expected <- n
   end else if seq < t.expected then begin
     if not duplicate then stop t
+  end else if kind = "5" && not duplicate && seq > t.expected then begin
+    if t.state = Ready then t.owed <- true;
+    t.state <- Leaving;
+    t.last <- seq;
+    ask t seq
   end else if kind = "5" && not duplicate then begin
     count ();
-    if t.state <> Leaving then send t "5" [];
-    t.state <- Over
+    finish t
   end else if seq > t.expected then begin
     if kind = "2" && not duplicate then reply ();
     ask t seq
@@ -124,7 +136,7 @@ let receive t m =
     match kind with
     | "4" when yes m 123 ->
         if int m 36 <= seq then reject t seq 5 36 else t.expected <- int m 36
-    | ("0" | "1" | "2" | "4" | "5" | "A") when duplicate -> ()
+    | ("0" | "1" | "2" | "5" | "A") when duplicate -> ()
     | "0" -> ()
     | "1" -> send t "0" [112,get m 112]
     | "2" -> reply ()
@@ -140,10 +152,12 @@ let step t action =
   | Receive m when List.assoc_opt 52 m = None || List.assoc_opt 52 m = Some "bad" ->
       reject t t.expected (if List.mem_assoc 52 m then 6 else 1) 52;
       t.expected <- t.expected + 1
-  | Receive m -> receive t m
+  | Receive m ->
+      receive t m;
+      if t.state = Leaving && t.expected > t.last then finish t
   | Tick seconds ->
       t.now <- seconds;
-      if t.state = Leaving then t.state <- Over
+      if t.state = Leaving then finish t
       else if seconds = t.heartbeat then send t "0" []
       else if seconds = t.heartbeat * 6 / 5 then send t "1" [112,"*"]
       else stop t
@@ -185,7 +199,13 @@ let choose t draw =
        | 4 -> Receive (header 1 "A" @ logon ~reset:(not t.reset) t.version 30)
        | 5 -> Receive (replace m 52 "19700101-00:02:01.000")
        | _ -> Receive m)
-  | Leaving -> (match draw 3 with 0 -> Tick 10 | 1 -> at "D" order | _ -> at "5" [])
+  | Leaving ->
+      (match draw 6 with
+       | 0 -> Tick 10
+       | 1 | 2 -> at "D" order
+       | 3 -> incoming high "5" []
+       | 4 -> at "4" (gap high)
+       | _ -> at "5" [])
   | Ready when t.now = t.heartbeat -> Tick (t.heartbeat * 6 / 5)
   | Ready when t.now > 0 -> Tick (t.heartbeat * 12 / 5)
   | Ready ->

@@ -13,12 +13,12 @@ at once, without waiting for theirs.
 |---|---|---|
 | 1B a, b | `connected` | Queue a `Logon` (A) with `EncryptMethod` 98=0, `HeartBtInt` 108, 141=Y if resetting, 1137 on FIXT, then the caller's fields. |
 | 1B c | They answer with a `Logon` | `Ready`. If its number is above expected, ask for what is missing. |
-| 1B d, 1S d | Their `Logon` is wrong in some way below | As that way says, but without going through `Ready`. |
-| 1B e | Something else comes first | Hang up. A `Logout` instead is a refusal: `Over`, and `reason` is its text. |
+| 1B d, 1S d | Their `Logon` is wrong in some way below | As that way says, then `Over` without going through `Ready`. |
+| 1B e | Something else comes first | Hang up. A `Logout` instead is a refusal: `Over`, and `reason` is its text. It doesn't count, as they may not count it either: a number too high can be put right, and one too low can't. |
 | 1S a | `accepted`, and a `Logon` comes | Answer with ours, using their 108, then as 1B c. |
 | 1S b, c | `accepted`, and the names are wrong | `Over`, and send nothing. |
 | 1S e | `accepted`, and something else comes first | `Over`, and send nothing. |
-| | Only one side has 141=Y | Hang up. Except: we asked to reset, and their answer is numbered 1. |
+| | Only one side has 141=Y | Hang up, and don't count it. Except: we asked to reset, and their answer is numbered 1. |
 | | Both do | Both sides are at 1, so our `Logon` is 1 and expected is 2 after theirs. What was sent before is forgotten, and `save` starts again with this `Logon`. |
 | | A `Logon` while `Ready` | Counts. `Reject` (3) it with reason 11, unless it is marked 43=Y. |
 
@@ -32,13 +32,14 @@ at once, without waiting for theirs.
 | 2 d, m, t; 3 b, c, e | Damaged: see below | Skip it. Doesn't count. |
 | 2 e | Below expected, with 43=Y | Ignore it. We have had it. |
 | 2 f | 43=Y and 122 after 52 | `Reject`, reason 10, and hang up. Counts if expected. |
-| 2 g | 43=Y without 122 | `Reject`, reason 1, tag 122. Counts. |
+| 2 g | 43=Y without 122 | `Reject`, reason 1, tag 122. Counts. But a `SequenceReset` (4) is taken as it is: some leave 122 out of those, where it says nothing. |
 | 2 i | Wrong `BeginString` (8) | Hang up. |
 | 2 k | Wrong 49 or 56 | `Reject`, reason 9, and hang up. Counts if expected. |
 | 2 o | `SendingTime` (52) more than 120 s from now | `Reject`, reason 10, and hang up. Counts if expected. |
 | | 34 or 52 missing or unreadable | 34: hang up. 52: `Reject`, reason 1 or 6, tag 52, and it counts. |
 | 14 d | A tag with no value | `Reject`, reason 4. Counts. |
 | | A tag that isn't a number from 1 up, or a field without `=` | `Reject`, reason 0. Counts. |
+| | Data that isn't as long as the field before it says | `Reject`, reason 6, with its tag. Counts. |
 
 Which fields a kind of message may or must have is up to the exchange, and so up
 to you: 2 q, 2 r and the rest of 14 are what `Message.Invalid` is for. Header fields
@@ -50,13 +51,16 @@ including the one before `10=`, 10 isn't last with three digits or isn't the sum
 every byte before it modulo 256, or it is longer than a million bytes. Look for the
 next message from the next `8=FIX` that begins a field or the first byte after what
 was skipped. A bad 9 must not swallow a good message after it, nor make us wait
-for bytes that will never come once one has arrived whole. The value of a data field
-may contain separators, and even something that looks like a whole message. These
-data fields come straight after their length: 90/91, 93/89, 95/96, 212/213, 348/349,
-350/351, 352/353, 354/355, 356/357, 358/359, 360/361, 362/363, 364/365, 445/446,
-618/619, 621/622, 1184/1185, 1397/1398, 1468/1469, 1525/1527, 1578/1579, 1664/1665,
-1678/1697, 1734/1735, 1736/1737, 1749/1750, 2070/2071, 2072/2073, 2074/2075, 2076/2077,
-2111/2112. *(Check this list against the specification.)*
+for bytes that will never come once one has arrived whole.
+
+The value of a data field may contain separators, and even something that looks like
+a whole message. It comes straight after its length, such as 95 and 96. Take the
+length at its word only if the value then ends inside the message, going by 9: if it
+doesn't, one of the two is wrong, and the end might never come. The pairs are the 83
+of FIX 5.0 SP2, which include those of every version before it.
+
+A `Reject` has 45, 372, 371 if there is a tag to blame, and 373, except that FIX 4.2 has
+no reasons above 11, so there a higher one from the caller is left out.
 
 ## Keeping it alive
 
@@ -74,14 +78,14 @@ data fields come straight after their length: 90/91, 93/89, 95/96, 212/213, 348/
 |---|---|---|
 | 8 | A `ResendRequest` | Go through what we sent from 7 to 16 in order, or to the last if 16 is 0 or beyond it. Each of the caller's messages, and each `Reject`, that `resend` keeps goes again with its own number, 43=Y, a new 52, and its first 52 as 122. Each run of others becomes one `SequenceReset` (4) with 123=Y, 43=Y, the first one's number as 34 and the one after the last as 36. A `Reject` is always kept, without asking. |
 | | From 0, or from beyond what we have sent | `Reject`, reason 5, tag 7. Counts. |
-| 20 | Its own number is above expected | Answer it first, then ask for what we are missing. Answer it only this once: it comes again marked 43=Y. |
+| 20 | Its own number is above expected | Answer it first, then ask for what we are missing. Answer it only this once: if it comes again, it is marked 43=Y. |
 | 10 a | 123=Y, its number above expected | As 2 b. |
 | 10 b | At expected, and 36 above it | Expected becomes 36. |
 | 10 c, d | Below expected | As 2 e and 2 c. |
 | 10 e | At expected, and 36 not above it | `Reject`, reason 5, tag 36. Counts. |
 | 11 a, b | 123 not Y, 36 at or above expected | Expected becomes 36, whatever its number. |
 | 11 c | 36 below expected | `Reject`, reason 5, tag 36. Doesn't count. |
-| | Their session message marked 43=Y, at expected | Counts. Nothing else, except a `Reject`, which goes to the caller, and 10. |
+| | Their session message marked 43=Y, at expected | Counts. Nothing else, except a `Reject`, which goes to the caller, and 10 and 11. |
 
 ## Logging off
 
@@ -90,8 +94,9 @@ data fields come straight after their length: 90/91, 93/89, 95/96, 212/213, 348/
 | 12 | `logout` | Send a `Logout`. `Over` when theirs comes, or after ten seconds. |
 | 13 a | Theirs, answering ours | Counts. `Over`. |
 | 13 b | Theirs, unasked | Answer with ours. `Over`, and `reason` is its text. |
-| | Theirs, numbered above expected | The same. What is missing can be asked for next time, so it doesn't count. |
+| | Theirs, numbered above expected | `Logging_out`, and ask for what is missing: it may be the last fill of the day, and there may be no next time. Once expected has passed it, as 13 a or b. If that takes more than ten seconds, the same, with `Logout timeout` as the reason. |
 
 16 is up to you: `send` raises unless `Ready`, so nothing goes out late. 17 is for
 encryption, which a TLS connection does better. 18 and 19 are fields to read
-yourself: 115 and 128, and `Message.again`.
+yourself: 115 and 128, and `Message.again`. `NextExpectedMsgSeqNum` (789) and starting
+again from 1 while logged on aren't supported.
