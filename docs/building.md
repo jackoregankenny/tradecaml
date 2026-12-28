@@ -16,7 +16,7 @@ brew install opam autoconf automake pkgconf
 On Ubuntu or Debian, run this, then [install opam](https://opam.ocaml.org/doc/Install.html) 2.6:
 
 ```sh
-sudo apt install build-essential git curl autoconf pkg-config bubblewrap unzip
+sudo apt install build-essential git curl autoconf pkg-config rsync bubblewrap unzip
 ```
 
 **2. Get tradecaml and install it.** This takes about half an hour the first time, nearly

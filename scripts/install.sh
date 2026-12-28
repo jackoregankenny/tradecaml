@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 # Look for what the compiler needs now, before the slow part.
-need="opam git curl make autoconf pkg-config"
+need="opam git curl make autoconf pkg-config rsync"
 [ "$(uname)" != Darwin ] || need="$need automake"
 missing=
 for tool in $need; do
@@ -17,7 +17,7 @@ done
 if [ -n "$missing" ]; then
   echo "Install these first:$missing" >&2
   echo "  On a Mac:            brew install opam autoconf automake pkgconf" >&2
-  echo "  On Ubuntu or Debian: sudo apt install build-essential git curl autoconf pkg-config" >&2
+  echo "  On Ubuntu or Debian: sudo apt install build-essential git curl autoconf pkg-config rsync" >&2
   echo "  opam on Linux:       https://opam.ocaml.org/doc/Install.html" >&2
   exit 1
 fi
