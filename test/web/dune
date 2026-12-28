@@ -1,5 +1,5 @@
 (executables
- (names widgets_js bids_js slice_js)
+ (names widgets_js bids_js slice_js profit_js)
  (modes js)
  (js_of_ocaml (flags (:standard --pretty --opt 3)))
  (libraries tradecaml tradecaml_web hindsight ui))
@@ -7,12 +7,14 @@
 (rule
  (alias runtest)
  (enabled_if (= %{profile} release))
- (deps widgets_js.bc.js bids_js.bc.js slice_js.bc.js recording.cjs)
+ (deps widgets_js.bc.js bids_js.bc.js slice_js.bc.js profit_js.bc.js recording.cjs)
  (action
   (progn
    (system "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' widgets_js.bc.js")
    (run node recording.cjs)
    (run node recording.cjs dark bids)
+   (system "! grep -o 'function caml_\\(compare_val\\|format_float\\|parse_format\\)\\b' profit_js.bc.js")
+   (run node recording.cjs dark profit_view)
    (run node recording.cjs dark slice_view))))
 
 (alias
@@ -51,3 +53,11 @@
   (progn
    (run node recording.cjs dark slice)
    (run node recording.cjs light slice))))
+
+(rule
+ (alias js)
+ (deps recording.cjs ../../demo/profit.html ../../demo/profit.bc.js)
+ (action
+  (progn
+   (run node recording.cjs dark profit)
+   (run node recording.cjs light profit))))
