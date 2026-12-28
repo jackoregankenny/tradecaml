@@ -73,8 +73,8 @@ your project.
   inside your limit.
 - **A broker connection**, called [`fix`](src/fix/README.md). It speaks FIX, the language
   most brokers use, and catches up by itself when the line drops.
-- **A backtester that can’t cheat**, called [`blind`](src/blind/README.md). Test a
-  strategy on a past day. Code that peeks at the future won’t compile.
+- **A backtester that catches you cheating**, called [`blind`](src/blind/README.md). Test a
+  strategy on a past day. Reading ahead in an array of prices won’t compile.
 - **A time machine for orders**, called [`hindsight`](src/hindsight/README.md). Place any
   order in a past day and see if, and when, it would have traded.
 
@@ -89,8 +89,8 @@ your project.
 - **A record of your profit**, called [`profit`](src/profit/README.md). It splits what you
   made into good prices, what happened just after, holding on and fees.
 - **A check that your strategy still works**, called [`still`](src/still/README.md).
-  Compare live days with the backtest as often as you like. At most 1 in 20 gives a
-  false alarm, ever.
+  Compare live days with the backtest as often as you like. Looking more often doesn’t
+  add [false alarms](src/still/README.md#good-to-know).
 - **A check on your luck**, called [`slice`](src/slice/README.md). Find the trades that lose
   money, then see how often luck alone would look as bad.
 - **Indicators**, called [`ta`](src/ta/README.md). Moving averages, RSI, MACD, Bollinger
@@ -121,13 +121,15 @@ uses.
 ## Get started
 
 tradecaml is written in [OxCaml](https://oxcaml.org), a version of OCaml made by Jane
-Street. This gets everything, compiler included, and takes about half an hour the first
-time. [More about installing](docs/building.md).
+Street. You need a Mac or Linux, Git and [opam](https://opam.ocaml.org/doc/Install.html), OCaml’s
+package manager. This gets everything else, compiler included, and takes about half an hour
+the first time. [More about installing](docs/building.md).
 
 ```sh
 git clone https://github.com/jackoregankenny/tradecaml.git
 cd tradecaml
 scripts/install.sh
+eval "$(opam env --switch=./.oxcaml --set-switch)"
 ```
 
 Then pick a guide.
@@ -211,10 +213,10 @@ the results”. That gives every trade another one’s result. See what you can 
 It is made with [`Slice_view`](src/web/README.md#linked-charts-of-your-trades) and
 [`slice`](src/slice/README.md).
 
-## Backtests that can’t cheat
+## A backtester that catches you cheating
 
 It is easy to write a test that looks at tomorrow’s price by mistake. It makes a bad
-strategy look brilliant, and nothing crashes. With [`blind`](src/blind/README.md), it
+strategy look brilliant, and nothing crashes. With [`blind`](src/blind/README.md), this
 doesn’t compile:
 
 ```ocaml
@@ -269,8 +271,8 @@ And some of the parts:
 
 | | Time | To check it, run |
 |---|---|---|
-| One order through the matching engine, with 100,000 already waiting | 58 ns | `scripts/bench.sh lob_bench` |
-| One Nasdaq message, keeping the books of all 8,906 stocks | 63 ns | `scripts/bench.sh itch_bench` |
+| One order through the matching engine, with about 169,000 already waiting | 58 ns | `scripts/bench.sh lob_bench 4000000` |
+| One Nasdaq message, keeping the books of all 8,906 stocks | 63 ns | `scripts/fetch-data.sh itch-head`, then `scripts/bench.sh itch_bench` |
 | Passing a number from one core to another | 83 ns | `scripts/bench.sh bench_handoff` |
 | Checking and reading a message from a broker | 0.75 µs | `scripts/bench.sh bench_fix` |
 | Trying 540 strategies on 1.35 million market events, on 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
@@ -300,28 +302,29 @@ A nanosecond (ns) is a billionth of a second. All of this was measured on an M4 
 
 It looks like OCaml, and the compiler checks more for you.
 
-- **It can tell when code looks at something it shouldn’t.** That is how `blind` stops a
-  test from peeking.
+- **It can tell when code looks at something it shouldn’t.** That is how `blind` catches a
+  test peeking.
 - **It can promise that code makes no garbage.** Most programs stop now and then to clean up
-  memory. Over 220 functions here are checked to make none, so they don’t cause those
-  pauses.
-- **It stops two cores changing the same thing at once.** That mistake is hard to find in a
-  running program. Here it’s an error before you can run it.
+  memory. Over 220 functions here are checked to make none, except when a list runs out of
+  room and has to grow.
+- **It can stop two cores changing the same thing at once.** That mistake is hard to find in
+  a running program. With `cores` and `handoff`, it’s an error before you can run it.
 - **It runs in both places.** The same code makes a fast program on your machine and a page
   in the browser.
 
 ## Can I trust it?
 
 Most pieces are tested against a second version, written to be simple instead of fast.
-Thousands of random steps go through both, and every answer must match. They are also tested against
-real data and other people’s software: `blind` agrees with a separate replay on
-[1.18 million real trades](src/blind/README.md#how-its-tested), and `fix` trades with
-[QuickFIX](src/fix/README.md#how-its-tested), a well-known FIX engine.
+Thousands of random steps go through both, and every answer must match. They are also tested
+against real data and other people’s software. `blind` agrees with a second simulator on
+[1.18 million pretend trades](src/blind/README.md#how-its-tested) over a real Nasdaq day, and `fix`
+trades with [QuickFIX](src/fix/README.md#how-its-tested), a well-known FIX engine.
 
 It is still young. Names and functions may change. It isn’t on opam, OCaml’s package site,
 so you install it from here. There are no ready-made exchange connections: you write a small
-adapter, and [here are two to copy](test/md/binance_spot.ml). `fix` has never been connected
-to a real broker. [Everything I know is missing](docs/known-gaps.md).
+adapter, and there are two to copy, for [Binance](test/md/binance_spot.ml) and
+[OKX](test/md/okx_books.ml). `fix` has never been connected to a real broker.
+[Everything I know is missing](docs/known-gaps.md).
 
 ## More to read
 

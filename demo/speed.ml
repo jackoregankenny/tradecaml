@@ -287,21 +287,26 @@ let setup_style chart =
   let made = ref None and scratch = Depth.create () in
   let prepare () =
     match Model.data (Chart.source chart), Chart.chart_style chart with
-    | Model.Bars b, (Footprint | Heatmap as style) ->
-        let book = match !made with
-          | Some (owner, book) when owner == b -> book
-          | _ ->
-              Chart.set_trades chart (Gen.synthetic_trades ~from:(Int.max 0 (Bars.length b - 2000)) b);
-              None
-        in
-        let book = match style, book with
-          | Heatmap, None ->
-              let book = Gen.synthetic_book b in
-              Chart.set_book chart book;
-              Some book
-          | _ -> book
-        in
-        made := Some (b, book)
+    | Model.Bars b, style ->
+        (* Let go of the last market's candles. *)
+        (match !made with Some (owner, _) when owner != b -> made := None | _ -> ());
+        if style = Footprint || style = Heatmap then begin
+          let book = match !made with
+            | Some (_, book) -> book
+            | None ->
+                Chart.set_trades chart
+                  (Gen.synthetic_trades ~from:(Int.max 0 (Bars.length b - 2000)) b);
+                None
+          in
+          let book = match style, book with
+            | Heatmap, None ->
+                let book = Gen.synthetic_book b in
+                Chart.set_book chart book;
+                Some book
+            | _ -> book
+          in
+          made := Some (b, book)
+        end
     | _ -> ()
   in
   let select = element "style" in
@@ -340,7 +345,7 @@ let () =
     | Model.Bars b -> Chart.create_candles ~theme ~renderer ~name ~on_ready ~parent b
     | Model.Line s -> Chart.create ~theme ~renderer ~name ~on_ready ~parent s
   in
-  show_renderer renderer;
+  show_renderer (Chart.kind chart);
   let prepare_style, style_ticked =
     if lines then (fun () -> ()), (fun () -> ())
     else begin
@@ -372,27 +377,35 @@ let () =
   click "latest" (fun () -> fly chart ~until:150 Chart.reset);
   (* Twenty trades a second, and a new candle every twelve. *)
   let live = ref None and rng = Gen.rng 1234l and trades = ref 0 in
-  click "live" (fun () ->
-      (match !live with
-      | Some timer ->
-          ignore (Jsx.call Jsx.window "clearInterval" [| timer |]);
-          live := None
-      | None ->
-          let trade () =
-            incr trades;
-            live_step chart rng ~new_point:(!trades mod 12 = 0);
-            style_ticked ()
-          in
-          live := Some (Jsx.call Jsx.window "setInterval" [| Jsx.fn0 trade; Jsx.int 50 |]));
-      text "live" (if Option.is_none !live then "Go live" else "Stop"));
+  let toggle_live () =
+    (match !live with
+    | Some timer ->
+        ignore (Jsx.call Jsx.window "clearInterval" [| timer |]);
+        live := None
+    | None ->
+        let trade () =
+          incr trades;
+          live_step chart rng ~new_point:(!trades mod 12 = 0);
+          style_ticked ()
+        in
+        live := Some (Jsx.call Jsx.window "setInterval" [| Jsx.fn0 trade; Jsx.int 50 |]));
+    text "live" (if Option.is_none !live then "Go live" else "Stop")
+  in
+  click "live" toggle_live;
   let run () =
+    let points = Model.length (Chart.source chart) in
+    let busy on =
+      List.iter (fun id -> Jsx.set (element id) "disabled" (Jsx.bool on))
+        [ "bench"; "count"; "renderer"; "style"; "live"; "all"; "latest" ]
+    in
+    if Option.is_some !live then toggle_live ();
+    busy true;
     text "bench" "Running…";
-    Jsx.set (element "bench") "disabled" (Jsx.bool true);
     run_bench chart ~on_done:(fun rs ->
+        busy false;
         text "bench" "Run it again";
-        Jsx.set (element "bench") "disabled" (Jsx.bool false);
         render_results (element "results") rs;
-        let json = results_json (Chart.kind chart) (Model.length (Chart.model chart)) rs in
+        let json = results_json (Chart.kind chart) points rs in
         Jsx.set Jsx.window "tradecamlBench" (Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.str json |]);
         Jsx.log (Jsx.str json))
   in
