@@ -1309,6 +1309,8 @@ let unit_checks () =
   | exception Invalid_argument _ -> ());
   lod_cache_hits ();
   assert (Text.compact 950. = "950");
+  assert (Text.compact 0. = "0" && Text.compact 0.5 = "0.50" && Text.compact 0.0351 = "0.04");
+  assert (Text.compact 0.00035 = "0.00035" && Text.compact (-0.0012) = "-0.0012" && Text.compact 1e-8 = "0.000000010");
   assert (Text.compact 12345. = "12.3K");
   assert (Text.compact 4_560_000. = "4.56M");
   assert (Text.compact 1.2e9 = "1.20B");
@@ -1667,63 +1669,72 @@ let step_line_shape =
 
 (* ---- Order book depth ---- *)
 
+let test_book b =
+  let book = Book.create ~tick:1. ~row0:(-32) ~rows:64 b and d = Depth.create () in
+  for i = 0 to Bars.length b - 1 do
+    Depth.clear d;
+    Depth.set d ~side:Bid ~price:(i mod 64 - 32) ~size:(int_of_float (Bars.volume b i));
+    Book.record_at book ~i d
+  done;
+  book
+
 let book_bytes bk =
   let out = Buffer.create 1024 in
   for i = Book.first bk to Book.length bk - 1 do
-    let b, o = Book.column bk ~k:0 ~j:(i + Book.origin bk) in
-    Buffer.add_string out (Bytes.sub_string b o (Book.rows bk))
+    Buffer.add_bytes out (Book.column bk ~k:0 ~j:(i + Book.origin bk))
   done;
   Buffer.contents out
 
 let book_incremental =
-  QCheck.Test.make ~count:60 ~name:"book: appends and ticks give the same depth as one sync"
+  QCheck.Test.make ~count:60 ~name:"book: appends and ticks agree with a fresh build at each zoom"
     QCheck.(triple (int_range 0 500) (int_range 2 600) (list_size Gen.(int_range 0 60) (int_range 0 2)))
     (fun (seed, n, ops) ->
       let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
-      let bk = Book.create ~seed () in
-      Book.sync bk b;
-      let r = Gen.rng 3l in
+      let bk = test_book b and d = Depth.create () in
       List.iter
         (fun op ->
           let p = Bars.last_close b in
-          (match op with
-          | 0 ->
-              Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:(p +. 0.05) ~low:(p -. 0.05)
-                ~close:p ~volume:10.
-          | _ -> Bars.tick b ~price:(p +. ((Gen.next r -. 0.5) *. 0.1)) ~volume:3.);
-          Book.sync bk b)
+          if op = 0 then
+            Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:10.
+          else Bars.tick b ~price:p ~volume:3.;
+          let i = Bars.length b - 1 in
+          Depth.clear d;
+          Depth.set d ~side:Bid ~price:(i mod 64 - 32) ~size:(int_of_float (Bars.volume b i));
+          Book.record bk d;
+          ignore (Book.column bk ~k:3 ~j:(i asr 3)))
         ops;
-      let fresh = Book.create ~seed () in
-      Book.sync fresh b;
-      (* A rebuild (price leaving the grid) restarts the walls, so only
-         compare books on the same grid. *)
-      Book.epoch bk > 1
-      || Book.rows bk <> Book.rows fresh || Book.row0 bk <> Book.row0 fresh
-      || not (Float.equal (Book.tick bk) (Book.tick fresh))
-      || book_bytes bk = book_bytes fresh)
+      let fresh = test_book b in
+      let ok = ref (book_bytes bk = book_bytes fresh) in
+      for k = 1 to 6 do
+        let a, z = Book.entries bk k in
+        for j = a to z - 1 do
+          if Book.column bk ~k ~j <> Book.column fresh ~k ~j then ok := false
+        done
+      done;
+      !ok)
+
+let maxima bk k =
+  let a, z = Book.entries bk k in
+  let ok = ref true in
+  for j = a to z - 1 do
+    let col = Book.column bk ~k ~j in
+    for r = 0 to Book.rows bk - 1 do
+      let best = ref 0 in
+      for i = Int.max (Book.first bk) ((j lsl k) - Book.origin bk)
+            to Int.min (Book.length bk - 1) (((j + 1) lsl k) - 1 - Book.origin bk) do
+        best := Int.max !best (Book.depth bk i r)
+      done;
+      if Char.code (Bytes.get col r) <> !best then ok := false
+    done
+  done;
+  !ok
 
 let book_levels_are_max =
   QCheck.Test.make ~count:60 ~name:"book: merged levels hold the largest size per row"
     QCheck.(triple (int_range 0 500) (int_range 2 3000) (int_range 1 6))
     (fun (seed, n, k) ->
       let b = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
-      let bk = Book.create ~seed () in
-      Book.sync bk b;
-      ignore (Book.column bk ~k ~j:((Book.first bk + Book.origin bk) asr k));
-      let a, z = Book.entries bk k in
-      let ok = ref true in
-      for j = a to z - 1 do
-        let col, off = Book.column bk ~k ~j in
-        for r = 0 to Book.rows bk - 1 do
-          let best = ref 0 in
-          for i = Int.max (Book.first bk) ((j lsl k) - Book.origin bk)
-                to Int.min (Book.length bk - 1) (((j + 1) lsl k) - 1 - Book.origin bk) do
-            best := Int.max !best (int_of_float (Float.round (Book.depth bk i r *. 255.)))
-          done;
-          if Char.code (Bytes.get col (off + r)) <> !best then ok := false
-        done
-      done;
-      !ok && Book.rows bk > 0 && Book.rows bk < 1200)
+      maxima (test_book b) k)
 
 let book_backfill =
   QCheck.Test.make ~count:80 ~name:"book: history in front keeps old columns and levels exact"
@@ -1732,32 +1743,12 @@ let book_backfill =
       let full = Gen.bars ~seed:(Int32.of_int (seed + 1)) n in
       let cut = 1 + (seed mod (n - 1)) in
       let b = Feed.slice full cut n in
-      let bk = Book.create ~seed () in
-      Book.sync bk b;
-      let before = book_bytes bk and epoch = Book.epoch bk in
+      let bk = test_book b in
+      let before = book_bytes bk in
+      Book.prepare bk k;
       Bars.prepend b (Feed.slice full 0 cut);
-      Book.sync bk b;
-      if Book.epoch bk <> epoch then true (* didn't fit the grid: rebuilt *)
-      else begin
-        (* The old columns are the tail of the new ones, untouched. *)
-        let after = book_bytes bk in
-        let tail = String.sub after (String.length after - String.length before) (String.length before) in
-        let ok = ref (String.equal tail before && Book.length bk = n && Book.first bk = 0) in
-        ignore (Book.column bk ~k ~j:((Book.first bk + Book.origin bk) asr k));
-        let a, z = Book.entries bk k in
-        for j = a to z - 1 do
-          let col, off = Book.column bk ~k ~j in
-          for r = 0 to Book.rows bk - 1 do
-            let best = ref 0 in
-            for i = Int.max 0 ((j lsl k) - Book.origin bk)
-                  to Int.min (n - 1) (((j + 1) lsl k) - 1 - Book.origin bk) do
-              best := Int.max !best (int_of_float (Float.round (Book.depth bk i r *. 255.)))
-            done;
-            if Char.code (Bytes.get col (off + r)) <> !best then ok := false
-          done
-        done;
-        !ok
-      end)
+      let after = book_bytes bk in
+      String.ends_with ~suffix:before after && Book.length bk = n && Book.first bk = 0 && maxima bk k)
 
 (* ---- Footprint ---- *)
 
@@ -1770,7 +1761,7 @@ let footprint_covers_bars =
     (fun (seed, n, mi) ->
       let b = Gen.bars ~seed:(Int32.of_int seed) n in
       let fp = Footprint.create () in
-      Footprint.sync fp b;
+      Footprint.record fp b (Gen.synthetic_trades b);
       let tick = Footprint.tick fp and merge = [| 1; 2; 5 |].(mi) in
       List.for_all
         (fun i ->
@@ -1778,8 +1769,8 @@ let footprint_covers_bars =
           let raw = Footprint.rows fp and total = fp_total fp in
           Footprint.fill fp b i ~merge;
           let step = float_of_int merge *. tick and r0 = float_of_int (Footprint.row0 fp) in
-          Float.abs (total -. Bars.volume b i) <= float_of_int raw
-          && fp_total fp = total
+          raw > 0 && Float.abs (total -. Bars.volume b i) < 1e-8
+          && Float.abs (fp_total fp -. total) < 1e-8
           && r0 *. step <= Bars.low b i +. 1e-9
           && Bars.high b i < (r0 +. float_of_int (Footprint.rows fp)) *. step +. 1e-9)
         (List.init n Fun.id))
@@ -1789,8 +1780,10 @@ let footprint_records_trades =
     QCheck.(pair (int_range 1 500) (list_size Gen.(int_range 1 40) (int_range 0 4)))
     (fun (seed, ops) ->
       let b = Gen.bars ~seed:(Int32.of_int seed) 50 in
-      let fp = Footprint.create () in
-      Footprint.sync fp b;
+      let fp = Footprint.create () and tape = Trades.create () in
+      let send price size = Trades.append tape ~time:(Bars.last_time b) ~price ~size ~side:Unknown in
+      send (Bars.last_close b) 1.;
+      Footprint.record fp b tape;
       let r = Gen.rng 5l and ok = ref true in
       List.iter
         (fun op ->
@@ -1802,8 +1795,9 @@ let footprint_records_trades =
             Footprint.fill fp b i ~merge:1;
             let before = fp_rows fp and r0 = Footprint.row0 fp in
             let q = p +. (float_of_int (op - 2) *. Footprint.tick fp *. (1. +. Gen.next r)) in
+            send q 3.;
             Bars.tick b ~price:q ~volume:3.;
-            Footprint.sync fp b;
+            Footprint.record fp b tape;
             Footprint.fill fp b i ~merge:1;
             let k = int_of_float (Float.floor ((q /. Footprint.tick fp) +. 1e-7)) - Footprint.row0 fp in
             let was j =
@@ -1815,14 +1809,14 @@ let footprint_records_trades =
             if q > p then ok := !ok && Footprint.ask fp k = ask0 +. 3.
             else if q < p then ok := !ok && Footprint.bid fp k = bid0 +. 3.
           end;
-          Footprint.sync fp b)
+          Footprint.record fp b tape)
         ops;
       (* History in front leaves recorded bars alone. *)
       let i = Bars.length b - 1 in
       Footprint.fill fp b i ~merge:1;
       let before = fp_rows fp in
       Bars.prepend b (Gen.bars ~seed:9l ~start:(Bars.first_time b -. 86400. *. 30.) 20);
-      Footprint.sync fp b;
+      Footprint.record fp b tape;
       Footprint.fill fp b (Bars.length b - 1) ~merge:1;
       !ok && fp_rows fp = before)
 

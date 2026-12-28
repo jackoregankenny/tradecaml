@@ -108,10 +108,9 @@ tradecaml` works from a pin without pulling js_of_ocaml.
 
 ## Phase 1: Market data model (`md`)
 
-Today the only data shape is bars. `Feed.live.trade` has no aggressor side,
-the heatmap's depth and the footprint's history are synthesised, and
-[`lob`](../src/lob/lob.mli) is a matching engine, not a book you fill from a
-feed. This phase adds the three shapes everything else reads.
+**Done so far.** The charts take trades with a side and snapshots of the orders
+waiting at each price. The gallery records live Binance trades and the top 20
+bids and asks. Its made-up example is separate.
 
 **`Trades`.** A columnar tape, built on `Column` like `Bars`:
 
@@ -125,10 +124,8 @@ val time : t -> int -> float            (* and price, size, side *)
 val prepend : t -> t -> unit            (* history in front, as Bars *)
 ```
 
-`Footprint` gains `record : t -> Trades.t -> from:int -> unit` and uses the
-real side; the tick rule stays as the fallback for `Unknown`. Its OHLC
-synthesis moves behind an explicit `synthetic` call so real and made-up
-footprints can't be confused.
+**Done.** `Footprint.record` takes bars and a tape. It uses price changes to
+guess the side only for `Unknown`. `Gen.synthetic_trades` makes up trades for demos.
 
 **`Depth`.** A level-2 book: size at each price, both sides.
 
@@ -159,11 +156,10 @@ zero words allocated.
 `Lob` stays the L3 engine. `Depth.of_lob` and an incremental `Lob` →
 `Depth` sync connect them, so `sim` output draws on the same widgets.
 
-**`Book` (heatmap) from real depth.** Keep the byte-per-row column store and
-its merged levels, but feed it by `Book.record : t -> Depth.t -> time:float
--> unit`. Columns become time buckets (configurable, down to 100 ms), not
-bars, which removes the "columns are per bar" gap. The synthetic generator
-moves to `Gen`.
+**`Book` (heatmap) from real depth.** Done for one column per bar.
+`Book.record` takes `Depth` and keeps the largest size seen at each price.
+`Gen.synthetic_book` makes up orders for demos. Still to do is a choice of
+time per column, down to 100 ms, independent of the bars.
 
 **Feed, second version.** The current record becomes one capability of a
 wider interface. Sketch:
@@ -198,9 +194,8 @@ type t = {
 - The old `Feed.t` stays as a thin adapter; the TradingView datafeed shim
   keeps working.
 
-**Demo.** `demo/binance.ml` adds the depth stream and its REST snapshot. The
-gallery's heatmap and footprint then show real data, closing two entries in
-[known gaps](known-gaps.md).
+**Demo.** The gallery uses full snapshots from the depth stream. A feed
+that starts with a REST snapshot and applies individual changes is still to come.
 
 Done when: property tests cover `Depth` against a naive map model and the
 gap-and-resnapshot state machine; the Nasdaq sample check builds a `Depth`

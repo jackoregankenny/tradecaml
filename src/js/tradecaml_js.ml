@@ -25,7 +25,7 @@
      // Data feeds: bars by symbol and interval, history paged in on scroll.
      const feed = tradecaml.syntheticFeed();  // or your own:
      //   { history(symbol, interval, before, count, done)  -> done({time, open, ...}),
-     //     subscribe(symbol, interval, onTrade(time, price, volume)) -> unsubscribe }
+     //     subscribe(symbol, interval, onTrade(time, price, volume, side?)) -> unsubscribe }
      const live = tradecaml.candleChart(el, { datafeed: feed, symbol: "UREA", interval: "5m" });
      live.setSymbol("DAP"); live.setInterval("1H"); live.onFeedEvent(name => ...);
      live.setStyle("heikin-ashi");  // candles hollow bars heikin-ashi line area baseline
@@ -143,8 +143,34 @@ let bars_to_js b =
     [| ("time", col Bars.time); ("open", col Bars.open_); ("high", col Bars.high);
        ("low", col Bars.low); ("close", col Bars.close); ("volume", col Bars.volume) |]
 
+let trade_side v =
+  if Jsx.is_nullish v then Trades.Unknown
+  else match Jsx.to_string v with
+    | "buy" -> Trades.Buy | "sell" -> Sell | "unknown" -> Unknown
+    | _ -> invalid_arg "tradecaml: invalid side"
+
+(* Exchanges often send numbers as strings, and JavaScript would join two
+   sizes, "2" and "3", into "23". *)
+let finite v = Jsx.to_bool (Jsx.call (Jsx.get Jsx.global "Number") "isFinite" [| v |])
+let number v = if finite v then Jsx.to_float v else invalid_arg "tradecaml: expected a finite number"
+
+let integer v =
+  let n = Jsx.to_int v in
+  if float_of_int n <> number v then invalid_arg "tradecaml: expected integer";
+  n
+
+let trades_of a =
+  let tape = Trades.create () in
+  for i = 0 to integer (Jsx.get a "length") - 1 do
+    let p = Jsx.get a (string_of_int i) in
+    let field k = number (Jsx.get p k) in
+    Trades.append tape ~time:(field "time") ~price:(field "price") ~size:(field "size")
+      ~side:(trade_side (Jsx.get p "side"))
+  done;
+  tape
+
 (* A JS datafeed: { history(symbol, interval, before, count, done(bars)),
-   subscribe(symbol, interval, onTrade(time, price, volume)) -> unsubscribe }.
+   subscribe(symbol, interval, onTrade(time, price, volume, side?)) -> unsubscribe }.
    [before] is Infinity for the latest bars; intervals are "1m" .. "W". *)
 let feed_of_js o =
   { Feed.symbols = [];
@@ -159,8 +185,8 @@ let feed_of_js o =
         let unsub =
           Jsx.call o "subscribe"
             [| Jsx.str symbol; Jsx.str (Interval.label interval);
-               Jsx.fn6 (fun t p v _ _ _ ->
-                   live.trade ~time:(Jsx.to_float t) ~price:(Jsx.to_float p) ~volume:(Jsx.to_float v);
+               Jsx.fn6 (fun t p v side _ _ ->
+                   live.trade_with_side ~side:(trade_side side) ~time:(number t) ~price:(number p) ~volume:(number v);
                    Jsx.null) |]
         in
         fun () -> if not (Jsx.is_nullish unsub) then ignore (Jsx.fun_call unsub [||])) }
@@ -189,7 +215,8 @@ let synthetic_feed () =
         Jsx.fn6 (fun symbol interval f _ _ _ ->
             let stop =
               feed.subscribe ~symbol:(Jsx.to_string symbol) ~interval:(interval_of interval)
-                { trade = (fun ~time ~price ~volume -> ignore (Jsx.fun_call f [| Jsx.num time; Jsx.num price; Jsx.num volume |]));
+                { trade_with_side = (fun ~side:_ ~time:_ ~price:_ ~volume:_ -> assert false);
+                  trade = (fun ~time ~price ~volume -> ignore (Jsx.fun_call f [| Jsx.num time; Jsx.num price; Jsx.num volume |]));
                   bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) }
             in
             Jsx.fn0 stop)) |]
@@ -204,6 +231,23 @@ let candle_methods chart =
   let f = Jsx.to_float in
   (* An association list: Hashtbl would link Random and with it Printf. *)
   let ids = ref [] and next = ref 0 in
+  let lots = ref [||] in
+  let record_depth tick row0 sizes _ _ _ =
+    let bars = Model.bars (Chart.source chart) and tick = f tick and row0 = integer row0 in
+    let rows = integer (Jsx.get sizes "length") in
+    let book = match Chart.book chart with
+      | Some b ->
+          if tick <> Book.tick b || row0 <> Book.row0 b || rows <> Book.rows b then
+            invalid_arg "tradecaml: depth grid changed";
+          b
+      | None -> Book.create ~tick ~row0 ~rows bars
+    in
+    if Array.length !lots <> rows then lots := Array.make rows 0;
+    for i = 0 to rows - 1 do !lots.(i) <- integer (Jsx.get sizes (string_of_int i)) done;
+    Book.record_rows book !lots;
+    if Option.is_none (Chart.book chart) then Chart.set_book chart book else Chart.invalidate chart;
+    Jsx.null
+  in
   [| ("addIndicator",
         m2 (fun name params ->
             let ind = Chart.add_indicator chart (spec_of name params) in
@@ -232,7 +276,12 @@ let candle_methods chart =
             Chart.append_bar chart ~time:(f t) ~open_:(f o) ~high:(f h) ~low:(f l) ~close:(f c)
               ~volume:(f v);
             Jsx.null));
-       ("tick", m2 (fun p v -> Chart.tick chart ~price:(f p) ~volume:(f v); Jsx.null));
+       ("tick", Jsx.fn6 (fun p v side _ _ _ ->
+           Chart.tick ~side:(trade_side side) chart ~price:(number p) ~volume:(number v); Jsx.null));
+       ("recordDepth", Jsx.fn6 record_depth);
+       ("setTrades", m2 (fun a tick ->
+           Chart.set_trades ?tick:(if Jsx.is_nullish tick then None else Some (number tick)) chart (trades_of a);
+           Jsx.null));
        ("setData", m1 (fun o -> Chart.set_bars chart (bars_of o)));
        ("fit", m0 (fun () -> Chart.fit chart));
        ("reset", m0 (fun () -> Chart.reset chart));
@@ -294,7 +343,6 @@ let interval_of_resolution v =
       | Some m when m > 0 -> Minutes m
       | _ -> Option.value (Interval.of_label r) ~default:(Interval.Minutes 1))
 
-let finite v = Jsx.to_bool (Jsx.call (Jsx.get Jsx.global "Number") "isFinite" [| v |])
 let num_or v d = if finite v then Jsx.to_float v else d
 let length v = Jsx.to_int (Jsx.get v "length")
 let at v i = Jsx.call v "at" [| Jsx.int i |]

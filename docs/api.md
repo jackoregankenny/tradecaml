@@ -96,6 +96,64 @@ Here `el` is your box. Choose either chart. Use arrays when you create a chart o
 An indicator is a calculation such as a moving average. `addIndicator` returns the id
 to remove it later. [What each indicator shows](chart-types.md#indicators-and-panes).
 
+## Trades and orders
+
+Price bars alone give you candles. For a [footprint](chart-types.md#footprint), give
+the chart a tape, the list of trades in time order. Times can repeat. For a
+[heatmap](chart-types.md#liquidity-heatmap), give it a snapshot of the orders
+waiting at each price whenever the book changes.
+
+```ocaml
+let tape = Trades.create () in
+Trades.append tape ~time ~price ~size ~side:Sell;
+Chart.set_trades ~tick:0.25 chart tape;
+Chart.tick chart ~side:Buy ~price ~volume;
+
+let book = Book.create ~tick:0.25 ~row0:19800 ~rows:400 bars in
+Chart.set_book chart book;
+Book.record book depth;
+Chart.invalidate chart
+```
+
+Use the same `bars` you gave the chart. Here the first price is 19,800 ticks of
+0.25 each, or 4,950. Use those ticks in [Depth](../src/md/depth.mli) and keep the
+same unit of size, called a lot, throughout. `Book.record` takes the current bar.
+Use `Book.record_at book ~i depth` for an earlier bar.
+
+```js
+candles.setTrades([{time, price, size, side: "sell"}], 0.25);
+candles.tick(price, volume, "buy");
+candles.recordDepth(0.25, 19800, [12, 4, 0, -6]);
+```
+
+Each JavaScript snapshot lists every price in the book. Here there are bids for 12
+lots at 4,950 and 4 at 4,950.25, then an empty price and an offer of 6 at 4,950.75.
+The bars beside the price axis always show the last snapshot. The shaded column keeps
+the most seen at each price since its bar began. Keep the same tick, first price in
+ticks and number of rows (1 to 8,192). Use whole lots up to 2,147,483,647 per price.
+
+Many exchanges send numbers as text, like `"0.35"`. Turn them into numbers first, with
+`Number(...)`. The chart refuses text, because JavaScript would join two sizes, `"2"`
+and `"3"`, into `"23"`. When it refuses something, nothing changes.
+
+The 0.25 after the trades is the footprint’s tick, the price step each row covers. Give
+your market’s own to see every price. If you leave it out, the chart picks a step from
+how far recent bars moved.
+
+Setting trades replaces the tape and leaves the bar totals alone. Each live trade
+then goes into both the tape and the bar. In OCaml the chart appends to the tape you
+passed in. After adding older trades with `Trades.prepend`, call `Chart.set_trades`
+again. Replacing the bars clears the tape and book.
+
+If a live trade is reported a moment late, it counts in its bar at the time of the
+trade before it. Trades for a bar that has already closed are left out.
+
+The chart keeps every live trade, about 33 bytes each, so you can switch to a footprint
+at any time. That’s 33 MB for a million trades. To let them go, set an empty tape.
+
+Leave out the side if you don’t know it. The chart then guesses from price changes.
+In JavaScript the choices are `"buy"`, `"sell"` and `"unknown"`.
+
 ## Data feeds
 
 To load bars as you scroll and follow live trades, give a candle chart a feed, a symbol
@@ -105,7 +163,7 @@ To load bars as you scroll and follow live trades, give a candle chart a feed, a
 | Function you supply | What to do |
 |---|---|
 | `history` | Give `done` the last `count` bars strictly before `before`, oldest first. `Infinity` asks for the latest. Fewer bars mean there are no more |
-| `subscribe` | Call `onTrade` with the time, price and volume of each trade. Return a function that stops the updates |
+| `subscribe` | Call `onTrade` with time, price, volume and optionally the side, in time order. Return a function that stops the updates |
 
 Fill in the fetch and connection calls for your feed.
 
@@ -113,11 +171,14 @@ Fill in the fetch and connection calls for your feed.
 const chart = tradecaml.candleChart(el, {
   datafeed: {
     history(symbol, interval, before, count, done) { fetchBars(...).then(done) },  // done({time, open, high, low, close, volume})
-    subscribe(symbol, interval, onTrade) { const ws = ...; return () => ws.close() },  // onTrade(time, price, volume)
+    subscribe(symbol, interval, onTrade) { const ws = ...; return () => ws.close() },  // onTrade(time, price, volume, side)
   },
   symbol: "UREA", interval: "15m" });
 chart.setSymbol("DAP"); chart.setInterval("1H"); chart.onFeedEvent(e => ...);  // loading, loaded, prepended, live
 ```
+
+In OCaml call `live.trade ~time ~price ~volume` or
+`live.trade_with_side ~side:Sell ~time ~price ~volume`.
 
 [`Feed.session`](../src/engine/feed.mli) works without a screen. `Feed.load` asks for the
 newest bars, 2,000 unless you say otherwise. Call `Feed.backfill` whenever the view moves.

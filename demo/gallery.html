@@ -31,7 +31,7 @@
 <main>
   <header>
     <h1>tradecaml gallery</h1>
-    <p>Each section is one library at work on live BTC/USDT from Binance's public market data: history paged in as you scroll left, live trades over a websocket. The libraries don't know where the data comes from; this page plugs in a small feed adapter. Drag to pan, wheel to zoom, drag the axes to scale. The stat lines read the engine as it runs. <a href="index.html">Full demo →</a></p>
+    <p>The BTC/USDT charts use live Binance data. The separate worked example uses made-up data. On the live charts you get history paged in as you scroll left, live trades over a websocket. The libraries don't know where the data comes from; this page plugs in a small feed adapter. Drag to pan, wheel to zoom, drag the axes to scale. The stat lines read the engine as it runs. <a href="index.html">Full demo →</a></p>
   </header>
 
   <section>
@@ -58,8 +58,21 @@
 
   <section>
     <div class="head"><span class="lib">market · Footprint</span><h2>Footprint</h2>
-      <p>Volume at each price inside the bar, bid against ask, with delta shading, the point of control and diagonal imbalances. Live trades are classified by the tick rule as they arrive.</p></div>
+      <p>Volume at each price inside the bar, bid against ask, with delta shading, the point of control and diagonal imbalances. Binance tells us who bought or sold first by crossing the spread. Until a trade arrives you see ordinary candles.</p></div>
     <div class="chart" id="footprint"></div><div class="stat" id="footprint-stat"></div>
+  </section>
+
+  <section>
+    <div class="head"><span class="lib">market · Book</span><h2>Live liquidity heatmap</h2>
+      <p>Each minute shows the largest amount seen at each price in Binance’s top 20 bids and asks. The bars at the right show the latest snapshot. Recording starts when you open this page.</p></div>
+    <div class="chart" id="depth"></div><div class="stat" id="depth-stat"></div>
+  </section>
+
+  <section>
+    <div class="head"><span class="lib">market · Gen</span><h2>A worked example with made-up data</h2>
+      <p>These two charts use the same made-up bars and trades. The heatmap also has made-up orders, so you can see a full history without waiting for the live feed.</p></div>
+    <div class="chart" id="example-book"></div>
+    <div class="chart" id="example-trades"></div>
   </section>
 
   <section>

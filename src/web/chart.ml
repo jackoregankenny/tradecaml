@@ -139,8 +139,9 @@ type t = {
   sessions : Sessions.out;  (* SVP / TPO styles *)
   mutable markers : Float.Array.t;  (* line-with-markers dots, as rects *)
   mutable n_markers : int;
-  mutable book : Book.t option;  (* depth for the heatmap style, made on first use *)
-  footprint : Footprint.t;
+  mutable book : Book.t option;
+  mutable trades : Trades.t;
+  mutable footprint : Footprint.t;
   mutable fp_on : bool;  (* footprint style, zoomed in far enough to draw it *)
   mutable bubbles : Float.Array.t;  (* x y r kind *)
   mutable n_bubbles : int;
@@ -387,80 +388,76 @@ let markers t ~group =
 
 (* ---- Heatmap geometry ---- *)
 
-let book t =
-  match t.book with
-  | Some b -> b
-  | None ->
-      let b = Book.create () in
-      t.book <- Some b;
-      b
-
 (* A price's y on the plot, log-aware. *)
 let price_y t (v : View.t) (pr : View.rect) p =
   pr.top +. ((v.y1 -. (if is_log t then View.log_y p else p)) *. (pr.height /. (v.y1 -. v.y0)))
 
-let biggest_trade bk i0 i1 =
+let biggest_trade bk fp i0 i1 =
   let biggest = ref 0. in
   for i = i0 to i1 do
-    for q = 0 to Book.trades_per - 1 do biggest := Float.max !biggest (Book.trade_size bk i q) done
+    if Book.has_depth bk i then biggest := Float.max !biggest (Footprint.trade_size fp i 0)
   done;
   !biggest
 
 (* Trades as bubbles sized by the square root of their share of the
    biggest, from 2 px up to the bar's width. *)
 let trade_bubbles t bk ~i0 ~i1 =
+  let fp = t.footprint in
   let v = Model.view t.model and pr = Model.plot t.model and d = dpr t in
-  let sx = pr.width /. (v.x1 -. v.x0) and biggest = biggest_trade bk i0 i1 in
+  let sx = pr.width /. (v.x1 -. v.x0) and biggest = biggest_trade bk fp i0 i1 in
   let rmax = Float.min (14. *. d) (Float.max (3. *. d) (sx *. 1.4)) in
-  let need = 4 * (i1 - i0 + 1) * Book.trades_per in
+  let need = 4 * (i1 - i0 + 1) * 2 in
   if need > Float.Array.length t.bubbles then t.bubbles <- Float.Array.create (need + (need / 2));
   if biggest > 0. then
     for i = i0 to i1 do
-      for q = 0 to Book.trades_per - 1 do
-        let r = rmax *. sqrt (Book.trade_size bk i q /. biggest) in
+      if Book.has_depth bk i then for q = 0 to 1 do
+        let r = rmax *. sqrt (Footprint.trade_size fp i q /. biggest) in
         if r >= 2. *. d then
-          push_bubble t (pr.left +. ((float_of_int i -. v.x0) *. sx)) (price_y t v pr (Book.trade_price bk i q)) r
-            (if Book.trade_buy bk i q then 0. else 1.)
+          push_bubble t (pr.left +. ((float_of_int i -. v.x0) *. sx)) (price_y t v pr (Footprint.trade_price fp i q)) r
+            (if Footprint.trade_buy fp i q then 0. else 1.)
       done
     done
 
-(* Book row [r] of the last bar as a bar against the axis, if visible:
-   bids (kind 2) below the close, asks (kind 3) above. *)
-let ladder_row t bk ~last ~close ~width r =
+(* The right edge shows the latest snapshot, including removals.
+   Width follows the square root of lots and colour comes from the resting side. *)
+let book_ladder t bk =
   let v = Model.view t.model and pr = Model.plot t.model in
-  let d = Book.depth bk last r and tick = Book.tick bk in
-  let lo = float_of_int (Book.row0 bk + r) *. tick in
-  let y0 = Float.round (price_y t v pr (lo +. tick)) and y1 = Float.round (price_y t v pr lo) in
-  let y1 = if y1 -. y0 >= 3. then y1 -. 1. else Float.max y1 (y0 +. 1.) in
-  if d > 0.02 && y1 > pr.top && y0 < pr.top +. pr.height then begin
-    let right = pr.left +. pr.width in
-    put_rect t.ladder t.n_ladder (right -. Float.max 1. (Float.round (width *. d))) y0 right y1
-      (if lo +. tick <= close then 2. else 3.);
-    t.n_ladder <- t.n_ladder + 1
-  end
-
-let book_ladder t bk bars =
-  let last = Bars.length bars - 1 and rows = Book.rows bk in
+  let rows = Book.rows bk and tick = Book.tick bk and peak = ref 1 in
+  for r = 0 to rows - 1 do peak := Int.max !peak (abs (Book.latest bk r)) done;
   let need = rows * Candles.stride in
-  if need > Float.Array.length t.ladder then t.ladder <- Float.Array.create (need + (need / 2));
-  let width = Float.round ((Model.plot t.model).width *. 0.09) and close = Bars.close bars last in
-  for r = 0 to rows - 1 do ladder_row t bk ~last ~close ~width r done
+  if need > Float.Array.length t.ladder then t.ladder <- Float.Array.create need;
+  let width = pr.width *. 0.09 /. sqrt (float_of_int !peak) and right = pr.left +. pr.width in
+  for r = 0 to rows - 1 do
+    let lots = Book.latest bk r in
+    if lots <> 0 then begin
+      let lo = float_of_int (Book.row0 bk + r) *. tick in
+      let y0 = Float.round (price_y t v pr (lo +. tick)) and y1 = Float.round (price_y t v pr lo) in
+      if y1 > pr.top && y0 < pr.top +. pr.height then begin
+        let w = Float.max 1. (Float.round (width *. sqrt (float_of_int (abs lots)))) in
+        put_rect t.ladder t.n_ladder (right -. w) y0 right (Float.max (y0 +. 1.) (y1 -. 1.))
+          (if lots > 0 then 2. else 3.);
+        t.n_ladder <- t.n_ladder + 1
+      end
+    end
+  done
 
 (* Trade bubbles (zoomed in far enough to tell bars apart) and the current
    book as bars against the right edge. *)
 let heat_geometry t bars ~group =
   t.n_bubbles <- 0;
   t.n_ladder <- 0;
-  let bk = book t in
-  Book.sync bk bars;
-  let k = ref 0 in
-  while 1 lsl !k < group do incr k done;
-  t.heat_level <- !k;
-  let v = Model.view t.model and n = Bars.length bars in
-  let i0 = Int.max (Book.first bk) (int_of_float (Float.floor v.x0)) in
-  let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
-  if group <= 2 && i0 <= i1 then trade_bubbles t bk ~i0 ~i1;
-  if n > Book.first bk then book_ladder t bk bars
+  match t.book with
+  | None -> ()
+  | Some bk ->
+      let k = ref 0 in
+      while 1 lsl !k < group do incr k done;
+      t.heat_level <- !k;
+      if group <= 2 then begin
+        Footprint.record t.footprint bars t.trades;
+        let i0, i1 = visible_bars t in
+        if i0 < i1 then trade_bubbles t bk ~i0 ~i1:(i1 - 1)
+      end;
+      book_ladder t bk
 
 (* ---- Price axis ---- *)
 
@@ -644,7 +641,7 @@ let candle_geometry t b shown =
   t.fp_on <- false;
   (match t.chart_style with
   | Style.Footprint ->
-      Footprint.sync t.footprint b;
+      Footprint.record t.footprint b t.trades;
       t.fp_on <- plot.width /. (v.x1 -. v.x0) >= 52. *. dpr t
   | _ -> ());
   Candles.set_layout (Model.candles t.model) (if t.fp_on then Candles.Hidden else Style.layout t.chart_style);
@@ -1673,7 +1670,7 @@ let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~defa
       drawings = []; selected = None; tool = None; placing = None; magnet = false;
       on_tool = ignore; on_drawings = ignore; drawn_at = neg_infinity; session = None; on_feed = ignore;
       chart_style = Style.Candles; vp = false; profile = Profile.out (); sessions = Sessions.out ();
-      markers = Float.Array.create 1024; n_markers = 0; book = None; footprint = Footprint.create (); fp_on = false;
+      markers = Float.Array.create 1024; n_markers = 0; book = None; trades = Trades.create (); footprint = Footprint.create (); fp_on = false;
       bubbles = Float.Array.create 1024; n_bubbles = 0; ladder = Float.Array.create 1024; n_ladder = 0;
       heat_level = 0; heat_image = Jsx.el "canvas"; derived = Style.derived (); main_lod = Lod.out ();
     }
@@ -1754,8 +1751,31 @@ let set_series t s =
   repane t;
   refresh t
 
+let clear_market t =
+  (match t.backend with Gpu (g, _) -> Gpu.forget_book g | _ -> ());
+  t.trades <- Trades.create ();
+  t.footprint <- Footprint.create ();
+  t.book <- None
+
+let source_bars t = Model.bars t.source
+
+let set_trades ?tick t tape =
+  let fp = match tick with None -> t.footprint | Some tick -> Footprint.create ~tick () in
+  Footprint.record fp (source_bars t) tape;
+  t.footprint <- fp;
+  t.trades <- tape;
+  refresh t
+
+let book t = t.book
+
+let set_book t book =
+  if Book.bars book != source_bars t then invalid_arg "Chart.set_book";
+  t.book <- Some book;
+  refresh t
+
 let set_bars t b =
   disconnect t;
+  clear_market t;
   Model.set_data t.source (Model.Bars b);
   repane t;
   reset_view t;
@@ -1766,7 +1786,15 @@ let append_bar t ~time ~open_ ~high ~low ~close ~volume =
   Model.append_bar t.source ~time ~open_ ~high ~low ~close ~volume;
   refresh t
 
-let tick t ~price ~volume =
+(* Venues can report a trade a moment late. It counts from the last one's time. *)
+let[@zero_alloc] on_trade t ~side ~time ~price ~volume =
+  let n = Trades.length t.trades in
+  let time = if n = 0 then time else Float.max time (Trades.time t.trades (n - 1)) in
+  Footprint.check_trade t.footprint ~price ~size:volume;
+  Trades.append t.trades ~time ~price ~size:volume ~side
+
+let tick ?(side = Trades.Unknown) t ~price ~volume =
+  on_trade t ~time:(Bars.last_time (source_bars t)) ~price ~volume ~side;
   Model.tick t.source ~price ~volume;
   refresh t
 
@@ -1779,11 +1807,12 @@ let reset t =
 let connect t feed ~symbol ~interval =
   if not (is_bars t) then invalid_arg "Chart.connect: feeds need a candle chart";
   disconnect t;
-  let s = Feed.session feed t.source in
+  let s = Feed.session ~on_trade:(on_trade t) feed t.source in
   Feed.set_on_event s (fun ev ->
       (match ev with
       | Feed.Loading -> ()
       | Feed.Loaded ->
+          clear_market t;
           t.name <- Feed.symbol s ^ " · " ^ Interval.label (Feed.interval s);
           t.selected <- None;
           reset_view t;

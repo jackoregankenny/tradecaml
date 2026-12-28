@@ -421,6 +421,96 @@ if (process.argv[2]) {
     assert.equal(live.size, 1);
     widget.remove();
     assert.equal(live.size, 0);
+    // Several prints between frames, including a buy on a downtick.
+    const host = new Element("div");
+    const bars = {time:[0,60],open:[10,10],high:[12,12],low:[8,8],close:[10,10],volume:[100,100]};
+    let send;
+    const c = tradecaml.candleChart(host, {renderer:"canvas", visibleBars:2, symbol:"A", interval:"1m",
+      datafeed:{history(s,i,b,n,done) { done(bars) }, subscribe(s,i,f) { send = f }}});
+    const root = host.children[0];
+    root.clientWidth = 900; root.clientHeight = 600; root.resize();
+    const ctx = root.children[0].ctx;
+    c.setStyle("footprint");
+    c.setTrades([{time:1, price:10, size:17, side:"sell"}]);
+    send(65, 11, 23, "sell"); send(66, 9, 41, "buy");
+    c.tick(10, 7); c.tick(10, 13, "sell");
+    // A trade reported late, but from the same bar.
+    send(62, 9, 5, "sell");
+    frame(0);
+    for (const label of ["-17", "23", "41", "5", "7", "13", "+7"])
+      assert(ctx.texts().includes(label), "missing footprint " + label + " in " + ctx.texts());
+    assert.throws(() => c.tick(10, 13, "bad"));
+    assert.throws(() => c.setTrades([{time:1,price:1,size:-1}]));
+    for (const tick of [0, -1, NaN, "wide"]) assert.throws(() => c.setTrades([], tick));
+    // One row per tick of 2, so 8 and 9 share one. Without a tick the rows stay.
+    for (const tick of [2, undefined]) {
+      c.setTrades([{time:1, price:8, size:4, side:"sell"}, {time:2, price:9, size:15, side:"sell"}], tick);
+      ctx.reset(); frame(0);
+      assert(ctx.texts().includes("19"), "8 and 9 in one row: " + ctx.texts());
+    }
+    // Numbers as strings would add up to "23". Refused, and the old trades stay.
+    const print = {time:1, price:10, size:7, side:"buy"};
+    for (const bad of [{size:"2"}, {size:null}, {price:"10"}, {time:Infinity}, {time:undefined}])
+      assert.throws(() => c.setTrades([print, {...print, ...bad}]));
+    assert.throws(() => c.setTrades(new Array(2147483649)));
+    assert.throws(() => c.tick("10", 1));
+    assert.throws(() => send(66, 10, "1"));
+    c.tick(10, 1); ctx.reset(); frame(0);
+    assert(ctx.texts().includes("19") && !ctx.texts().includes("7"));
+    c.setTrades([{...print, size:0.00035}], 1);
+    ctx.reset(); frame(0);
+    assert(ctx.texts().includes("+0.00035"), "small sizes: " + ctx.texts());
+    c.setData(bars); ctx.reset(); frame(1);
+    assert(!ctx.texts().includes("-17") && !ctx.texts().includes("+12"));
+    let pixels;
+    Recording.prototype.createImageData = (w,h) => ({data:new Uint8ClampedArray(4*w*h)});
+    Recording.prototype.putImageData = image => { pixels = new Uint32Array(image.data.buffer) };
+    c.setStyle("heatmap");
+    c.recordDepth(1, 9, [4,0,-8]);
+    c.recordDepth(1, 9, [0,0,-1]);
+    assert.throws(() => c.recordDepth(1, 9, [1,2.5,3]));
+    frame(2);
+    assert.equal(pixels.filter(x => x).length, 2);
+    c.destroy();
+    const mount = visibleBars => {
+      const host = new Element("div"), c = tradecaml.candleChart(host, {renderer:"canvas", visibleBars});
+      const root = host.children[0];
+      root.clientWidth = 900; root.clientHeight = 600; root.resize();
+      return c;
+    };
+    // Trades that came before any bar must still draw once one arrives, and
+    // a refused trade must not decide the rows.
+    let d = mount(2);
+    d.setStyle("footprint");
+    d.setTrades([{time:0, price:20000, size:1}]);
+    d.appendBar(60, 1, 1, 1, 1, 1);
+    frame(3);
+    assert.throws(() => d.tick(1, -1));
+    d.appendBar(120, 10000, 10000, 10000, 10000, 1);
+    d.tick(10000, 1); d.tick(1e9, 1);
+    frame(4);
+    d.destroy();
+    // An order in a bar just off the screen must not dim the ones on it.
+    let drawn;
+    Recording.prototype.drawImage = function (image, x, y, w, h) { drawn = {x, w, bounds:this.bounds} };
+    const faint = [1, 2147483647].map(lots => {
+      const c = mount(8);
+      c.setStyle("heatmap");
+      for (let i = 0; i < 10; i++) { c.appendBar(i * 60, 10, 12, 8, 10, 100); c.recordDepth(1, 10, [i === 1 ? lots : 1]) }
+      c.reset(); frame(5);
+      c.destroy();
+      return pixels.filter(x => x >>> 24 < 255).length;
+    });
+    assert.deepEqual(faint, [0, 0]);
+    // The last pair of bars has one bar in it. Its colour stops with it.
+    d = mount(601);
+    d.setStyle("heatmap");
+    for (let i = 0; i < 601; i++) d.appendBar(i * 60, 10, 12, 8, 10, 100);
+    d.recordDepth(1, 10, [20]);
+    d.reset(); frame(6);
+    const [left, , width] = drawn.bounds, pair = drawn.w / 301;
+    assert(Math.abs(drawn.x + drawn.w - (left + width) - pair / 2) < 0.01, JSON.stringify(drawn));
+    d.destroy();
     console.log("feed: one request for each change, nothing left subscribed");
     return;
   }

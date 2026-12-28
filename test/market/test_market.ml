@@ -38,67 +38,6 @@ let edit_ring () =
 
 let () = edit_ring ()
 
-(* Keep the grid and the initial walls fixed for byte-for-byte comparisons.
-   Across prepends walls have their own seed, so reduce the raw columns
-   independently and compare every merged group instead. *)
-let book_frames () =
-  let rng = Random.State.make [| 781 |] and book = Book.create () in
-  let b = Bars.create () in
-  append b 0. (-10.);
-  append b 1. 10.;
-  let check () =
-    Book.sync book b;
-    let n = Bars.length b and org = Bars.origin b in
-    assert (Book.length book = n && Book.origin book = org);
-    if org = 0 then begin
-      let fresh = Book.create () in
-      Book.sync fresh b;
-      for i = 0 to n - 1 do
-        let read t =
-          let bytes, off = Book.column t ~k:0 ~j:i in
-          Bytes.sub_string bytes off (Book.rows t)
-        in
-        assert (read fresh = read book);
-        for m = 0 to Book.trades_per - 1 do
-          assert (Book.trade_price fresh i m = Book.trade_price book i m);
-          assert (Book.trade_size fresh i m = Book.trade_size book i m);
-          assert (Book.trade_buy fresh i m = Book.trade_buy book i m)
-        done
-      done
-    end;
-    let k = 1 + Random.State.int rng 5 in
-    Book.prepare book k;
-    let a, z = Book.entries book k in
-    assert (a = org asr k && z = ((org + n - 1) asr k) + 1);
-    for j = a to z - 1 do
-      let bytes, off = Book.column book ~k ~j in
-      let expected = Bytes.make (Book.rows book) '\000' in
-      for p = Int.max org (j lsl k) to Int.min (org + n) ((j + 1) lsl k) - 1 do
-        let col, start = Book.column book ~k:0 ~j:p in
-        Bytes.iteri (fun r x -> if Bytes.get col (start + r) > x then Bytes.set expected r (Bytes.get col (start + r))) expected
-      done;
-      assert (Bytes.sub bytes off (Book.rows book) = expected)
-    done
-  in
-  check ();
-  for i = 2 to 180 do
-    let p = Random.State.float rng 16. -. 8. in
-    (match Random.State.int rng 4 with
-    | 0 when i > 90 ->
-        let older = Bars.create () in
-        append older (-.float_of_int i) p;
-        Bars.prepend b older
-    | 1 -> Bars.tick b ~price:p ~volume:1.
-    | 2 when Bars.length b > 2 ->
-        let j = 2 + Random.State.int rng (Bars.length b - 2) in
-        Bars.set b j ~open_:p ~high:p ~low:p ~close:p ~volume:3.
-    | _ -> append b (float_of_int i) p);
-    if Random.State.bool rng then check ()
-  done;
-  check ()
-
-let () = book_frames ()
-
 let bar_times () =
   let b = Bars.create () and rng = Random.State.make [| 22 |] in
   let check time =
@@ -115,53 +54,6 @@ let bar_times () =
 
 let () = bar_times ()
 
-(* The forming bar can leave the grid and return between two frames.
-   A rebuild must cover every high and low, even without an append. *)
-let book_grid () =
-  let b = Bars.create () and book = Book.create () in
-  append b 0. 100.;
-  Book.sync book b;
-  let check () =
-    Book.sync book b;
-    let lo = float_of_int (Book.row0 book) *. Book.tick book in
-    let hi = float_of_int (Book.row0 book + Book.rows book) *. Book.tick book in
-    for i = 0 to Bars.length b - 1 do
-      assert (lo <= Bars.low b i && Bars.high b i < hi)
-    done
-  in
-  let epoch = Book.epoch book in
-  Bars.tick b ~price:105. ~volume:2.;
-  Bars.tick b ~price:100. ~volume:2.;
-  check ();
-  assert (Book.epoch book > epoch);
-  let rng = Random.State.make [| 31 |] in
-  for i = 1 to 100 do
-    let p = Random.State.float rng 400. -. 200. in
-    (match Random.State.int rng 4 with
-    | 0 -> append b (float_of_int i) p
-    | 1 ->
-        let older = Bars.create () in
-        append older (Bars.first_time b -. 1.) p;
-        Bars.prepend b older
-    | 2 -> Bars.set b (Random.State.int rng (Bars.length b)) ~open_:p ~high:p ~low:p ~close:p ~volume:0.
-    | _ -> Bars.tick b ~price:p ~volume:1.);
-    if Random.State.bool rng then check ()
-  done;
-  check ()
-
-let () = book_grid ()
-
-let () =
-  let book = Book.create () and b = Bars.create () in
-  append b 0. 100.;
-  Book.sync book b;
-  let empty = Bars.create () in
-  Book.sync book empty;
-  assert (Book.rows book = 0);
-  append empty 1. 0.;
-  Book.sync book empty;
-  assert (Book.rows book > 0)
-
 (* Rebin the unmerged footprint with mathematical floor division. *)
 let merged_rows () =
   let fp = Footprint.create () and b = Bars.create () in
@@ -171,7 +63,7 @@ let merged_rows () =
     let high = low +. 14. in
     Bars.append b ~time:(float_of_int i) ~open_:low ~high ~low ~close:high ~volume:1000.
   done;
-  Footprint.sync fp b;
+  Footprint.record fp b (Gen.synthetic_trades b);
   for i = 0 to Bars.length b - 1 do
     let merge = 2 + Random.State.int rng 12 in
     let group r = int_of_float (Float.floor (float_of_int r /. float_of_int merge)) in
@@ -222,17 +114,15 @@ let () =
   assert (Bars.index_at_or_after one 1. = 0 && Bars.index_at_or_after one 2. = 1)
 
 let () =
-  let t = Book.create () and b = Bars.create () in
-  Book.prepare t 2;
+  let b = Bars.create () in
+  let t = Book.create ~tick:1. ~row0:0 ~rows:8 b in
   assert (Book.entries t 2 = (0,0));
+  invalid (fun () -> Book.record t (Md.Depth.create ()));
   List.iter (fun k -> invalid (fun () -> Book.prepare t k)) [-1; Sys.int_size - 1; max_int];
   append b 0. 5.;
-  Book.sync t b;
   List.iter (fun j -> invalid (fun () -> Book.column t ~k:1 ~j)) [-1; 1; max_int];
-  List.iter (fun (i,m) ->
-    invalid (fun () -> Book.trade_size t i m);
-    invalid (fun () -> Book.trade_price t i m);
-    invalid (fun () -> Book.trade_buy t i m)) [-1,0; 1,0; 0,-1; 0,Book.trades_per]
+  List.iter (fun tick -> invalid (fun () -> Book.create ~tick ~row0:0 ~rows:1 b)) [nan; infinity; 0.; -1.];
+  List.iter (fun rows -> invalid (fun () -> Book.create ~tick:1. ~row0:0 ~rows b)) [0; -1; 8193; max_int]
 
 let () =
   List.iter (fun i ->
@@ -251,109 +141,347 @@ let () =
     assert (Float.rem (start +. 259200.) 604800. = 0.))
     [-604801.; -1.; 2_147_483_648.; 2_200_000_000_000.]
 
-(* Start with zero-volume bars, then replay each observed volume delta
-   by physical bar and price. Prepending must preserve every live cell. *)
-let footprint_frames () =
-  let fp = Footprint.create () and b = Bars.create () in
-  let rng = Random.State.make [| 555 |] in
-  let history = Bars.create () in
-  append history 0. 5.;
-  Footprint.sync fp history;
-  Bars.tick history ~price:4. ~volume:1.;
-  Footprint.sync fp history;
-  let fresh time = Bars.append b ~time ~open_:0. ~high:0. ~low:0. ~close:0. ~volume:0. in
-  fresh 0.;
-  Footprint.sync fp b;
-  let prices = Hashtbl.create 32 and up = ref true and prev = ref 0. and vol = ref 0. in
-  let check () =
-    Footprint.sync fp b;
-    let last = Bars.length b - 1 in
-    let close = Bars.last_close b and v = Bars.volume b last in
-    if v > !vol then begin
-      if close <> !prev then up := close > !prev;
-      let key = last + Bars.origin b, int_of_float close, !up in
-      let was = Option.value (Hashtbl.find_opt prices key) ~default:0. in
-      Hashtbl.replace prices key (was +. v -. !vol)
-    end;
-    prev := close;
-    vol := v;
-    let total = ref 0. in
-    for i = -Bars.origin b to last do
-      Footprint.fill fp b i ~merge:1;
-      for k = 0 to Footprint.rows fp - 1 do
-        let expected side =
-          Option.value (Hashtbl.find_opt prices (i + Bars.origin b, Footprint.row0 fp + k, side)) ~default:0.
-        in
-        assert (Footprint.ask fp k = expected true && Footprint.bid fp k = expected false);
-        total := !total +. Footprint.ask fp k +. Footprint.bid fp k
-      done
-    done;
-    assert (!total = Hashtbl.fold (fun _ x sum -> x +. sum) prices 0.)
-  in
-  Bars.tick b ~price:0. ~volume:1.;
-  check ();
-  for i = 1 to 100 do
-    (match Random.State.int rng 6 with
-    | 0 -> check (); fresh (float_of_int i); vol := 0.
-    | 1 ->
-        let older = Bars.create () in
-        append older (-.float_of_int i) 0.;
-        Bars.prepend b older
-    | 2 ->
-        let j = Bars.length b - 1 in
-        Bars.set b j ~open_:0. ~high:5. ~low:(-5.) ~close:0. ~volume:(1. +. Bars.volume b j)
-    | _ -> Bars.tick b ~price:(float_of_int (Random.State.int rng 11 - 5)) ~volume:1.);
-    if Random.State.bool rng then check ()
-  done;
-  check ()
-
-let () = footprint_frames ()
-
-let () =
-  let b = Bars.create () and fp = Footprint.create () in
-  append b 2_200_000_000. 3.;
-  Footprint.sync fp b;
-  Footprint.fill fp b 0 ~merge:1;
-  invalid (fun () -> Footprint.ask fp 1);
-  invalid (fun () -> Footprint.bid fp (-1));
-  invalid (fun () -> Footprint.fill fp b 0 ~merge:0);
-  invalid (fun () -> Footprint.fill fp b 1 ~merge:1);
-  List.iter (fun p ->
-    Bars.set b 0 ~open_:p ~high:p ~low:p ~close:p ~volume:0.;
-    invalid (fun () -> Footprint.fill fp b 0 ~merge:1)) [nan; infinity; max_float]
-
-let () =
-  let book = Book.create () and b = Bars.create () in
-  for i = 0 to Book.cap - 1 do append b (float_of_int i) 0. done;
-  Book.sync book b;
-  Book.prepare book 3;
-  append b (float_of_int Book.cap) 0.;
-  Book.sync book b;
-  assert (Book.first book = 1);
-  invalid (fun () -> Book.trade_size book 0 0);
-  let bytes, off = Book.column book ~k:3 ~j:0 in
-  for r = 0 to Book.rows book - 1 do
-    let peak = ref 0. in
-    for i = 1 to 7 do peak := Float.max !peak (Book.depth book i r) done;
-    assert (float_of_int (Char.code (Bytes.get bytes (off + r))) /. 255. = !peak)
-  done
-
-let () =
-  let t = Book.create () and b = Bars.create () in
-  append b 0. 1.;
-  Book.sync t b;
-  Bars.tick b ~price:max_float ~volume:1.;
-  Bars.tick b ~price:(-.max_float) ~volume:1.;
-  Book.sync t b;
-  assert (Float.is_finite (Book.tick t) && Book.rows t > 1);
-  assert (Float.is_finite (Book.trade_price t 0 0));
-  let missing = Bars.create () in
-  append missing 0. nan;
-  Book.sync t missing;
-  assert (Book.rows t > 0);
-  ignore (Book.depth t 0 0 : float)
-
 let () =
   List.iter (fun n ->
     let xs, ys = Gen.walk n in
     assert (Float.Array.length xs = n && Float.Array.length ys = n)) [0; 1; 4097]
+
+open Md
+
+(* Compare each frame to a scan from the start. Time ties, a trade before
+   all bars, and appending a boundary inside existing prints matter here. *)
+let footprint_frames () =
+  let fp = Footprint.create () and b = Bars.create () and tape = Trades.create () in
+  let rng = Random.State.make [|555|] in
+  let check () =
+    Footprint.record fp b tape;
+    let counts = Hashtbl.create 32 and up = ref true and prev = ref nan in
+    for j = 0 to Trades.length tape - 1 do
+      let p = Trades.price tape j and time = Trades.time tape j in
+      up := (match Trades.side tape j with
+        | Buy -> true | Sell -> false | Unknown -> if p = !prev || Float.is_nan !prev then !up else p > !prev);
+      prev := p;
+      let i = ref (-1) in
+      for k = 0 to Bars.length b - 1 do if Bars.time b k <= time then i := k done;
+      if !i >= 0 then begin
+        let key = !i, int_of_float p, !up in
+        let was = Option.value (Hashtbl.find_opt counts key) ~default:0. in
+        Hashtbl.replace counts key (was +. Trades.size tape j)
+      end
+    done;
+    let recorded = ref 0 in
+    for i = 0 to Bars.length b - 1 do
+      Footprint.fill fp b i ~merge:1;
+      assert (Footprint.span fp b i = Footprint.rows fp);
+      if Footprint.rows fp > 0 then incr recorded;
+      for k = 0 to Footprint.rows fp - 1 do
+        let check_side side got =
+          let key = i, Footprint.row0 fp + k, side in
+          assert (got = Option.value (Hashtbl.find_opt counts key) ~default:0.);
+          Hashtbl.remove counts key
+        in
+        check_side true (Footprint.ask fp k);
+        check_side false (Footprint.bid fp k)
+      done
+    done;
+    assert (Hashtbl.length counts = 0 && !recorded = Footprint.recorded fp)
+  in
+  let add t time =
+    Trades.append t ~time ~price:(float_of_int (Random.State.int rng 11 - 5))
+      ~size:(float_of_int (1 + Random.State.int rng 7)) ~side:Trades.[|Buy;Sell;Unknown|].(Random.State.int rng 3)
+  in
+  add tape (-1.); check ();
+  append b 0. 0.; check ();
+  for i = 1 to 120 do
+    let time = float_of_int i in
+    let older = Bars.create () and past = Trades.create () in
+    append older (-.time) 0.; add past (-.time);
+    let bars () = Bars.prepend b older and trades () = Trades.prepend tape past in
+    (match i mod 3 with
+     | 0 -> bars (); check (); trades ()
+     | 1 -> trades (); check (); bars ()
+     | _ -> trades (); bars ());
+    add tape time; add tape time; check ();
+    if i mod 4 = 0 then append b (time -. 0.5) 0.;
+    Bars.tick b ~price:4. ~volume:999.;
+    check ()
+  done
+
+let () = footprint_frames ()
+
+let () =
+  let b = Bars.create () and fp = Footprint.create ~tick:1. () and tape = Trades.create () in
+  append b 0. 10.;
+  let send price size side = Trades.append tape ~time:1. ~price ~size ~side in
+  send 9. 1. Buy; send 11. 6. Sell; send 11. 6. Unknown; send 10. 4. Buy;
+  Footprint.record fp b tape;
+  assert (Footprint.trade_size fp 0 0 = 6. && Footprint.trade_price fp 0 1 = 11.);
+  assert (not (Footprint.trade_buy fp 0 0 || Footprint.trade_buy fp 0 1));
+  send 12. 10. Buy; send 13. (-1.) Sell;
+  invalid (fun () -> Footprint.record fp b tape);
+  assert (Footprint.trade_size fp 0 0 = 6.);
+  Footprint.fill fp b 0 ~merge:1;
+  assert (Footprint.rows fp = 3 && Footprint.bid fp 2 = 12.);
+  invalid (fun () -> Footprint.ask fp 3);
+  invalid (fun () -> Footprint.bid fp (-1));
+  invalid (fun () -> Footprint.fill fp b 0 ~merge:0);
+  invalid (fun () -> Footprint.fill fp b 1 ~merge:1);
+  List.iter (fun p ->
+    let bad = Trades.create () in
+    Trades.append bad ~time:0. ~price:p ~size:1. ~side:Unknown;
+    invalid (fun () -> Footprint.record fp b bad)) [nan; infinity; max_float]
+
+(* Row sizes. A chosen one stays whatever the bars do. Otherwise it follows
+   their range, but a still market must not get absurdly fine rows. *)
+let () =
+  List.iter (fun tick -> invalid (fun () -> Footprint.create ~tick ())) [0.; -1.; nan; infinity];
+  let tick ?tick ranges price =
+    let b = Bars.create () and fp = Footprint.create ?tick () in
+    Footprint.check_trade fp ~price ~size:1.;
+    List.iteri (fun i range ->
+      Bars.append b ~time:(float_of_int i) ~open_:price ~high:(price +. range) ~low:price ~close:price ~volume:1.) ranges;
+    let tape = Gen.synthetic_trades b in
+    Footprint.check_trade fp ~price ~size:1.;
+    Footprint.record fp b tape;
+    Bars.tick b ~price:(price *. 1.5) ~volume:1.;
+    Trades.append tape ~time:1e9 ~price:(price *. 1.5) ~size:1. ~side:Buy;
+    Footprint.record fp b tape;
+    Footprint.tick fp
+  in
+  assert (tick ~tick:0.25 [0.; 1000.] 5000. = 0.25);
+  assert (tick [6.; 6.5] 100. = 0.5);
+  let still = tick [0.] 100. in
+  assert (still >= 0.001 && still <= 0.002);
+  (* 200 rows of history, all but one of them flat, at a high price *)
+  assert (tick (List.init 200 (fun i -> if i = 7 then 0.01 else 0.)) 1e5 >= 1.);
+  assert (tick [0.] (-100.) = still && tick [0.] 0. = 1.)
+
+(* Any tape a footprint has accepted stays accepted, whatever bars or
+   trades arrive next, and a refused one changes nothing. *)
+let () =
+  let bar b time p = Bars.append b ~time ~open_:p ~high:p ~low:p ~close:p ~volume:1. in
+  let buy tape time price size = Trades.append tape ~time ~price ~size ~side:Buy in
+  let total fp b i =
+    Footprint.fill fp b i ~merge:1_000_000;
+    let s = ref 0. in
+    for k = 0 to Footprint.rows fp - 1 do s := !s +. Footprint.ask fp k done;
+    !s
+  in
+  (* Trades first, then a bar at a price that asks for much finer rows. *)
+  let b = Bars.create () and fp = Footprint.create () and tape = Trades.create () in
+  buy tape 0. 1e6 1.; buy tape 70. 1.1e6 3.;
+  Footprint.record fp b tape;
+  bar b 60. 1.;
+  Footprint.record fp b tape;
+  assert (Footprint.recorded fp = 1 && Footprint.trade_price fp 0 0 = 1.1e6 && total fp b 0 = 3.);
+  (* The rows it chose grow when a live price leaves them behind. *)
+  let b = Bars.create () and fp = Footprint.create () and tape = Trades.create () in
+  bar b 0. 1.;
+  buy tape 1. 1. 5.; buy tape 2. (-2.) 1.;
+  Footprint.record fp b tape;
+  let fine = Footprint.tick fp in
+  buy tape 3. 1e7 2.;
+  Footprint.record fp b tape;
+  assert (Footprint.tick fp > fine && total fp b 0 = 8. && Footprint.trade_size fp 0 1 = 2.);
+  buy tape 4. infinity 1.;
+  invalid (fun () -> Footprint.record fp b tape);
+  assert (total fp b 0 = 8.);
+  (* A given tick refuses what it can't hold, before anything changes. *)
+  let fp = Footprint.create ~tick:1. () and tape = Trades.create () in
+  buy tape 1. 1. 3.;
+  Footprint.record fp b tape;
+  let bad = Trades.create () in
+  buy bad 1. 2. 4.; buy bad 2. 1e17 10.;
+  invalid (fun () -> Footprint.check_trade fp ~price:1e17 ~size:1.);
+  invalid (fun () -> Footprint.record fp b bad);
+  let endless = Trades.create () in
+  buy endless infinity 1. 1.;
+  invalid (fun () -> Footprint.record fp b endless);
+  assert (Footprint.trade_price fp 0 0 = 1. && Footprint.trade_size fp 0 0 = 3. && total fp b 0 = 3.);
+  let older = Trades.create () in
+  buy older 0. 9. (-2.);
+  Trades.prepend tape older;
+  invalid (fun () -> Footprint.record fp b tape);
+  assert (Footprint.trade_price fp 0 0 = 1. && Footprint.trade_size fp 0 0 = 3.)
+
+(* Rounding in the division is forgiven, a price really below the row isn't. *)
+let () =
+  let row tick price =
+    let b = Bars.create () and fp = Footprint.create ~tick () and tape = Trades.create () in
+    append b 0. price;
+    Trades.append tape ~time:0. ~price ~size:1. ~side:Buy;
+    Footprint.record fp b tape;
+    Footprint.fill fp b 0 ~merge:1;
+    Footprint.row0 fp
+  in
+  assert (row 1. 0.99999995 = 0 && row 1. (-1e-7) = -1 && row 1. 0. = 0);
+  for k = -30_000 to 30_000 do assert (row 0.01 (float_of_int k /. 100.) = k) done
+
+(* Prices so far apart that a bar joins its rows in twos, fours and so on.
+   Each trade must be in the output row holding its joined row's first tick. *)
+let tall_bars () =
+  let rng = Random.State.make [|65_536|] in
+  for round = 1 to 60 do
+    let b = Bars.create () and fp = Footprint.create ~tick:0.5 () and tape = Trades.create () in
+    append b 0. 1.;
+    let reach = 1 lsl (10 + Random.State.int rng 19) and trades = ref [] in
+    for j = 1 to 40 do
+      let r = Random.State.int rng (2 * reach) - reach and buy = Random.State.bool rng in
+      let size = float_of_int (1 + Random.State.int rng 9) in
+      trades := (r, size, buy) :: !trades;
+      Trades.append tape ~time:(float_of_int j) ~price:(float_of_int r /. 2.) ~size ~side:(if buy then Buy else Sell);
+      if j mod 7 = 0 || round mod 2 = 0 then Footprint.record fp b tape
+    done;
+    Footprint.record fp b tape;
+    let rows = List.map (fun (r, _, _) -> r) !trades in
+    let lo = List.fold_left Int.min max_int rows and hi = List.fold_left Int.max min_int rows in
+    assert (Footprint.span fp b 0 = hi - lo + 1);
+    let joined = ref 0 in
+    while (hi asr !joined) - (lo asr !joined) >= 65_536 do incr joined done;
+    let merge = Int.max 1 ((hi - lo) / 20_000) * (1 + Random.State.int rng 5) in
+    let group r = int_of_float (Float.floor (float_of_int r /. float_of_int merge)) in
+    let first = group lo in
+    let bid = Array.make (group hi - first + 1) 0. and ask = Array.make (group hi - first + 1) 0. in
+    List.iter (fun (r, size, buy) ->
+      let a = if buy then ask else bid and k = group (Int.max lo ((r asr !joined) lsl !joined)) - first in
+      a.(k) <- a.(k) +. size) !trades;
+    Footprint.fill fp b 0 ~merge;
+    assert (Footprint.row0 fp = first && Footprint.rows fp = Array.length bid);
+    Array.iteri (fun k v -> assert (Footprint.bid fp k = v && Footprint.ask fp k = ask.(k))) bid;
+    if hi - lo >= 1 lsl 24 then invalid (fun () -> Footprint.fill fp b 0 ~merge:1)
+  done
+
+let () = tall_bars ()
+
+(* Replay the list of snapshots into a new book at each step. Independently
+   count the largest number of lots by physical bar and price. *)
+let naive_brightest book ~k ~j0 ~j1 =
+  let a, z = Book.entries book k in
+  let column j =
+    let sizes = List.filter (( < ) 0) (List.map Char.code (List.of_seq (Bytes.to_seq (Book.column book ~k ~j)))) in
+    match List.sort (fun a b -> Int.compare b a) sizes with
+    | [] -> 0
+    | largest :: _ as sizes ->
+        let n = List.length sizes in
+        Int.min largest (Int.max (List.nth sizes (n / 100)) (List.nth sizes (n / 2) + 12))
+  in
+  let j0 = Int.max a j0 and j1 = Int.min (z - 1) j1 in
+  List.fold_left Int.max 0 (List.init (Int.max 0 (j1 - j0 + 1)) (fun d -> column (j0 + d)))
+
+let book_frames () =
+  let b = Bars.create () and d = Depth.create () and rng = Random.State.make [|781|] in
+  let create () = Book.create ~tick:0.25 ~row0:(-8) ~rows:16 b in
+  let book = create () and history = ref [] in
+  let encode n = if n = 0 then 0 else 1 + int_of_float (4. *. Float.log2 (float_of_int n)) in
+  let apply t (p, levels) =
+    Depth.clear d;
+    List.iter (fun (price,size) -> Depth.set d ~side:(if price < 0 then Bid else Ask) ~price ~size) levels;
+    Book.record_at t ~i:(p - Bars.origin b) d
+  in
+  append b 0. 0.;
+  for step = 1 to 120 do
+    let time = float_of_int step in
+    (match step mod 5 with
+     | 0 -> let older = Bars.create () in append older (-.time) 0.; Bars.prepend b older
+     | 1 | 2 -> append b time 0.
+     | _ -> Bars.tick b ~price:time ~volume:2.);
+    let n = Bars.length b and org = Bars.origin b in
+    if step mod 4 <> 0 then begin
+      let p = org + (if step mod 5 = 0 then 0 else n - 1) in
+      let quiet = Random.State.int rng 3 = 0 in
+      let levels = List.init 20 (fun i -> i - 10, if quiet then 0 else Random.State.int rng 100000) in
+      history := (p, levels) :: !history;
+      apply book (p, levels)
+    end;
+    let fresh = create () in
+    List.iter (apply fresh) (List.rev !history);
+    for i = 0 to n - 1 do
+      let snapshots = List.filter_map (fun (p,l) -> if p = i + org then Some l else None) !history in
+      assert (Book.has_depth book i = (snapshots <> []));
+      for r = 0 to 15 do
+        let lots = List.map (List.assoc (r - 8)) snapshots in
+        assert (Book.depth book i r = encode (List.fold_left Int.max 0 lots));
+        if i = n - 1 then
+          let latest = match lots with [] -> 0 | x :: _ -> if r < 8 then x else -x in
+          assert (Book.latest book r = latest)
+      done
+    done;
+    for k = 0 to 6 do
+      let a,z = Book.entries book k in
+      for j = a to z - 1 do assert (Book.column fresh ~k ~j = Book.column book ~k ~j) done;
+      let j0 = a - 1 + Random.State.int rng 5 and j1 = z - Random.State.int rng 3 in
+      assert (Book.brightest book ~k ~j0 ~j1 = naive_brightest book ~k ~j0 ~j1);
+      let x0 = float_of_int (Random.State.int rng (4 * n + 20) - 10) /. 4. in
+      let x1 = x0 +. (float_of_int (1 + Random.State.int rng 40) /. 4.) in
+      let seen = List.filter (fun i -> float_of_int i +. 0.5 > x0 && float_of_int i -. 0.5 < x1) (List.init n Fun.id) in
+      let groups = List.map (fun i -> (i + org) asr k) seen in
+      let want = match groups with [] -> 0, -1 | j :: _ -> j, List.fold_left Int.max j groups in
+      assert (Book.visible book ~k ~x0 ~x1 = want)
+    done
+  done
+
+let () = book_frames ()
+
+let () =
+  let b = Bars.create () in
+  let t = Book.create ~tick:1. ~row0:0 ~rows:2 b in
+  append b 0. 0.;
+  Book.record_rows t [|max_int; -1|];
+  let v = Book.version t ~k:3 ~j:0 in
+  Book.record_rows t [|0; -2|];
+  assert (Book.version t ~k:3 ~j:0 <> v && Book.depth t 0 0 > 100 && Book.latest t 0 = 0);
+  invalid (fun () -> Book.record_rows t [|1;min_int|]);
+  assert (Book.latest t 0 = 0 && Book.latest t 1 = -2);
+  for i = 1 to Book.cap do append b (float_of_int i) 0. done;
+  assert (Book.first t = 1 && Book.brightest t ~k:3 ~j0:0 ~j1:0 = 0);
+  for i = Book.cap + 1 to Book.cap + 3 do
+    append b (float_of_int i) 0.;
+    Book.record_rows t [|0; 1|];
+    assert (Book.depth t i 0 = 0 && Book.depth t i 1 = 1)
+  done
+
+(* What the brightest colour stands for, in columns of 1,000 prices. *)
+let () =
+  let b = Bars.create () in
+  let t = Book.create ~tick:1. ~row0:0 ~rows:1000 b and time = ref 0. in
+  let brightest lots =
+    append b !time 0.;
+    time := !time +. 1.;
+    Book.record_rows t (Array.init 1000 lots);
+    let j = Bars.length b - 1 in
+    let bright = Book.brightest t ~k:0 ~j0:j ~j1:j in
+    assert (bright = naive_brightest t ~k:0 ~j0:j ~j1:j);
+    bright
+  in
+  let byte lots = 1 + int_of_float (4. *. Float.log2 (float_of_int lots)) in
+  assert (brightest (fun _ -> 0) = 0);
+  assert (brightest (fun _ -> 5) = byte 5);
+  (* ten huge orders among sizes that double every 100 prices *)
+  assert (brightest (fun r -> if r mod 100 = 50 then 1_000_000 else 1 lsl (r / 100)) = byte 512);
+  (* a lone wall in an even book keeps the rest dark *)
+  assert (brightest (fun r -> if r = 500 then 400 else 8) = byte 64);
+  assert (brightest (fun r -> if r = 500 then 20 else 8) = byte 20);
+  (* more orders in the same bar replace the answer *)
+  Book.record_rows t (Array.make 1000 4096);
+  let j = Bars.length b - 1 in
+  assert (Book.brightest t ~k:0 ~j0:j ~j1:j = byte 4096);
+  (* the group of all these bars still has the huge orders *)
+  assert (Book.brightest t ~k:9 ~j0:0 ~j1:0 = byte (8 * 4096))
+
+let () =
+  let bars = Gen.bars 300 and j = ref 0 in
+  let tape = Gen.synthetic_trades bars in
+  for i = 0 to Bars.length bars - 1 do
+    let hi = ref neg_infinity and lo = ref infinity and volume = ref 0. in
+    assert (Trades.price tape !j = Bars.open_ bars i);
+    while !j < Trades.length tape && Trades.time tape !j = Bars.time bars i do
+      let p = Trades.price tape !j in
+      hi := Float.max p !hi; lo := Float.min p !lo;
+      volume := !volume +. Trades.size tape !j;
+      incr j
+    done;
+    assert (!hi = Bars.high bars i && !lo = Bars.low bars i && !volume = Bars.volume bars i);
+    assert (Trades.price tape (!j - 1) = Bars.close bars i);
+    assert (Trades.size tape (!j - 1) > 0. && Trades.size tape (!j - 1) < 0.1 *. Bars.volume bars i)
+  done;
+  assert (!j = Trades.length tape)

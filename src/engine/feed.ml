@@ -14,6 +14,7 @@
 type symbol = { name : string; description : string }
 
 type live = {
+  trade_with_side : side:Md.Trades.side -> time:float -> price:float -> volume:float -> unit;
   trade : time:float -> price:float -> volume:float -> unit;
   bar : time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit;
 }
@@ -128,6 +129,7 @@ type event =
 
 type session = {
   feed : t;
+  on_trade : side:Md.Trades.side -> time:float -> price:float -> volume:float -> unit;
   model : Model.t;
   page : int;
   mutable symbol : string;
@@ -139,8 +141,8 @@ type session = {
   mutable on_event : event -> unit;
 }
 
-let session ?(page = 2000) feed model =
-  { feed; model; page; symbol = ""; interval = Minutes 1; gen = 0; loading = false;
+let session ?(page = 2000) ?(on_trade = fun ~side:_ ~time:_ ~price:_ ~volume:_ -> ()) feed model =
+  { feed; on_trade; model; page; symbol = ""; interval = Minutes 1; gen = 0; loading = false;
     exhausted = false; unsubscribe = ignore; on_event = ignore }
 
 let symbol s = s.symbol
@@ -167,19 +169,22 @@ let bar s ~time ~open_ ~high ~low ~close ~volume =
       end
   | Model.Line _ -> ()
 
-(* A trade: into the forming bar, or opening the next one. *)
-let trade s ~time ~price ~volume =
+(* A trade: into the forming bar, or opening the next one. [on_trade] may
+   load something else, and this trade must not reach its bars. *)
+let trade s ~side ~time ~price ~volume =
   match Model.data s.model with
   | Model.Bars b ->
       let start = Interval.bar_start s.interval time in
       let last = last_time b in
-      if start > last then begin
-        Model.append_bar s.model ~time:start ~open_:price ~high:price ~low:price ~close:price ~volume;
-        s.on_event Live
-      end
-      else if start = last then begin
-        Model.tick s.model ~price ~volume;
-        s.on_event Live
+      if start >= last then begin
+        let gen = s.gen in
+        s.on_trade ~time ~price ~volume ~side;
+        if s.gen = gen then begin
+          if start > last then
+            Model.append_bar s.model ~time:start ~open_:price ~high:price ~low:price ~close:price ~volume
+          else Model.tick s.model ~price ~volume;
+          s.on_event Live
+        end
       end
   | Model.Line _ -> ()
 
@@ -200,8 +205,11 @@ let load s ~symbol ~interval =
   s.loading <- true;
   s.exhausted <- false;
   s.on_event Loading;
+  let trade_with_side ~side ~time ~price ~volume =
+    if current () then trade s ~time ~price ~volume ~side
+  in
   let live =
-    { trade = (fun ~time ~price ~volume -> if current () then trade s ~time ~price ~volume);
+    { trade_with_side; trade = trade_with_side ~side:Unknown;
       bar =
         (fun ~time ~open_ ~high ~low ~close ~volume ->
           if current () then bar s ~time ~open_ ~high ~low ~close ~volume) }
