@@ -1,0 +1,21 @@
+(library
+ (name plain)
+ (modes native)
+ (wrapped false)
+ (modules peer model trace))
+
+(test
+ (name test_peer)
+ (modules test_peer)
+ (modes native)
+ (libraries plain))
+
+(test
+ (name test_fix)
+ (modules test_fix check cases fields connection noise allocation)
+ (modes native)
+ (libraries plain tradecaml.fix unix))
+
+(rule
+ (alias peer)
+ (action (run %{exe:test_peer.exe})))
