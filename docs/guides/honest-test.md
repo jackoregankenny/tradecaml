@@ -20,9 +20,9 @@ scripts/build.sh examples/honest_test.exe
 _build/default/examples/honest_test.exe
 ```
 
-A seed is the starting number for the random draws. I used 1 for this run
-and 2, 3, 4 and 5 to check it. I chose those numbers in order before seeing
-any results. To repeat the second run, use `_build/default/examples/honest_test.exe 2`.
+A seed is the starting number for the random draws. This run uses 1. The last
+section has 2, 3, 4 and 5 as well, all picked before seeing any results. To
+try the second one, run `_build/default/examples/honest_test.exe 2`.
 
 ## 1. Could you have known that price?
 
@@ -259,7 +259,7 @@ better can set off the alarm too. The alarm can’t tell you why.
 
 ## Try another seed
 
-Here’s what happened when I ran the whole test four more times.
+Here’s the whole test run four more times.
 
 | Seed | Winning slot | First 100, ticks a day | Next 500, ticks a day | Luck matched the gap | Alarm day |
 |---:|---:|---:|---:|---:|---:|

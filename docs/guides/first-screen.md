@@ -1,3 +1,5 @@
+[← everything in tradecaml](../../README.md#libraries)
+
 # Build your first trading screen
 
 <!-- code: starter/screen.ml -->
@@ -6,16 +8,16 @@ You’ll watch the price of one made-up share, ALP. You’ll see what buyers wil
 pay and what sellers will take. Then you’ll buy a share, watch your profit
 change and sell it again.
 
+![The finished screen: a price line, a ladder of waiting orders with Buy and Sell buttons, and a profit line with what it came from](../img/first-screen.webp)
+
 Everything runs in your browser. All the prices are in cents. No money changes
 hands. Reload the page to start again with the same prices and no shares.
 
 ## Install tradecaml
 
-Follow [the install steps](../building.md#install) through step 3. Pick the
-browser option so you get both `tradecaml` and `tradecaml-web`.
-
-Keep that terminal open. You should be in the `tradecaml` folder. Run
-`ls starter` and look for `screen.ml` and `index.html`.
+Follow [steps 1 and 2 of the install page](../building.md#install). Keep that
+terminal open. You should be in the `tradecaml` folder. Run `ls starter` and
+look for `screen.ml` and `index.html`.
 
 ## Make your own copy
 
