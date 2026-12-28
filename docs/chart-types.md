@@ -108,9 +108,10 @@ you’ll see ordinary candles. Each thin candle has rows of prices beside it.
 | Bold right number | At least three times the left amount one row below |
 | Bold left number | At least three times the right amount one row above |
 
-The comparison uses at least one unit for the other row. A tick here is one price step,
-rounded to about a fourteenth of the recent price range. Rows combine 1, 2, 5, 10 and
-more ticks to stay at least 15 pixels tall.
+The comparison uses at least one unit for the other row. A tick here is one price step.
+You can [choose it](api.md#trades-and-orders). Otherwise it’s about a fourteenth of
+how far recent bars moved. Rows combine 1, 2, 5, 10 and more ticks to stay at least
+15 pixels tall.
 
 A bar tells you how much traded. It can’t tell you who bought at which price.
 [Give the chart the individual trades](api.md#trades-and-orders). Each trade counts
@@ -144,10 +145,16 @@ green for buys and red for sells. The picture uses made-up orders and trades fro
 
 [Book](../src/market/book.mli) keeps the latest 50,000 bars. Each price takes one byte
 per bar. Zero means empty. Each doubling in size adds four steps, so even very large
-orders fit. Both drawing methods give the largest amount in the columns on screen
-the brightest colour. They use the square root of each amount’s share of that peak
-so smaller orders still show up. Changing the peak changes the colours without
-rewriting the columns.
+orders fit.
+
+A few orders in a real book are enormous. On 30 December 2019 Apple had one for about
+39,000 shares, when half the prices nearby had about 100 or fewer. If that one set the
+scale, everything else would be nearly black. So the brightest colour stands for the
+amount that 99% of the prices in a column stay at or under, and anything bigger looks
+the same. If most prices hold much the same amount, that would light them all up. So
+the brightest colour is also at least 8 times the middle amount, unless nothing is
+that big. The column on screen with the highest scale sets it for the rest. Colours
+follow the square root of each amount’s share, so smaller orders still show up.
 
 WebGPU keeps 2,048 columns on the graphics card and sends only new or changed ones.
 Canvas 2D stretches a small image with one pixel per visible cell over the chart.
@@ -234,6 +241,7 @@ setup](performance.md). Times below are milliseconds. The median is the middle f
 | Chart | Work | Time |
 |---|---|---|
 | Heatmap, native on M4 Pro | Record 200 prices across 1,024 rows, median and p99 | 0.005 ms and 0.006 ms |
+| Heatmap, native on M4 Pro | Record the same, then find the brightest colour for 2,000 columns | 0.014 ms and 0.017 ms |
 | Heatmap, native on M4 Pro | Record 50,000 such snapshots, then build 14 levels of groups | 265.7 ms and 94.3 ms |
 | Footprint, native on M4 Pro | Add 100 trades one by one to the same bar, median and p99 | 0.003 ms and 0.0063 ms |
 | Session profiles, native | One million one-minute bars, median per frame | SVP 0.002 ms, TPO 0.039 ms, about two words of new memory |

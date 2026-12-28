@@ -106,7 +106,7 @@ waiting at each price whenever the book changes.
 ```ocaml
 let tape = Trades.create () in
 Trades.append tape ~time ~price ~size ~side:Sell;
-Chart.set_trades chart tape;
+Chart.set_trades ~tick:0.25 chart tape;
 Chart.tick chart ~side:Buy ~price ~volume;
 
 let book = Book.create ~tick:0.25 ~row0:19800 ~rows:400 bars in
@@ -121,7 +121,7 @@ same unit of size, called a lot, throughout. `Book.record` takes the current bar
 Use `Book.record_at book ~i depth` for an earlier bar.
 
 ```js
-candles.setTrades([{time, price, size, side: "sell"}]);
+candles.setTrades([{time, price, size, side: "sell"}], 0.25);
 candles.tick(price, volume, "buy");
 candles.recordDepth(0.25, 19800, [12, 4, 0, -6]);
 ```
@@ -131,10 +131,20 @@ are bids for 12 lots at 4,950 and 4 at 4,950.25, then an empty price and an offe
 of 6 at 4,950.75. Keep the same tick, first price in ticks and number of rows
 (1 to 8,192). Use whole lots up to 2,147,483,647 per price.
 
+The 0.25 after the trades is the footprint’s tick, the price step each row covers. Give
+your market’s own to see every price. If you leave it out, the chart picks a step from
+how far recent bars moved.
+
 Setting trades replaces the tape and leaves the bar totals alone. Each live trade
 then goes into both the tape and the bar. In OCaml the chart appends to the tape you
 passed in. After adding older trades with `Trades.prepend`, call `Chart.set_trades`
 again. Replacing the bars clears the tape and book.
+
+If a live trade is reported a moment late, it counts in its bar at the time of the
+trade before it. Trades for a bar that has already closed are left out.
+
+The chart keeps every live trade, about 33 bytes each, so you can switch to a footprint
+at any time. That’s 33 MB for a million trades. To let them go, set an empty tape.
 
 Leave out the side if you don’t know it. The chart then guesses from price changes.
 In JavaScript the choices are `"buy"`, `"sell"` and `"unknown"`.

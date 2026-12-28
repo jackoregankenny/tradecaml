@@ -353,6 +353,11 @@ let () =
   measure "book, 200 resting prices" (fun i ->
       Depth.set d ~side:Bid ~price:(10000 - (i mod 100)) ~size:(i + 1);
       Book.record bk d);
+  let j1 = Book.origin bk + n - 1 in
+  measure "same, then colours for 2,000 columns" (fun i ->
+      Depth.set d ~side:Bid ~price:(10000 - (i mod 100)) ~size:(3000 + i);
+      Book.record bk d;
+      ignore (Book.brightest bk ~k:0 ~j0:(j1 - 1999) ~j1 : int));
   let fp = Footprint.create () and tape = Trades.create () in
   let time = Bars.last_time b and price = Bars.last_close b in
   let trade () =

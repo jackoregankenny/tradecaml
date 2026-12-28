@@ -85,9 +85,9 @@ external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 
 (* Colour of depth byte [b] on [stops] (the theme's heat ramp), as one
    little-endian RGBA word; 0 is transparent. *)
-let heat_color (stops : Tradecaml.Theme.rgba array) peak b =
+let heat_color (stops : Tradecaml.Theme.rgba array) bright b =
   let at = Ramp.heat_at in
-  let v = 2. ** (float_of_int (b - peak) /. 8.) in
+  let v = Float.min 1. (2. ** (float_of_int (b - bright) /. 8.)) in
   let s = ref 1 in
   while !s < 5 && v > at.(!s) do incr s done;
   let a = stops.(!s - 1) and c = stops.(!s) in
@@ -97,16 +97,16 @@ let heat_color (stops : Tradecaml.Theme.rgba array) peak b =
   let alpha = if b = 0 then 0. else mix a.a c.a in
   ch (mix a.r c.r) +. (ch (mix a.g c.g) *. 256.) +. (ch (mix a.b c.b) *. 65536.) +. (ch alpha *. 16777216.)
 
-(* As in fs_heat, the square root of the size relative to the peak
-   keeps small orders visible. Changes to the peak need no texture upload. *)
+(* As in fs_heat, the square root of the size relative to the brightest
+   keeps small orders visible. A new brightest needs no texture upload. *)
 let lut = ref ([||], ([||] : Tradecaml.Theme.rgba array), -1)
 
-let heat_lut stops peak =
+let heat_lut stops bright =
   let colors, prev, last = !lut in
-  if prev == stops && last = peak then colors
+  if prev == stops && last = bright then colors
   else begin
-    let colors = Array.init 256 (heat_color stops peak) in
-    lut := colors, stops, peak;
+    let colors = Array.init 256 (heat_color stops bright) in
+    lut := colors, stops, bright;
     colors
   end
 
@@ -148,7 +148,7 @@ let heatmap c ~image book (v : Tradecaml.View.t) (pr : Tradecaml.View.rect) ~k ~
     let rb = Int.min (rows - 1) (int_of_float (Float.floor (price v.y1 /. tick)) - r0) in
     if j0 <= j1 && ra <= rb then begin
       heat_image image book ~k ~j0 ~w:(j1 - j0 + 1) ~rb ~h:(rb - ra + 1)
-        (heat_lut stops (Book.peak book ~k ~j0 ~j1));
+        (heat_lut stops (Book.brightest book ~k ~j0 ~j1));
       let sx = pr.width /. (v.x1 -. v.x0) and g = float_of_int (1 lsl k) in
       let py p = pr.top +. ((v.y1 -. (if log then Tradecaml.View.log_y p else p)) *. (pr.height /. (v.y1 -. v.y0))) in
       blit c image ~clip:pr

@@ -11,7 +11,7 @@ type slot = {
   mutable key : int;
   mutable left : int;
   mutable version : int;
-  mutable peak : int;
+  mutable bright : int;  (* -1 until asked for *)
   data : Bytes.t;
 }
 
@@ -23,6 +23,7 @@ type t = {
   levels : slot or_null array array;
   blank : slot;
   latest : int array;
+  counts : int array;  (* scratch: rows holding each byte *)
   mutable last : int;
   mutable version : int;
 }
@@ -31,9 +32,9 @@ let create ~tick ~row0 ~rows bars =
   if not (tick > 0. && Float.is_finite tick) || rows < 1 || rows > 8192
      || row0 < -(max_int lsr 2) || row0 > (max_int lsr 2) - rows + 1
   then invalid_arg "Book.create";
-  let blank = { key = min_int; left = min_int; version = 0; peak = 0; data = Bytes.make rows '\000' } in
+  let blank = { key = min_int; left = min_int; version = 0; bright = 0; data = Bytes.make rows '\000' } in
   { bars; tick; row0; rows; blank; levels = Array.make (Sys.int_size - 1) [||];
-    latest = Grow.ints rows; last = min_int; version = 0 }
+    latest = Grow.ints rows; counts = Array.make 256 0; last = min_int; version = 0 }
 
 let bars t = t.bars
 let length t = Bars.length t.bars
@@ -67,14 +68,15 @@ let[@zero_alloc] writable t k j =
   let s = match lookup t k j with Null -> grow t k j | This s -> s in
   if s.key <> j then begin
     s.key <- j;
-    s.peak <- 0;
+    s.bright <- -1;
     if k = 0 then Bytes.fill s.data 0 t.rows '\000'
   end;
   s
 
 let touch t (s : slot) =
   t.version <- t.version + 1;
-  s.version <- t.version
+  s.version <- t.version;
+  s.bright <- -1
 
 (* Four steps per doubling cover even 62-bit lot counts. *)
 let[@inline] encode n = if n = 0 then 0 else 1 + int_of_float (4. *. Float.log2 (float_of_int n))
@@ -92,7 +94,6 @@ let[@inline always] snapshot t i source lots =
     let b = encode (abs n) in
     if b > Char.code (Bytes.get s.data r) then begin
       Bytes.set s.data r (Char.chr b);
-      s.peak <- Int.max s.peak b;
       changed := true
     end
   done;
@@ -149,7 +150,6 @@ let rec read t k j =
         let s = writable t k j in
         touch t s;
         s.left <- lo;
-        s.peak <- Int.max a.peak b.peak;
         for r = 0 to t.rows - 1 do
           let x = Bytes.get a.data r and y = Bytes.get b.data r in
           Bytes.set s.data r (if Char.code x >= Char.code y then x else y)
@@ -168,7 +168,30 @@ let get t k j =
 let column t ~k ~j = (get t k j).data
 let version t ~k ~j = (get t k j).version
 
-let peak t ~k ~j0 ~j1 =
+(* The [n]th largest byte counted, from zero. *)
+let largest counts n =
+  let b = ref 255 and above = ref counts.(255) in
+  while !b > 0 && !above <= n do
+    decr b;
+    above := !above + counts.(!b)
+  done;
+  !b
+
+(* Real books hold a few huge orders far from the price. Scaled to the
+   largest, everything else goes dark. Twelve steps are three doublings. *)
+let bright t (s : slot) =
+  if s.bright < 0 then begin
+    Array.fill t.counts 0 256 0;
+    for r = 0 to t.rows - 1 do
+      let b = Char.code (Bytes.get s.data r) in
+      t.counts.(b) <- t.counts.(b) + 1
+    done;
+    let n = t.rows - t.counts.(0) and largest = largest t.counts in
+    s.bright <- Int.min (largest 0) (Int.max (largest (n / 100)) (largest (n / 2) + 12))
+  end;
+  s.bright
+
+let brightest t ~k ~j0 ~j1 =
   let a, b = entries t k and p = ref 0 in
-  for j = Int.max a j0 to Int.min (b - 1) j1 do p := Int.max !p (read t k j).peak done;
+  for j = Int.max a j0 to Int.min (b - 1) j1 do p := Int.max !p (bright t (read t k j)) done;
   !p

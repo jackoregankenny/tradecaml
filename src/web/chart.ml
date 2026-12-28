@@ -1759,8 +1759,10 @@ let clear_market t =
 
 let source_bars t = Model.bars t.source
 
-let set_trades t tape =
-  Footprint.record t.footprint (source_bars t) tape;
+let set_trades ?tick t tape =
+  let fp = match tick with None -> t.footprint | Some tick -> Footprint.create ~tick () in
+  Footprint.record fp (source_bars t) tape;
+  t.footprint <- fp;
   t.trades <- tape;
   refresh t
 
@@ -1784,16 +1786,16 @@ let append_bar t ~time ~open_ ~high ~low ~close ~volume =
   Model.append_bar t.source ~time ~open_ ~high ~low ~close ~volume;
   refresh t
 
+(* Venues can report a trade a moment late. It counts from the last one's time. *)
 let[@zero_alloc] on_trade t ~side ~time ~price ~volume =
-  let b = source_bars t in
-  if Trades.length t.trades = 0 then Footprint.record t.footprint b t.trades;
+  let b = source_bars t and n = Trades.length t.trades in
+  let time = if n = 0 then time else Float.max time (Trades.time t.trades (n - 1)) in
+  if n = 0 then Footprint.record t.footprint b t.trades;
   Footprint.check_trade t.footprint b ~price ~size:volume;
   Trades.append t.trades ~time ~price ~size:volume ~side
 
 let tick ?(side = Trades.Unknown) t ~price ~volume =
-  let time = Bars.last_time (source_bars t) and n = Trades.length t.trades in
-  let time = if n = 0 then time else Float.max time (Trades.time t.trades (n - 1)) in
-  on_trade t ~time ~price ~volume ~side;
+  on_trade t ~time:(Bars.last_time (source_bars t)) ~price ~volume ~side;
   Model.tick t.source ~price ~volume;
   refresh t
 

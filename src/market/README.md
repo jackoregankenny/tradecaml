@@ -36,7 +36,9 @@ Bar times are seconds since 1970 in UTC and must go up. Trades can share a time.
 `Footprint.record fp bars tape` counts new trades from [Trades](../md/trades.mli).
 A bar starts at its time and ends when the next one starts. Earlier trades wait
 for older bars. If you add history in front, the next call counts the tape again.
-Only when a trade has no side do we guess from price changes.
+Only when a trade has no side do we guess from price changes. Give your market’s
+own price step with `Footprint.create ~tick:0.25 ()` to see every price. Otherwise
+it picks one from how far recent bars moved.
 
 `Book.record book depth` takes one [Depth](../md/depth.mli) snapshot for the
 current bar. Each price keeps the largest size seen during the bar. The latest

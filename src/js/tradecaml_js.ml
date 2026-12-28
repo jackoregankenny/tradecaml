@@ -273,7 +273,9 @@ let candle_methods chart =
        ("tick", Jsx.fn6 (fun p v side _ _ _ ->
            Chart.tick ~side:(trade_side side) chart ~price:(f p) ~volume:(f v); Jsx.null));
        ("recordDepth", Jsx.fn6 record_depth);
-       ("setTrades", m1 (fun a -> Chart.set_trades chart (trades_of a)));
+       ("setTrades", m2 (fun a tick ->
+           Chart.set_trades ?tick:(if Jsx.is_nullish tick then None else Some (f tick)) chart (trades_of a);
+           Jsx.null));
        ("setData", m1 (fun o -> Chart.set_bars chart (bars_of o)));
        ("fit", m0 (fun () -> Chart.fit chart));
        ("reset", m0 (fun () -> Chart.reset chart));
