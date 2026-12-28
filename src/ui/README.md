@@ -153,17 +153,16 @@ Run `JOBS=2 scripts/build.sh @test/ui/fill_map @test/ui/js` for native and 32-bi
 `JOBS=2 scripts/bench.sh fill_map_bench` times loading the demo, both 1400 × 200 maps
 and both sides of the distance table on a million events.
 
-One run of `scripts/bench.sh ui_bench` on an Apple M4 Pro timed 100,000 frames per case
-after warm-up. It used 60 rows, four changes to waiting amounts per trade on average,
-prices made up before timing and one `sync` per frame. Each frame used 0.00010 words of
-memory including the counters. The machine’s load averages ended at 3.52, 3.39 and 3.35.
-Times are nanoseconds per frame.
+`scripts/bench.sh ui_bench` draws 100,000 frames for each case, with 60 rows on screen,
+about four changes to waiting amounts per trade and one `sync` per frame. These are the
+middle of three runs on an Apple M4 Pro with other programs running. Times are nanoseconds
+per frame. No frame needs new memory.
 
-| Changes per frame | 1 tick per row (ns/frame) | 10 ticks per row (ns/frame) |
+| Changes per frame | 1 tick per row | 10 ticks per row |
 |---:|---:|---:|
-| 1 | 125.2 | 77.4 |
-| 5 | 640.8 | 1,334.1 |
-| 10 | 728.8 | 2,503.8 |
-| 50 | 1,403.5 | 4,500.1 |
-| 100 | 1,646.1 | 5,039.5 |
-| 200 | 2,255.9 | 5,793.1 |
+| 1 | 60 | 94 |
+| 5 | 535 | 1,635 |
+| 10 | 797 | 2,951 |
+| 50 | 1,597 | 5,128 |
+| 100 | 1,787 | 5,638 |
+| 200 | 2,376 | 6,656 |
