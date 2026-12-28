@@ -306,8 +306,8 @@ to a real broker. [Everything we know is missing](docs/known-gaps.md).
 [What’s missing](docs/known-gaps.md) · [What belongs here](docs/scope.md) ·
 [What’s next](docs/roadmap.md) · [Help out](CONTRIBUTING.md)
 
-The market data in the demos is made up, except [the gallery](https://jackoregankenny.github.io/tradecaml/gallery.html), which
-shows live Bitcoin prices from Binance. We have no connection to TradingView, Binance or
+The demos use made-up market data. [The gallery](https://jackoregankenny.github.io/tradecaml/gallery.html) also
+shows live Bitcoin prices, trades and orders from Binance. We have no connection to TradingView, Binance or
 Jane Street.
 
 Free to use under the [MIT licence](LICENSE). The copy of [`ppx_css`](.oxcaml/vendor/ppx_css)
