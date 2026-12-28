@@ -24,7 +24,10 @@
     ]}
 
     Each side belongs to the domain that asked for it. The compiler won't let another
-    one use it. *)
+    one use it, as long as you start that with [Multicore] or [Domain.Safe]. The older
+    [Domain.spawn] checks nothing. Nor can the compiler tell apart two threads on one
+    domain, so use a side from only one of them. If a signal handler raises in the middle
+    of a call, don't use that side again. *)
 
 type t : sync_data
 type writer : mutable_data

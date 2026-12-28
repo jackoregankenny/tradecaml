@@ -4,8 +4,9 @@
 
 Get numbers from one core to another without either waiting. `Ring` passes on every
 row, in order: trades to a strategy. `Latest` passes on the newest row for each key and
-says which keys changed: quotes to a screen. No locks, no allocation, and the compiler
-won't let a second core use either end. Native only: link `(libraries tradecaml.handoff)`.
+says which keys changed: quotes to a screen. No locks, no allocation, and
+[the compiler checks](#what-the-compiler-checks) that no other core uses either end.
+Native only: link `(libraries tradecaml.handoff)`.
 
 From [the example](../../examples/handoff_example.ml), the feed's side:
 
@@ -52,6 +53,10 @@ Those can't leave. Use one on another core and it doesn't compile:
 ```
 Error: This value is "contended"
 ```
+
+That needs `Multicore`, `Domain.Safe` or [`Cores`](../cores/README.md) to start the other
+core. OCaml's older `Domain.spawn` checks nothing, and gives a warning that says so.
+Threads on the same core aren't told apart either, so use each end from only one.
 
 A second writer on the same ring raises, so there is never more than one of each.
 
