@@ -61,6 +61,8 @@ graph LR
   colstore --> lob
   colstore --> hindsight --> ui
   hindsight --> blind
+  colstore --> slice --> web
+  scale --> slice
   colstore --> working --> blind
   hindsight --> itch
   md --> itch
