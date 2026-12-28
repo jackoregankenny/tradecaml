@@ -8,14 +8,14 @@ type shape =
   | Cuts of float iarray
   | Names of string iarray
 
-type t = { bins : int; shape : shape }
+type t = { bins : int; unit : string; shape : shape }
 
 let check_bins bins =
   if bins < 1 || bins > 255 then invalid_arg "Axis: need 1 to 255 bars"
 
 let make bins shape =
   check_bins bins;
-  { bins; shape }
+  { bins; unit = ""; shape }
 
 let linear ~lo ~hi ~bins =
   check_bins bins;
@@ -31,7 +31,7 @@ let linear ~lo ~hi ~bins =
     else (lo *. ((n -. i) /. n)) +. (hi *. (i /. n))
   in
   let edges = freeze (Array.init (bins - 1) edge) in
-  { bins; shape = Linear { lo; hi; edges } }
+  make bins (Linear { lo; hi; edges })
 
 let cuts edges =
   Array.iteri (fun i edge ->
@@ -41,6 +41,7 @@ let cuts edges =
   make (Array.length edges + 1) (Cuts (freeze (Array.copy edges)))
 
 let names names = make (Array.length names) (Names (freeze (Array.copy names)))
+let with_unit unit t = { t with unit }
 let bins t = t.bins
 
 (* Bars whose lower edge is at or below [v]. *)
@@ -99,12 +100,25 @@ let number v =
   in
   go 0
 
-let label t i =
+let span t ~first ~last =
+  if last < first then invalid_arg "Axis.span: bad range";
+  check t first;
+  check t last;
   match t.shape with
-  | Names names -> check t i; get names i
+  | Names names -> if first = last then get names first else get names first ^ " to " ^ get names last
   | Linear _ | Cuts _ ->
-    let low = low t i and high = high t i in
+    let low = low t first and high = high t last in
     if low = Float.neg_infinity && high = Float.infinity then "any"
-    else if low = Float.neg_infinity then "under " ^ number high
-    else if high = Float.infinity then number low ^ " or more"
-    else number low ^ " – " ^ number high
+    else if low = Float.neg_infinity then "under " ^ number high ^ t.unit
+    else if high = Float.infinity then number low ^ t.unit ^ " or more"
+    else number low ^ " to " ^ number high ^ t.unit
+
+let label t i = span t ~first:i ~last:i
+
+let edge t i =
+  if i < 0 || i > t.bins then invalid_arg "Axis: no such edge";
+  match t.shape with
+  | Names _ -> ""
+  | Linear _ | Cuts _ ->
+    let v = if i = t.bins then high t (i - 1) else low t i in
+    if Float.is_finite v then number v ^ t.unit else ""

@@ -219,7 +219,7 @@ if (process.argv[2]) {
       while ((next || idle) && frames - initial < 3000) {
         frames++;
         if (next) frame(frames * 16);
-        if (idle) { const f = idle; idle = null; f() }
+        if (idle) { const f = idle; idle = null; f({timeRemaining: () => 20}) }
       }
       assert(!next && !idle, "still drawing or counting");
       return frames - initial;

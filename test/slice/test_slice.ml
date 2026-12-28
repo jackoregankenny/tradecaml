@@ -152,18 +152,28 @@ let axes () =
     [0., 10.; -3.2, 0.1; 0., 1e-310; 0., Float.succ 0.; 1., Float.succ 1.;
      -.max_float, max_float; 0., max_float; -1e308, 1e307];
   let spread = Axis.linear ~lo:0. ~hi:10. ~bins:20 in
-  assert (Axis.bin spread 3.2 = 6 && Axis.label spread 6 = "3 – 3.5");
+  assert (Axis.bin spread 3.2 = 6 && Axis.label spread 6 = "3 to 3.5");
+  assert (Axis.span spread ~first:6 ~last:9 = "3 to 5" && Axis.edge spread 20 = "10");
   let cuts = [| 0.; 1.; 5. |] in
   let axis = Axis.cuts cuts in
   cuts.(1) <- 9.;
   edges axis;
   assert (Axis.low axis 2 = 1. && Axis.label axis 0 = "under 0" && Axis.label axis 3 = "5 or more");
+  assert (Axis.span axis ~first:0 ~last:1 = "under 1" && Axis.span axis ~first:0 ~last:3 = "any");
+  assert (List.init 5 (Axis.edge axis) = [""; "0"; "1"; "5"; ""]);
+  let share = Axis.with_unit "%" (Axis.linear ~lo:(-10.) ~hi:30. ~bins:4) in
+  assert (Axis.span share ~first:0 ~last:1 = "-10 to 10%" && Axis.edge share 4 = "30%");
   edges (Axis.cuts [||]);
   edges (Axis.cuts (Array.init 254 float));
   let names = [| "bid"; "ask" |] in
   let axis = Axis.names names in
   names.(0) <- "changed";
   assert (Axis.label axis 0 = "bid" && Axis.label axis 1 = "ask");
+  assert (Axis.span axis ~first:0 ~last:1 = "bid to ask" && Axis.edge axis 1 = "");
+  invalid (fun () -> Axis.span axis ~first:1 ~last:0);
+  invalid (fun () -> Axis.span axis ~first:0 ~last:2);
+  invalid (fun () -> Axis.edge axis (-1));
+  invalid (fun () -> Axis.edge axis 3);
   for i = 0 to 1 do
     assert (Axis.low axis i = float i && Axis.high axis i = float (i + 1));
     assert (Axis.bin axis (float i) = i)
@@ -182,7 +192,9 @@ let hunts () =
   let t = Charts.create ~bins and m = Model.create ~bins in
   let l = Luck.create ~least:3 t and r = Naive_luck.create ~least:3 m in
   let compare () =
-    assert (Luck.rounds l = Naive_luck.rounds r);
+    let rounds = Luck.rounds l in
+    assert (rounds = Naive_luck.rounds r);
+    if rounds > 0 then assert (Luck.found l (rounds - 1) = Naive_luck.found r (rounds - 1));
     same (Luck.score l) (Naive_luck.score r);
     same (Luck.chance l) (Naive_luck.chance r)
   in
