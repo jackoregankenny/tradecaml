@@ -1,0 +1,5 @@
+(test
+ (name test_session)
+ (modules test_session)
+ (modes native)
+ (libraries tradecaml.fix))
