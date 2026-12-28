@@ -59,10 +59,11 @@ let () =
 
 ## Prices, amounts and trades
 
-A tick is the smallest price step. A lot is one unit of what you trade. Use
-`Instrument.make` to name the item and set those steps. It rounds to the nearest step
-and rejects `NaN`, infinity and results outside the allowed range. Unless you specify
-decimal places, a tick of 0.25 gives two and 1/32 gives five.
+A tick is one price step. A lot is one step in the amount you can trade. Use
+`Instrument.make` to name the item and set both steps, which must be above zero. `to_ticks`
+and `to_lots` round to the nearest step and reject `NaN`, infinity and results outside the
+allowed range. Unless you specify decimal places, a tick of 0.25 gives two and 1/32 gives
+five.
 
 Give `Trades` the time, price, amount and which side started the trade (`Buy`, `Sell` or
 `Unknown`). Times can repeat but can’t go backwards or be `NaN`. Four
@@ -124,14 +125,17 @@ chain with the incoming update. Nothing sorts messages or fixes a buy price abov
 1. Fetch a snapshot at the start. While waiting, request another whenever `wanted` differs
    from the last request served. This includes interrupted snapshots and ones too old to
    join the saved updates. Compare for inequality because this counter wraps.
-2. Start each message with `snapshot` or `diff`. Give each `level` and `commit` only
-   complete messages. **Read only when `synced` is true, between messages.** Live updates
-   change the book in place from the header onwards.
-3. A second header interrupts unfinished work. An invalid level stops the message and
-   raises an exception. Running out of buffer space discards incomplete data. Dropping
-   a price outside the span also prevents publication.
+2. Start each message with `snapshot` or `diff`. Call `level` once for each price in it, then
+   `commit` when you have the whole message. An empty update still needs `commit`. Never
+   commit a message that was cut short. **Read only when `synced` is true, between
+   messages.** Live updates change the book in place from the header onwards.
+3. A second header interrupts unfinished work. An invalid price or amount stops the message
+   and raises an exception, unless the message was being ignored anyway. Running out of
+   buffer space discards incomplete data. Dropping a price outside the span also prevents
+   publication.
 4. On disconnect call `reset` and discard old traffic. Message numbers must stay in order
-   and never wrap. In a browser translate large exchange numbers to signed 32-bit integers.
+   and never wrap. A browser’s `int` has 32 bits, so take the same starting number away from
+   every exchange message number to make them fit. Call `reset` before you change it.
 
 ## Keep a connection open
 

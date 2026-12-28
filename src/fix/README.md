@@ -47,8 +47,9 @@ let step s socket ~sent ~expected ~readable ~now f =
 ## Read the fields before acting
 
 The message borrows the bytes that arrived. The compiler won’t let you keep it after
-`f` returns. Reading a missing or invalid field raises an exception. The session rejects
-the message with the reason and tag, unless it’s already a rejection.
+`f` returns. Reading a missing or invalid field raises `Message.Invalid`. If you let that
+leave `f`, the session rejects the message with the reason and tag, unless the message is
+itself a rejection. Any other exception comes back to you.
 
 Keep prices as whole numbers. `Message.scaled m 44 ~places:2` reads `101.25` as `10125`
 and never rounds.
@@ -84,7 +85,8 @@ On restart, call `restore` with both before doing anything else. Cut the first f
 the length it returns in case the last write stopped halfway. When both sides restart
 at 1, start a new pair of files too. Keep the old pair until `Ready`.
 
-`Message.again` flags a repeat after a crash. It can’t tell you if you already acted.
+`Message.again` means the sender may have sent this before, perhaps under another number.
+It can’t tell you if you already acted.
 Store each fill’s `ExecID` with your position (how much you hold) and count it once.
 An unsaved reply never went out. Decide what to send from your saved position and orders.
 

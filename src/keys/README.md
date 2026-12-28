@@ -40,7 +40,10 @@ let on_keydown e =
   match chord with
   | Some c when not (in_text_field () && Keymap.printable c) -> (
       match Keymap.feed km ~scope:(focus_scopes ()) ~now:e.time_stamp c with
-      | Fired name -> ignore (Command.invoke r name)
+      | Fired name -> (
+          match Command.invoke r name with
+          | Ok () -> ()
+          | Error _ -> open_command_bar name)            (* "chart" still needs a symbol *)
       | Pending -> show_pending (Keymap.pending km ~now:e.time_stamp)
       | Unbound -> ())
   | _ -> ()
@@ -54,9 +57,10 @@ let on_keydown e =
 
 ## Add a command
 
-Register it when the control appears and remove it when it goes. Its keys come and go
-with it. Arguments can be a stock code (`Symbol`), `Int`, `Float`, `Choice`, `Text` or a
-`Word` you define. `BTCUSDT chart 5m` and `chart BTCUSDT 5m` mean the same thing.
+Register it when the control appears and remove it when it goes. If you gave `create` a
+keymap, the command’s own shortcuts come and go with it. Shortcuts the user set stay.
+Arguments can be a stock code (`Symbol`), `Int`, `Float`, `Choice`, `Text` or a `Word` you
+define. `BTCUSDT chart 5m` and `chart BTCUSDT 5m` mean the same thing.
 
 | Call | What you get |
 |---|---|
@@ -76,7 +80,7 @@ that can handle the key, innermost first.
 
 | Result | What happened |
 |---|---|
-| `Fired` | An exact match gives you the action name. Call `Command.invoke` to run it |
+| `Fired` | An exact match gives you the action name. `Command.invoke` runs it if every argument has a default. Otherwise ask for what’s missing |
 | `Pending` | The keys so far start a longer sequence. Your clock sets the timeout |
 | `Unbound` | Nothing matches. The sequence ends without trying the last key again |
 
@@ -107,8 +111,8 @@ shortcut. You can give keys to any named action, even one with no default.
 
 Start with `xterm` or `kitty`. The `tty` settings describe Super, whether the terminal can
 distinguish similar keys, Alt, modifiers on special keys and the highest function key.
-Without kitty’s extra information, Ctrl-i is Tab, Ctrl-m is Enter, Ctrl-[ is Escape and
-Ctrl-Shift-k is Ctrl-k. Cmd never arrives, so a Mac `Mod-k` won’t work there.
+With `xterm`, Ctrl-i arrives as Tab, Ctrl-m as Enter, Ctrl-[ as Escape and Ctrl-Shift-k as
+Ctrl-k. A Mac’s `Mod-k` uses Cmd, so it needs a terminal that sends Super keys.
 
 There’s no key release, hold-to-preview, shortcut recorder or shortcut list widget.
 

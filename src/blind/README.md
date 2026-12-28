@@ -67,7 +67,7 @@ let join = joiner ~size:3 ~limit:6 in
 let result = Blind.run morning ~delay ~post_only:true join in
 (* …try as many as you like… *)
 let verdict = Blind.test afternoon ~delay ~post_only:true join in
-(* 0.30 cents a share to take, 0.20 back for resting. *)
+(* Pay 0.30 of a tick per lot to take. Get 0.20 back for waiting. *)
 Blind.(Result.profit verdict ~make:(Fee.per_lot (-0.20)) ~take:(Fee.per_lot 0.30))
 ```
 
@@ -150,10 +150,12 @@ If you trade ahead of someone, they’re still waiting. Your next order at that 
 a worse one queues behind them too.
 
 The last event ends the day. Orders due later never arrive. The test tries to close
-what you hold against the remaining orders, best price first. `Result.unclosed` tells
-you how many lots it couldn’t close. `Result.worth` is before fees and `Result.profit`
-after. Set fees per lot or by value, separately for waiting and taking. Closing pays
-the taking fee.
+what you hold against the remaining orders, best price first. `Result.unclosed` counts
+the lots it couldn’t close. It values those at the last price it reached, or at your own
+last trade if nothing was left. **Treat the profit as a guess when `unclosed` isn’t zero.**
+
+`Result.worth` is before fees and `Result.profit` after. Set fees per lot or by value,
+separately for waiting and taking. Closing pays the taking fee.
 
 ## At an exchange
 

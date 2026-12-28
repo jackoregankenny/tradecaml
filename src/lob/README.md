@@ -40,8 +40,9 @@ step. A lot is one unit of what you trade.
 | `market` | As much as possible at any price | Cancelled |
 
 Reduce an order at the same price and it keeps its place. Increase it or change the price
-and it joins the back as a new `Day` order. Set the amount to zero or less to cancel.
-Changing a missing order does nothing.
+and it becomes a new `Day` order. It trades straight away if it can and anything left joins
+the back of the queue. Set the amount to zero or less to cancel. Changing a missing order
+does nothing.
 
 ## Limits
 
@@ -65,10 +66,11 @@ apart, two orders need at most two pages. It reuses empty pages straight away an
 throws out a price. Space depends on the most orders, pages and unread or uncleared
 trades it has held.
 
-The best page comes last in a sorted list. Finding the next best price takes at most
-16 checks in the last remaining page. To count lots or check a `Fok` order, it skips
-gaps. Each side remembers 64 recent page lookups. Otherwise it halves the search area
-at each step. Adding or removing a page in the middle can shift the rest of the list.
+The best page comes last in a sorted list. Finding the next best price takes at most 16
+checks in the last remaining page. To count lots or check a `Fok` order, it skips gaps. Each
+side has 64 slots for remembering where it found a page. If the page isn’t there, it searches
+the sorted list, halving the search area at each step. Adding or removing a page in the
+middle can shift the rest of the list.
 
 In release builds the compiler checks every operation except `create` for new memory use.
 [`Grow`](../colstore/grow.mli) handles requests for more space.
@@ -87,8 +89,8 @@ Run `scripts/build.sh @test/lob @test/lob/js/js` to include the
 
 Run `scripts/bench.sh lob_bench 4000000`. The [test](../../bench/lob_bench.ml) starts
 empty and follows a slowly moving price, then starts fresh with the same orders spaced
-4,096 ticks apart. Of every 100 operations, 60 are limit orders, 25 cancellations,
-10 changes and 5 market orders. The second half starts with 169,253 waiting orders.
+4,096 ticks apart. About 60% of operations are limit orders, 25% cancellations,
+10% changes and 5% market orders. The second half starts with 169,253 waiting orders.
 
 One run each on an Apple M4 Pro, before (Dense) and after (Paged) the change to pages.
 Times are nanoseconds per operation. The last three times show the middle, the 99th

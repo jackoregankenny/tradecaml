@@ -6,7 +6,8 @@ Give it an array of independent jobs. It shares them between processor cores and
 the answers in the order you asked for them, even if some jobs take longer than others.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.cores` to
-`libraries` in your `dune` file. It only runs outside the browser.
+`libraries` in your `dune` file. It needs a native program, which is what `dune` builds
+by default. It doesn’t work in a browser or in bytecode.
 
 [This example](../../examples/cores_example.ml) tries three trading rules on the same
 recorded day. Each `join` rule buys until it holds the amount you set.

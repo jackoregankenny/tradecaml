@@ -138,8 +138,9 @@ changes `origin`. Replaying the tape picks up a new first direction and new bar 
 
 ## Compare buying and selling
 
-`Flow` gives each row the amount bought, sold and inferred, the difference between buys
-and sells and its running total (cumulative volume delta, or CVD).
+`Flow` adds up the trades that buyers started and the trades that sellers started. It also
+tells you how much of the two it had to guess. Buys minus sells is the difference for that
+row. Its running total is called cumulative volume delta, or CVD.
 
 Use the reported side when known. Otherwise a rise counts as a buy, a fall as a sale and
 no change keeps the last direction, initially buy. Even trades with a known side, zero
@@ -228,7 +229,8 @@ average from the average of squares gave −1.28355.
 with simple lists and a fresh run. They include a million trades a quarter point apart
 at a price of a trillion.
 
-With no new trades, the four tape updates take the same time however long the tape.
+With no new trades and the same rows of time, the four updates take the same time however
+long the tape.
 The release compiler checks them for new memory use apart from growing results and buffers.
 
 One native run of `scripts/bench.sh flow_bench` on an Apple M4 Pro warmed up with two
