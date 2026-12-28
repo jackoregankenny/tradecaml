@@ -1,28 +1,43 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `engine` · `tradecaml.engine`
+# `engine`: a chart, without the drawing
 
-The chart engine: everything between data and pixels, with no browser in sight.
+Everything a chart has to work out before it can draw: what is on screen, how tall it should
+be, where each candle goes, what is under the mouse. It knows nothing about browsers, so you
+can draw the answer anywhere.
 
-| Module | What it is |
+If you want a chart on a web page, you want [`tradecaml-web`](../web/README.md), which does
+the drawing too.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.engine` to
+`libraries` in your `dune` file.
+
+From [an example you can run](../../examples/bars_example.ml):
+
+```ocaml
+let model = Model.create_data (Bars (Gen.bars 500)) in
+let plot = Model.plot model in
+plot.width <- 800.;
+plot.height <- 400.;
+Model.fit model;
+Model.update model;
+let first, last = Model.visible model in
+assert (first = 0 && last = 500)
+```
+
+| Name | What it works out |
 |---|---|
-| [`Model`](model.mli) | View, autoscale, pan/zoom and following live data. |
-| [`Candles`](candles.mli) | Candle and volume rectangles, merged ×2, ×4, ×8… when zoomed out, with cached levels. |
-| [`Histogram`](histogram.mli) | Indicator histograms (MACD) as rectangles. |
-| [`Profile`](profile.mli) | Visible-range volume profile, with POC and 70% value area. It follows the view incrementally. |
-| [`Sessions`](sessions.mli) | Session volume profile (SVP) and TPO per UTC day, week or block. |
-| [`Bricks`](bricks.mli) | Renko, line break, Kagi and point & figure: a state machine per chart type, fed one price at a time. |
-| [`Style`](style.mli) | Bar styles, Heikin-Ashi and close series kept in step incrementally. |
-| [`Drawing`](drawing.mli) | Trend lines, rays, levels, rectangles and Fibonacci: geometry, hit-testing, snapping and serialisation. |
-| [`Track`](track.mli) | Your own timestamped points (fills, inventory, P&L) placed inside the bar whose interval holds each time, as a line, step line or buy/sell dots. Append-only, so a live point is one append. |
-| [`Feed`](feed.mli) | Data feeds and sessions: paging history, live trades, symbol and interval switching. It's headless and tested. |
-| `Theme`, [`Stats`](stats.mli) | Colours; frame-time statistics. |
+| [`Model`](model.mli) | What is on screen. Dragging, zooming, fitting the height, following live prices |
+| [`Candles`](candles.mli) | Where each candle and volume bar goes. Zoomed far out, it joins candles in twos, fours and eights |
+| [`Style`](style.mli) | The [kinds of chart](../../docs/chart-types.md) made from price bars |
+| [`Bricks`](bricks.mli) | Kinds of chart that ignore time: Renko, line break, Kagi, point and figure |
+| [`Histogram`](histogram.mli) | Bars above and below zero, as in MACD |
+| [`Profile`](profile.mli) | How much traded at each price, for the bars on screen |
+| [`Sessions`](sessions.mli) | The same for each day, and how long the price spent at each level |
+| [`Drawing`](drawing.mli) | Trend lines, boxes and Fibonacci levels: where they are, what you clicked, saving them |
+| [`Track`](track.mli) | Your own points on the chart, such as your trades, your position or your profit |
+| [`Feed`](feed.mli) | Loading older bars as you scroll back, live trades, changing symbol |
+| [`Theme`](theme.ml), [`Stats`](stats.mli) | Colours, and how long frames take |
 
-## OxCaml here
-
-- `Model.update_with`, `Candles.compute`, `Histogram.compute`, `Profile.compute` and the `Style` per-tick paths are `[@zero_alloc]`.
-- `Model.visible_range` returns an unboxed tuple `#(int * int)`, so the hottest query in the engine allocates nothing.
-
-## Interview topics it exercises
-
-State machines (bricks, sessions); incremental view maintenance; value-area computation; caching keyed by stable positions; designing a testable core with no UI dependency.
+The parts that run for every price or every frame are checked by the compiler never to make
+garbage, so there are no pauses to clean it up.

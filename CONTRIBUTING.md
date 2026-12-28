@@ -44,6 +44,38 @@ would use as they are, not a catalogue. When in doubt, leave it out.
 - Libraries take data through plain values and small interfaces. Venues and
   file formats stay in `demo/`, `test/` and `bench/`.
 
+## How the libraries fit together
+
+Each library depends only on those before it.
+
+```mermaid
+graph LR
+  pure --> colstore
+  colstore --> downsample --> engine
+  scale --> downsample
+  colstore --> market --> ta --> engine
+  scale --> market
+  colstore --> md --> micro --> ui
+  colstore --> table
+  scale --> table
+  colstore --> lob
+  colstore --> hindsight --> ui
+  hindsight --> blind
+  colstore --> working --> blind
+  hindsight --> itch
+  md --> itch
+  pure --> cal --> fix
+  colstore --> fix
+  colstore --> handoff
+  engine --> web
+  ui --> web
+  table --> web
+  keys --> web
+  web --> bonsai
+  colstore --> stats
+  cores
+```
+
 ## Building
 
 `scripts/build.sh`, `scripts/bundle.sh` and `scripts/bench.sh` are the only ways
