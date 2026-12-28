@@ -10,6 +10,7 @@ give it data, and tell it when the data changes.
 - [A live table](#a-live-table)
 - [A command bar](#a-command-bar)
 - [A tiny line chart](#a-tiny-line-chart)
+- [Linked charts of your trades](#linked-charts-of-your-trades)
 - [A map of past orders](#a-map-of-past-orders)
 - [Make your own](#make-your-own)
 
@@ -160,6 +161,35 @@ Spark.changed line
 
 A line and a dot on the last value, with nothing else. `Spark.draw` puts the same thing in
 a table cell. [Every function](spark.mli).
+
+## Linked charts of your trades
+
+Where does a strategy lose money? Give each trade a place in several charts, such as its
+time of day and how long it waited. Drag across one chart, and all the others show only
+those trades.
+
+```ocaml
+let view = Slice_view.create charts in
+Slice_view.mount view ~parent:(place "time") ~title:"Time of day" ~chart:0 hours;
+Slice_view.mount view ~parent:(place "wait") ~title:"Seconds waited" ~chart:1 waits;
+Slice_view.set_on_select view (fun () -> show (Slice.Charts.kept charts))
+```
+
+Each chart goes in its own box, so you decide the layout. The bars show the average result.
+The grey strip under them shows how many trades that is based on. The thin lines show how
+sure we are of each average. A pale bar could easily be zero.
+
+| To do this | Do this |
+|---|---|
+| Pick a range | Drag across it |
+| Change it | Drag an edge, or drag the middle to move it |
+| Pick one bar | Click it |
+| Let go | Double-click, or press Escape |
+| Use the keyboard | Left and Right to look, Shift with them to pick a range, Enter to pick one bar |
+
+Call `Slice_view.changed` after you add trades. [Try it](https://jackoregankenny.github.io/tradecaml/slice.html),
+read [the demo](../../demo/slice.ml), or see [every function](slice_view.mli) and
+[how to add the trades, and tell whether it is just luck](../slice/README.md).
 
 ## A map of past orders
 
