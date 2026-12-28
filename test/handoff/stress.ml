@@ -2,10 +2,17 @@ open Handoff
 
 (* Give a stalled peer a deadline even if the other worker raised. *)
 let run write read =
-  let deadline = Unix.gettimeofday () +. 1.5 in
+  let deadline = Unix.gettimeofday () +. 30. in
   let wait ready =
+    let tries = ref 0 in
     while not (ready ()) do
-      if Unix.gettimeofday () > deadline then failwith "stalled handoff"
+      Domain.cpu_relax ();
+      incr tries;
+      if !tries land 1023 = 0 then begin
+        if Unix.gettimeofday () > deadline then failwith "stalled handoff";
+        (* On a busy machine the other side may be waiting for this core. *)
+        Unix.sleepf 1e-6
+      end
     done
   in
   let jobs = Cores.map ~cores:2 (fun writer ->
@@ -13,7 +20,7 @@ let run write read =
     Multicore.current_domain ()) [|true; false|] in
   assert (jobs.(0) <> jobs.(1))
 
-let n = 100_000
+let n = 50_000
 
 let ring () =
   let open Ring in

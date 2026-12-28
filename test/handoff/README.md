@@ -63,8 +63,7 @@ compiled and all failed at run time.
 - Ring promises at least the requested room. The tests also check the
   implementation's power-of-two rounding. They count the current row until
   the next call, even when that call finds nothing.
-- Latest says little about taking a second reader. We expect Invalid_argument
-  as for Ring. During overlapping calls, the reader may see a concurrent
+- During overlapping calls, the reader of a Latest may see a concurrent
   publication. It must see at least the latest completed one for the returned
   key and cannot see one that starts after next returns.
 - The interfaces do not specify numeric size ceilings. We test overflow
