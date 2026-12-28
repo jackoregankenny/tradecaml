@@ -24,10 +24,10 @@
       Session.flush s (Unix.write socket)
     ]}
 
-    Times are nanoseconds since 1970, UTC. If the clock is put back, whatever was
-    due stays as far off as it was. Use a session on one domain. Apart from what
-    your functions do, a session allocates only to grow. It keeps everything it has
-    sent, in case it is asked for again.
+    Times are nanoseconds since 1970, UTC, and one before that counts as 1970. If
+    the clock is put back, whatever was due stays as far off as it was. Use a session
+    on one domain. Apart from what your functions do, a session allocates only to
+    grow. It keeps everything it has sent, in case it is asked for again.
 
     The functions you give it run while it is halfway through something. Only the
     one that {!receive} gives messages to may change the session. From any other,
@@ -60,9 +60,10 @@ val create :
     to send it again. It gets each such message in turn, as it was. An order that
     was right a minute ago seldom is now, so say no to those, then ask what became
     of them: the other side may have had them after all. Raising {!Message.Invalid},
-    because a field you wanted to look at isn't there, is also a no. After any other
-    exception from [resend] or [logon] the state is {!Over}, as what was being sent
-    is incomplete. They can ask for it again on the next connection.
+    because a field you wanted to look at isn't there, is also a no. Any other
+    exception from [resend] or [logon] comes out of {!receive} and leaves the state
+    {!Over}, as what was being sent is incomplete. They can ask for it again on the
+    next connection. Out of {!connected}, it leaves the state {!Off}.
     @raise Invalid_argument if [heartbeat < 1], or if a name is empty or has the
     separator in it, or [header] isn't whole fields that {!Writer} would take. *)
 
@@ -113,22 +114,24 @@ val receive :
 (** [receive t ~now read f] calls [read buffer offset length] once for what has
     arrived, then [f] with each message that is for you, in order and without
     gaps. That is all but the session's own kinds, 0 to 5 and A, apart from
-    [Reject] (3): one of yours was turned down, and [RefSeqNum] (45) is the number
-    {!send} gave it. If [read] returns 0 the connection has gone, as
-    {!disconnected}. If it raises, nothing has changed.
+    [Reject] (3): something you sent was turned down, and [RefSeqNum] (45) is the
+    number {!send} gave it, or that of a message of the session's own. If [read]
+    returns 0 the connection has gone, as {!disconnected}. If it raises, nothing has
+    changed.
 
     [f] may {!send}. If it raises {!Message.Invalid}, the message is turned down
-    with a [Reject]. Any other exception comes out of here. Either way the message
-    has been received and won't come again. After an exception, call this once more
-    for the messages that had already arrived behind that one. That call doesn't
-    [read].
+    with a [Reject], unless it is one itself. Any other exception comes out of here.
+    Either way the message has been received and won't come again. After an exception,
+    call this once more for the messages that had already arrived behind that one.
+    That call doesn't [read].
 
     A message damaged on the way, or longer than a million bytes, is skipped, then
     asked for again. If something can't be put right on this connection, the session
     sends a [Logout] that says so and is {!Over}. That goes for a number lower than
     expected, a wrong name, a clock more than two minutes out, or damage to a message
     with a data field in it, as there is no telling where that ends. After the last
-    three, the message at fault comes again on the next connection.
+    three, the message at fault comes again on the next connection, and is refused
+    again if nothing has been put right.
     @raise Invalid_argument if {!Off}, or from inside [f]. *)
 
 val flush : t -> (Bytes.t -> int -> int -> int) @ local -> unit
@@ -157,7 +160,7 @@ val send : t -> now:int -> string -> (Writer.t @ local -> unit) @ local -> int
     number is used.
     @raise Invalid_argument unless {!Ready}, if the session sends this kind itself
     (0 to 5 and A), if [kind] is longer than 32 bytes, or if the message comes to
-    more than a million. *)
+    more than a million, counting 31 for what it takes to send it again. *)
 
 (** {1 Starting again after a crash}
 
@@ -165,14 +168,16 @@ val send : t -> now:int -> string -> (Writer.t @ local -> unit) @ local -> int
     So keep two things, the bytes you sent and {!expected}. The order matters:
 
     + {!receive}, and store what the messages changed.
-    + {!save} all there is. That has your answers to them.
+    + {!save} until nothing is {!unsaved}. That has your answers to them.
     + Store {!expected}. Any earlier, and a crash loses the messages or your answers.
     + {!flush}.
 
     After a crash anywhere in between, some messages come again. {!Message.again} says
     so, but not whether you had dealt with them. Only something of theirs can, such as
-    the [ExecID] (17) of a fill. If the machine may go down too, and not only your
-    program, [fsync] both before you {!flush}.
+    the [ExecID] (17) of a fill. If you had, but not yet saved your answer, it was never
+    sent. So work out what to send from where you stand, not from the message that comes
+    in. If the machine may go down too, and not only your program, [fsync] both before
+    you {!flush}.
 
     With [~reset:true] both start afresh: a new file, and 1 for {!expected}. Store the
     two as a pair before that {!flush}. The old {!expected} with the new file would
@@ -180,8 +185,12 @@ val send : t -> now:int -> string -> (Writer.t @ local -> unit) @ local -> int
 
 val save : t -> (Bytes.t -> int -> int -> int) @ local -> unit
 (** As {!flush}, but for what hasn't been saved. Append it to a file, in which
-    [offset] is where it goes. After [~reset:true] that is 0 again: see above. The
+    [offset] is where it goes. If that fails halfway, cut the file back to there before
+    you try again. After [~reset:true] that is 0 again: see above. The
     file has everything you sent in it, the password in your [Logon] included. *)
+
+val unsaved : t -> int [@@zero_alloc]
+(** Bytes waiting for {!save}. *)
 
 val expected : t -> int [@@zero_alloc]
 (** The number of the next message from the other side. *)

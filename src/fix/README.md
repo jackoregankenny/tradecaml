@@ -46,24 +46,36 @@ Prices are whole numbers all the way. `Message.scaled m 44 ~places:2` reads
 
 ## Orders
 
-[An example](../../examples/fix_example.ml) sends what
-[`working`](../working/README.md) decides, and tells it what comes back. It covers what
-is easy to get wrong:
+[An example](../../examples/fix_orders.ml), to copy and adapt, sends what
+[`working`](../working/README.md) decides, and tells it what comes back.
+[Another](../../examples/fix_example.ml) goes through it step by step. It covers what is
+easy to get wrong:
 
 - Every change has a ClOrdID of its own, and names the last one that wasn't refused.
 - A broker can refuse a second change before it answers the first.
 - An order the other side missed isn't sent again. By then its price may be wrong, so
   it asks what became of it, and sends nothing until it knows.
 - If a change never got there, the order it was to change is still working.
+- An order can trade before the broker accepts it, and a status can count trades you have
+  yet to hear of.
 - The same fill can come twice. If one is cancelled, it stops for a person to look.
+
+[A test](../../test/fix/test_orders.ml) runs it against an exchange that fills, refuses,
+delays, repeats and disconnects at random. Nothing takes the position past its limit, and
+both sides agree in the end.
 
 ## After a crash
 
 Keep two things: the bytes you sent, and `expected`, the number of the next message
 from the other side. The order in `step` matters. Deal with the messages, `save` your
-answers, store `expected`, then `flush`. Stop anywhere in between and nothing is
-lost, but the last messages may come again, marked `Message.again`. So keep the
-`ExecID` of each fill with your position, and count each once.
+answers, store `expected`, then `flush`. Stop anywhere in between and no
+message is lost, but the last ones may come again, marked `Message.again`. So keep the
+`ExecID` of each fill with your position, and count each once. An answer that wasn't
+saved was never sent. So work out what to send from where you stand, as `working` does,
+not from the message that comes in.
+
+`Unix.write` writes everything or raises. If yours may stop short, go on until nothing
+is `unsaved` before you store `expected`.
 
 `restore` takes both, and returns how much of the file to keep, as the last write may
 have been cut short. When both sides start again from 1, start both files again too.

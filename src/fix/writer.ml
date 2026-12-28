@@ -15,6 +15,7 @@ let[@zero_alloc] bool (w @ local) k b = char w k (if b then 'Y' else 'N')
 let[@zero_alloc] data (w @ local) ~length:len k s =
   check_tag k;
   if length s = 0 then invalid_arg "Fix: empty value";
+  if data_after len <> k then invalid_arg "Fix: no such pair of length and data";
   int w len (length s); field w k s
 
 let[@zero_alloc] scaled (w @ local) k n ~places:p =

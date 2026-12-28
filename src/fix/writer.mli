@@ -28,4 +28,6 @@ val time : t @ local -> int -> int -> unit [@@zero_alloc]
 
 val data : t @ local -> length:int -> int -> string -> unit [@@zero_alloc]
 (** [data w ~length:95 96 s] adds [s], whatever is in it, with its length in the
-    field before. *)
+    field before.
+    @raise Invalid_argument unless FIX pairs these two tags. The other side has to
+    know the pair, or it would take what is in [s] for fields and messages. *)
