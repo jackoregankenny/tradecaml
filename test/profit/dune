@@ -1,0 +1,18 @@
+(executable
+ (name test_profit)
+ (modules test_profit naive_curve naive_ledger)
+ (modes exe byte js)
+ (flags (:standard -open Colstore))
+ (libraries profit colstore))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:test_profit.exe})))
+
+(rule
+ (alias runtest)
+ (action (run %{dep:test_profit.bc})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:test_profit.bc.js})))
