@@ -2,21 +2,12 @@
 
 # What the charts can’t do yet
 
-If you need real orders at each price, check the data limits first. The heatmap uses
-made-up orders. The footprint chart only has real trades while it’s running live.
-
 ## What the pictures leave out
 
-**The [heatmap](chart-types.md#liquidity-heatmap) doesn’t show a real order book.**
-It can’t take a feed of the amounts waiting to buy and sell at each price yet. Each
-column covers one bar, while Bookmap can show fractions of a second. Only the last
-50,000 bars get columns. Loading older prices outside the grid rebuilds it. On Canvas 2D
-a logarithmic price scale still stretches the image evenly.
-
-**Past [footprints](chart-types.md#footprint) use made-up trades.** A price bar doesn’t
-contain its individual trades and there’s no way to supply those for past bars yet.
-Even live, trades arriving in the same frame count together at the last price, and the chart
-guesses which side started them.
+**Each [heatmap](chart-types.md#liquidity-heatmap) column covers one bar.** You can’t
+see the order of changes inside it. Only the last 50,000 bars get columns. Prices
+outside the range you chose stay out of the picture. On Canvas 2D a logarithmic
+price scale still stretches the image evenly.
 
 **Volume by price is approximate.** The [volume profile](chart-types.md#visible-range-volume-profile)
 spreads each bar’s volume (how much traded) evenly across its price range. TradingView
