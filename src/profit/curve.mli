@@ -22,7 +22,8 @@
     both included. What came before [first] doesn't count, so a stretch that
     starts halfway down a fall measures only the rest of it.
 
-    Count money in cents or ticks. Whole numbers under 2{^53} subtract exactly.
+    Count money in cents or ticks. Whole numbers subtract exactly when both
+    numbers and their difference are within ±2{^53}.
     Only growth allocates, and rows already recorded never change. *)
 
 type t : mutable_data

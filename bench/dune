@@ -118,3 +118,9 @@
  (modules slice_bench)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries tradecaml.slice unix))
+
+(executable
+ (name profit_bench)
+ (modules profit_bench)
+ (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
+ (libraries tradecaml.profit unix))
