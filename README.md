@@ -212,7 +212,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
 | Checking a FIX execution report and reading six fields | 0.75 µs | `bench_fix` |
-| Getting a row of numbers to another core | 83 ns | `bench_handoff` |
+| Getting a number to another core, half of there and back | 83 ns | `bench_handoff` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
@@ -329,8 +329,8 @@ in 18 stocks over a real Nasdaq day. `working` also trades against a pretend
 exchange that delays, refuses and disconnects, and never once passes its limit.
 `fix` has [a test for each rule](test/fix/rules.md) of a FIX session, and
 [trades with QuickFIX](src/fix/README.md#how-its-tested), an engine it shares nothing with.
-`handoff` runs small cases in [every order](test/handoff/README.md) in which two cores
-could take their steps.
+`handoff` runs small cases in [every order](test/handoff/README.md) of two cores' steps
+that could make a difference.
 
 ## Status
 

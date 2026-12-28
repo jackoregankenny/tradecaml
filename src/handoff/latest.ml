@@ -7,8 +7,8 @@ module Iarray = Stdlib_stable.Iarray
    hold the other up.
 
    [between] says which of the three it is, plus [news] if the reader hasn't had it.
-   Whoever publishes a key without news puts it in [changed], so no key is in there
-   twice. *)
+   Whoever publishes a key without news puts it in [changed], so it is waiting there
+   at most once. *)
 type t = {
   rows : Words.t;
   keys : int;
@@ -39,7 +39,8 @@ let create ~keys ~width =
   if keys > Words.most / 3 / width then invalid_arg "Latest.create: too large";
   { rows = Words.create (keys * 3 * width); keys; width;
     between = Iarray.init keys (fun _ -> Shared.create 1);
-    (* The reader holds on to the last one it took, which may be in there again. *)
+    (* Every key may be waiting while the reader still has the last one it took, so
+       with one more than that [publish] always finds room. *)
     changed = Ring.create ~width:1 ~capacity:(keys + 1) }
 
 let writer (t : t) =

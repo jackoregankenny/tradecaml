@@ -34,7 +34,7 @@ let independent i a j b =
    This checks all SC outcomes and races for these finite programs, assuming
    the Mem contract. Race freedom lets us use SC. It says nothing about
    longer runs, the real Mem implementation or progress on hardware. *)
-let explore name setup =
+let explore name schedules setup =
   let time = Sys.time () and count = ref 0 in
   let rec replay path pending =
     let step = memory () in
@@ -76,8 +76,9 @@ let explore name setup =
         raise e
   in
   replay [] [];
-  assert (!count > 0);
-  Printf.printf "%s  %d schedules  %.4fs CPU\n%!" name !count (Sys.time () -. time)
+  Printf.printf "%s  %d schedules  %.4fs CPU\n%!" name !count (Sys.time () -. time);
+  (* A change to how we skip orders could skip too many, and still pass. *)
+  if !count <> schedules then failwith "not the number of schedules there should be"
 
 let once run f =
   let result = ref None in
@@ -203,9 +204,13 @@ let limits () =
 
 let () =
   limits ();
-  List.iter (fun (capacity, room) ->
-    explore (Printf.sprintf "ring %d full" capacity) (ring capacity room true);
-    explore (Printf.sprintf "ring %d empty" capacity) (ring capacity room false)) [1,1; 2,2; 3,4];
-  explore "first publication" (latest 1 [] [0] 2);
-  explore "one key" (latest 1 [0] [0;0;0] 2);
-  explore "two keys" (latest 2 [0;1] [0;1;0] 2)
+  List.iter (fun (capacity, room, full, empty) ->
+    explore (Printf.sprintf "ring %d full" capacity) full (ring capacity room true);
+    explore (Printf.sprintf "ring %d empty" capacity) empty (ring capacity room false))
+    [1, 1, 754, 810; 2, 2, 878, 1142; 3, 4, 554, 1142];
+  explore "first publication" 31 (latest 1 [] [0] 2);
+  explore "one key" 798 (latest 1 [0] [0;0;0] 2);
+  explore "two keys" 474 (latest 2 [0;1] [0;1;0] 2);
+  (* With all three waiting and one in hand, there is no room left for changed keys. *)
+  explore "three keys" 3536 (latest 3 [0;1;2] [0;1;2] 3);
+  explore "old and new keys" 650 (latest 3 [1] [0;1;2] 2)

@@ -1,7 +1,7 @@
 @@ portable
 
-(* The memory two domains share, and all of it. [Ring] and [Latest] touch nothing
-   shared except through here, so that the tests can put another [Mem] in its place
+(* All the memory that two domains share and either can change. [Ring] and [Latest] only
+   touch it through here, so that the tests can put another [Mem] in its place
    and try every order in which two domains could take their steps.
 
    Positions aren't checked. Every caller says why its own are in range. *)
@@ -13,7 +13,7 @@ module Shared : sig
   val create : int -> t
 
   val alone : int -> t
-  (* On a cache line of its own, 64 bytes on x86 and 128 on Arm. *)
+  (* On a cache line of its own, as [Atomic.make_contended]. *)
 
   val get : t -> int [@@zero_alloc]
   val set : t -> int -> unit [@@zero_alloc]

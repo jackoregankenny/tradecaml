@@ -10,22 +10,25 @@ The counts below are complete schedules after commuting independent steps,
 including the marks used to observe call boundaries. Setup and draining run
 in a fixed order on the same clocks. Each ring starts the concurrent part
 with two push attempts racing three calls to next. Its rows have two fields.
-The Latest reader polls twice while the writer publishes the listed keys.
+The Latest reader polls twice while the writer publishes the listed keys, or
+three times when all three are pending.
 
-| Scenario | Schedules | CPU seconds |
-| --- | ---: | ---: |
-| Ring 1 full | 754 | 0.0552 |
-| Ring 1 empty | 810 | 0.0555 |
-| Ring 2 full | 878 | 0.1374 |
-| Ring 2 empty | 1,142 | 0.1358 |
-| Ring 3 full (4 slots) | 554 | 0.2180 |
-| Ring 3 empty (4 slots) | 1,142 | 0.1980 |
-| Latest empty, publish 0 | 31 | 0.0014 |
-| Latest with 0 pending, publish 0, 0, 0 | 798 | 0.1887 |
-| Latest with 0 and 1 pending, publish 0, 1, 0 | 474 | 0.2053 |
+| Scenario | Schedules |
+| --- | ---: |
+| Ring 1 full | 754 |
+| Ring 1 empty | 810 |
+| Ring 2 full | 878 |
+| Ring 2 empty | 1,142 |
+| Ring 3 full (4 slots) | 554 |
+| Ring 3 empty (4 slots) | 1,142 |
+| Latest empty, publish 0 | 31 |
+| Latest with 0 pending, publish 0, 0, 0 | 798 |
+| Latest with 0 and 1 pending, publish 0, 1, 0 | 474 |
+| Latest with 0, 1 and 2 pending, publish 0, 1, 2 | 3,536 |
+| Latest with 1 pending, publish 0, 1, 2 | 650 |
 
-All 6,583 passed. One warm run took 3.62 seconds wall time including the
-build wrapper. The two-domain test took 0.043 seconds of that.
+All 10,769 pass, in under a second. The test fails if a count changes, as a
+mistake in what may be skipped could otherwise go unnoticed.
 
 A valid publish must always succeed. At most one unread notification per key
 can be queued. The reader can also hold one old notification after taking
