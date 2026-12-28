@@ -1,5 +1,24 @@
+; The other side of a session, written from the rules without the library.
+(library
+ (name plain)
+ (modes native)
+ (wrapped false)
+ (modules peer model trace))
+
+(test
+ (name test_peer)
+ (modules test_peer)
+ (modes native)
+ (libraries plain))
+
 (test
  (name test_session)
  (modules test_session)
  (modes native)
  (libraries tradecaml.fix))
+
+(test
+ (name test_fix)
+ (modules test_fix check cases fields connection noise allocation)
+ (modes native)
+ (libraries plain tradecaml.fix unix))
