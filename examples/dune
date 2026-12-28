@@ -1,7 +1,7 @@
 ; One short program per library: what its README shows, compiled and run by
 ; `dune test` so it can't go stale.
 (tests
- (modules (:standard \ ouch_example itch_example cores_example sweep))
+ (modules (:standard \ ouch_example itch_example cores_example fix_example fix_orders sweep))
  (names
   blind_example cal_example fill_map_example flow_example hindsight_example keys_example ladder_example lob_example md_example
   micro_example session_example stats_example table_example tape_example ticket_example)
@@ -22,6 +22,12 @@
  (modules itch_example)
  (modes native)
  (libraries hindsight itch md))
+
+(test
+ (name fix_example)
+ (modules fix_example fix_orders)
+ (modes native)
+ (libraries fix working))
 
 (test
  (name cores_example)

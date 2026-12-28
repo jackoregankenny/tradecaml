@@ -1,0 +1,8 @@
+; The FIX session layer: framing, sequence numbers, resends and heartbeats.
+; Native only: times are nanoseconds since 1970.
+(library
+ (name fix)
+ (private_modules wire)
+ (public_name tradecaml.fix)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70))
+ (libraries cal colstore pure))
