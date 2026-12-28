@@ -4,33 +4,24 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blind · tradecaml</title>
+<meta name="description" content="A backtester where code that peeks at the future won’t compile.">
+<meta property="og:title" content="Try to cheat">
+<meta property="og:description" content="A backtester where code that peeks at the future won’t compile.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
 <style>
-:root { color-scheme:dark; --bg:#080b10; --surface:#0c0f15; --line:#222936; --ink:#d8dfeb; --dim:#99a5b8;
-        --accent:#79a7ff; --selected:#1c2b44; --up:#2ebd85; --down:#f0616d; --blue:#4f8cff }
-:root[data-theme=light] { color-scheme:light; --bg:#f4f6fa; --surface:white; --line:#d8dfe8; --ink:#172133;
-        --dim:#536176; --accent:#2157c8; --selected:#e4edff; --up:#089981; --down:#e5414f; --blue:#2962ff }
-* { box-sizing:border-box }
-body { margin:auto; padding:0 16px 36px; max-width:1440px; background:var(--bg); color:var(--ink);
-       font:13px/1.5 system-ui; font-variant-numeric:tabular-nums }
-header, .bar, .key, .toggle { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
-header { min-height:52px; border-bottom:1px solid var(--line) }
-h1, h2, h3, p, pre { margin:0 }
-h1 { margin-right:auto; font-size:15px; font-weight:600 }
-h1 span, .key, .toggle, .label, .hint, #progress { font-size:12px; font-weight:400; color:var(--dim) }
-h2 { font-size:23px; letter-spacing:-.02em; margin-bottom:4px }
-h2 span { color:var(--accent); margin-right:12px; font-size:14px; vertical-align:middle }
+.key { display:flex; align-items:center; flex-wrap:wrap }
+h1, h2 { margin:0 0 4px; font-size:23px; letter-spacing:-.02em }
+h1 span, h2 span { color:var(--accent); margin-right:12px; font-size:14px; font-weight:400; vertical-align:middle }
+h3, pre { margin:0 }
 h3 { font-weight:600; font-size:13px }
-a, button { color:var(--accent); font:inherit; text-decoration:none }
-a:hover { text-decoration:underline }
-button { border:1px solid var(--line); background:var(--surface); padding:6px 11px; border-radius:5px; cursor:pointer }
-button:enabled:hover { color:var(--ink); border-color:var(--accent) }
-button:disabled { color:var(--dim); cursor:default }
-button[aria-pressed=true], #test:enabled, #repeat:enabled { background:var(--selected); color:var(--accent); font-weight:600 }
-:focus-visible { outline:2px solid var(--accent); outline-offset:2px; z-index:1 }
+.key, .toggle, .label, #progress { font-size:12px; font-weight:400; color:var(--dim) }
+:focus-visible { z-index:1 }
 section { padding-top:22px; scroll-margin-top:8px }
-.intro { color:var(--dim); font-size:14px; margin-bottom:16px }
+.intro { margin-bottom:16px }
 .panel { background:var(--surface); border:1px solid var(--line); border-radius:6px; min-width:0 }
-.bar { justify-content:space-between }
+.bar { justify-content:space-between; gap:12px; margin:0 }
 .examples, .study, .pair { display:grid; gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)) }
 .examples { grid-template-columns:220px minmax(0,1fr); gap:0 }
 #mistakes { display:grid; align-content:start; gap:3px; padding:10px; border-right:1px solid var(--line) }
@@ -53,11 +44,8 @@ pre { margin-top:12px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1
 section + section { margin-top:16px }
 .study { grid-template-columns:minmax(400px,2fr) minmax(0,3fr) }
 .pad { padding:14px 16px }
-.toggle { gap:0; margin:12px 0 6px }
+.toggle { margin:12px 0 6px }
 .toggle span { margin-right:9px }
-.toggle button { margin-left:-1px; border-radius:0 }
-.toggle button:first-of-type { border-radius:5px 0 0 5px }
-.toggle button:last-child { border-radius:0 5px 5px 0 }
 .axis { text-align:center; margin:12px 0 4px; color:var(--dim); font-size:12px }
 #heat { display:grid; grid-template-columns:38px repeat(10,minmax(0,1fr)); gap:3px; align-items:center;
         text-align:center; font-size:11px; color:var(--dim) }
@@ -79,12 +67,7 @@ section + section { margin-top:16px }
   .study { grid-template-columns:1fr 1fr }
 }
 @media (max-width:800px) {
-  body { padding:0 8px 24px }
-  header { gap:8px; padding:10px 0 }
-  h1 { width:100% }
-  header a:first-of-type { margin-right:auto }
-  h2 { font-size:20px }
-  .intro { font-size:13px }
+  h1, h2 { font-size:20px }
   .examples, .study { grid-template-columns:minmax(0,1fr) }
   #mistakes { grid-template-columns:repeat(2,minmax(0,1fr)); border:0; border-bottom:1px solid var(--line); padding:6px }
   #mistakes button { font-size:12px; padding:8px 5px }
@@ -96,14 +79,16 @@ section + section { margin-top:16px }
 <script defer src="blind.bc.js"></script>
 </head>
 <body>
-<header>
-  <h1>tradecaml / Blind <span>· Simulated backtests</span></h1>
-  <a href="#study">Choose a market maker ↓</a>
-  <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Blind</b><span>Simulated backtests</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/blind/README.md">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/blind.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
 </header>
 <main>
   <section>
-    <h2><span>01</span>Try to cheat.</h2>
+    <h1><span>01</span>Try to cheat.</h1>
     <p class="intro">The OxCaml compiler can stop a backtest from reading ahead. It can’t tell if you picked a lucky winner.</p>
     <div class="examples panel">
       <div id="mistakes" role="group" aria-label="Backtest mistakes"></div>
@@ -149,7 +134,7 @@ section + section { margin-top:16px }
           <p class="hint">The best morning starts selected. Click a cell or use the arrow keys and Enter to choose another. Positions close at noon.</p>
         </div>
         <div class="bottom bar">
-          <button id="test" disabled>Test it on the afternoon</button>
+          <button id="test" class="main" disabled>Test it on the afternoon</button>
           <button id="new" disabled>New day</button>
         </div>
       </div>
@@ -167,7 +152,7 @@ section + section { margin-top:16px }
         <div class="plot" id="totals" aria-hidden="true"></div>
         <p class="hint">Each morning is the best of 80 tries, so the total climbs even if no rule is any good. The afternoons show what the choice was worth.</p>
       </div>
-      <div class="bottom bar"><button id="repeat">Run 50 days</button><span class="hint">Days you test above count too.</span></div>
+      <div class="bottom bar"><button id="repeat" class="main">Run 50 days</button><span class="hint">Days you test above count too.</span></div>
     </div>
   </section>
 </main>

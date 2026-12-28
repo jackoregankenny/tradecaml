@@ -1,14 +1,18 @@
-(executables
- (modules main gallery terminal binance)
- (names main gallery terminal)
- (modes js)
- (js_of_ocaml (flags (:standard --opt 3)))
+(library
+ (name demo_page)
+ (modules demo_page)
  (libraries tradecaml tradecaml_web))
 
+(executables
+ (modules speed gallery terminal binance)
+ (names speed gallery terminal)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web demo_page))
 
 (rule
  (alias demo)
- (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js
+ (deps index.html site.css (glob_files img/*) speed.html speed.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js
        blind.html blind.bc.js slice.html slice.bc.js profit.html profit.bc.js still.html still.bc.js)
  (action (progn)))
 
@@ -22,7 +26,7 @@
  (modules hindsight)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web hindsight_market))
+ (libraries tradecaml tradecaml_web demo_page hindsight_market))
 
 (executable
  (name read_errors)
@@ -54,7 +58,7 @@
  (modules blind blind_cases blind_plot)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web blind_market))
+ (libraries tradecaml tradecaml_web demo_page blind_market))
 
 (library
  (name slice_market)
@@ -66,14 +70,14 @@
  (modules slice)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web slice_market))
+ (libraries tradecaml tradecaml_web demo_page slice_market))
 
 (executable
  (name profit)
  (modules profit profit_market)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web))
+ (libraries tradecaml tradecaml_web demo_page))
 
 (library
  (name still_market)
@@ -85,4 +89,4 @@
  (modules still)
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
- (libraries tradecaml tradecaml_web still_market))
+ (libraries tradecaml tradecaml_web demo_page still_market))

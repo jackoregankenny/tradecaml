@@ -101,21 +101,15 @@ scripts/build.sh @demo
 python3 -m http.server 8765 --directory _build/default/demo
 ```
 
-Then open one of these:
+Then open <http://localhost:8765>. It has a link to each one.
 
-- <http://localhost:8765/terminal.html>, a trading terminal
-- <http://localhost:8765/hindsight.html>, every order you could have placed
-- <http://localhost:8765/blind.html>, backtests that can’t cheat
-- <http://localhost:8765/gallery.html>, kinds of chart, with live Bitcoin prices
-- <http://localhost:8765/index.html>, one chart with a million bars
-
-You can set up that last one from its address, as in `index.html?style=kagi&n=100000`:
+You can set up the chart with a million candles from its address, as in
+`speed.html?style=kagi&n=100000`:
 
 | Add | To choose |
 |---|---|
 | `style=footprint` | The [kind of chart](chart-types.md) |
 | `ind=sma20,rsi14` | Indicators, from `sma20`, `ema50`, `bb20`, `vwap`, `rsi14`, `macd` and `vp`. Leave it empty for none |
-| `interval=5m` | How much time each bar covers, from `1m` to `W` |
 | `n=100000` | How many bars |
 | `renderer=canvas` | Ordinary canvas, or `webgpu` for the graphics card |
 | `theme=light` | `light` or `dark` |

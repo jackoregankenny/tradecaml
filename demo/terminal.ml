@@ -3,19 +3,9 @@
 
 open Tradecaml
 open Tradecaml_web
+open Demo_page
 open Table
 module D = Datatable
-
-let element id = Jsx.meth Jsx.document "getElementById" [| Jsx.str id |]
-let text id s = Jsx.set (element id) "textContent" (Jsx.str s)
-
-let theme =
-  let query = Jsx.get (Jsx.get Jsx.window "location") "search" in
-  let params = Jsx.new_ (Jsx.get Jsx.global "URLSearchParams") [| query |] in
-  let name = Jsx.meth params "get" [| Jsx.str "theme" |] in
-  if not (Jsx.is_nullish name) && String.equal (Jsx.to_string name) "light" then Theme.light else Theme.dark
-
-let () = Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name)
 
 (* {1 The market}
 

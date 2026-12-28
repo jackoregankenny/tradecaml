@@ -1,10 +1,9 @@
 open Tradecaml
 open Tradecaml_web
+open Demo_page
 module Market = Blind_market
 
-let element id = Jsx.meth Jsx.document "getElementById" [| Jsx.str id |]
 let content el s = Jsx.set el "textContent" (Jsx.str s)
-let text id s = content (element id) s
 let attr el name s = ignore (Jsx.meth el "setAttribute" [| Jsx.str name; Jsx.str s |])
 let pressed el on = attr el "aria-pressed" (string_of_bool on)
 let disable el on = Jsx.set el "disabled" (Jsx.bool on)
@@ -14,12 +13,6 @@ let append parent tag s =
   content el s;
   Jsx.append_child parent el;
   el
-
-let theme =
-  let query = Jsx.get (Jsx.get Jsx.window "location") "search" in
-  let params = Jsx.new_ (Jsx.get Jsx.global "URLSearchParams") [| query |] in
-  let name = Jsx.meth params "get" [| Jsx.str "theme" |] in
-  if not (Jsx.is_nullish name) && Jsx.to_string name = "light" then Theme.light else Theme.dark
 
 let seed () =
   let x = Jsx.meth (Jsx.get Jsx.global "Math") "random" [||] in
@@ -263,6 +256,5 @@ let study first =
   start !day
 
 let () =
-  Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
   examples ();
   record (Frame.create ()) study

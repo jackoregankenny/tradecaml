@@ -196,7 +196,7 @@ or `tradecaml.syntheticFeed()`. The fertiliser and chemical symbols are fictiona
 ## Drawing tools
 
 `Chart.set_tool` in OCaml or `setTool` in JavaScript chooses a tool for one drawing.
-The [demo](../demo/index.html) uses ordinary HTML buttons. Supply your own toolbar.
+The [chart demo](../demo/speed.html) uses ordinary HTML buttons. Supply your own toolbar.
 
 ```ocaml
 Chart.set_tool chart (Some Drawing.Fib);

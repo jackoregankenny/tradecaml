@@ -1,15 +1,6 @@
 open Tradecaml
 open Tradecaml_web
-
-let element id = Jsx.meth Jsx.document "getElementById" [| Jsx.str id |]
-let text id s = Jsx.set (element id) "textContent" (Jsx.str s)
-let click id f = Jsx.listen (element id) "click" (fun _ -> f ())
-
-let theme =
-  let query = Jsx.get (Jsx.get Jsx.window "location") "search" in
-  let params = Jsx.new_ (Jsx.get Jsx.global "URLSearchParams") [| query |] in
-  let name = Jsx.meth params "get" [| Jsx.str "theme" |] in
-  if not (Jsx.is_nullish name) && Jsx.to_string name = "light" then Theme.light else Theme.dark
+open Demo_page
 
 let chart () =
   let parent = element "still" in
@@ -117,5 +108,4 @@ let compare_checks () =
   end
 
 let () =
-  Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
   chart (); compare_checks ()
