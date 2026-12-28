@@ -16,6 +16,7 @@ type t = {
   axis : Slice.Axis.t;
   marks : (float * string) array;  (* under the chart: how many bars along, and what it says *)
   format : float -> string;
+  noun : string;
   mutable up : float;  (* how far the bars and their errors reach above zero *)
   mutable down : float;  (* and below it *)
 }
@@ -27,9 +28,9 @@ let marks axis =
   if Array.exists (fun (_, s) -> String.length s > 0) edges then edges
   else Array.init n (fun i -> Float.of_int i +. 0.5, Slice.Axis.label axis i)
 
-let create surface theme charts chart axis format =
+let create surface theme charts chart axis format noun =
   { surface; ctx = C.get (Surface.layer surface 0); cache = C.measure_cache ();
-    paint = Paint.make theme (Surface.dpr surface); charts; chart; format;
+    paint = Paint.make theme (Surface.dpr surface); charts; chart; format; noun;
     axis; marks = marks axis; up = 0.; down = 0. }
 
 let dpr t = Surface.dpr t.surface
@@ -60,13 +61,12 @@ let range t first last =
 
 let describe t i =
   let (#{ rows; mean; error; total } : Charts.group) = bar t i in
-  let count = Text.group (string_of_int rows) ^ (if rows = 1 then " row" else " rows") in
-  let name = Slice.Axis.label t.axis i ^ " · " ^ count in
-  if rows = 0 then name, "No trades here"
+  let name = Slice.Axis.label t.axis i ^ " · " ^ Text.group (string_of_int rows) ^ " " ^ t.noun in
+  if rows = 0 then name, "Nothing here"
   else
     let fmt x = t.format (Float_u.to_float x) in
     let error = if rows < 2 then "" else " ± " ^ fmt error in
-    name, "Avg " ^ fmt mean ^ error ^ " · Total " ^ fmt total
+    name, "Average " ^ fmt mean ^ error ^ " · Total " ^ fmt total
 
 let values measure (g : Charts.group) =
   let error = if g.#rows < 2 then 0. else Float_u.to_float g.#error in
@@ -112,15 +112,26 @@ let axes t =
     limit (bottom t) (-.t.down)
   end;
   C.text_align c p.left;
-  let end_of_last = ref (left t -. 8. *. d) in
-  Array.iter (fun (along, s) ->
-      let w = measure s in
-      let middle = left t +. (along *. step t) in
-      let x = Float.max (left t) (Float.min (width t -. w -. 3. *. d) (middle -. 0.5 *. w)) in
-      if w > 0. && x >= !end_of_last +. 8. *. d && x +. w <= width t then begin
-        C.fill_text c s x (height t -. 12. *. d);
-        end_of_last := x +. w
-      end) t.marks
+  (* Every mark if they fit, or every second, every third... *)
+  let n = Array.length t.marks in
+  let place (along, s) =
+    let w = measure s and middle = left t +. (along *. step t) in
+    Float.max (left t) (Float.min (width t -. w -. 3. *. d) (middle -. 0.5 *. w))
+  in
+  let rec fits stride i from =
+    i >= n
+    || (let x = place t.marks.(i) and w = measure (snd t.marks.(i)) in
+        (w = 0. || x >= from) && fits stride (i + stride) (if w = 0. then from else x +. w +. 8. *. d))
+  in
+  let first = if n > 1 && String.length (snd t.marks.(0)) = 0 then 1 else 0 in
+  let rec stride k = if k >= n || fits k first 0. then k else stride (k + 1) in
+  let rec write k i =
+    if i < n then begin
+      C.fill_text c (snd t.marks.(i)) (place t.marks.(i)) (height t -. 12. *. d);
+      write k (i + k)
+    end
+  in
+  write (stride 1) first
 
 let column t measure count i ~dim ~filtered =
   let c = t.ctx and p = t.paint and group = bar t i in

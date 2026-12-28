@@ -12,10 +12,12 @@
 type t
 type measure = Average | Total
 
-val create : ?theme:Tradecaml.Theme.t -> ?measure:measure -> ?format:(float -> string) -> Slice.Charts.t -> t
+val create :
+  ?theme:Tradecaml.Theme.t -> ?measure:measure -> ?format:(float -> string) -> ?noun:string ->
+  Slice.Charts.t -> t
 (** O(1). Defaults to dark, average per row and two decimal places.
     [format] labels outcomes and their errors, in the units given to
-    {!Slice.Charts.add}. Whiskers span one standard error on either side.
+    {!Slice.Charts.add}. [noun] says what a row is, by default ["trades"]. Whiskers span one standard error on either side.
     The grey strip shows counts, outlined at the unfiltered counts. *)
 
 val mount : t -> parent:Jsx.t -> title:string -> chart:int -> Slice.Axis.t -> unit

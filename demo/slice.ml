@@ -74,6 +74,7 @@ let rec report run =
     let n = 1. /. chance in
     let label =
       if chance > 0.95 then "About every time"
+      else if n > 199.5 then "1 time in 200 at most"
       else "About 1 time in " ^ Text.fixed (if n < 2. then 1 else 0) n
     in
     let why =

@@ -129,7 +129,7 @@ if (process.argv[2]) {
     stock.fire("pointerenter");
     stock.fire("pointermove", point(80));
     frame(2);
-    assert.match(ctx.texts().join(" "), /A · 2 rows Avg 10.00 ± 1.00 · Total 20.00/);
+    assert.match(ctx.texts().join(" "), /A · 2 trades Average 10.00 ± 1.00 · Total 20.00/);
     stock.fire("pointermove", point(81));
     assert(!next);
     stock.fire("pointerdown", point(130));
@@ -173,16 +173,16 @@ if (process.argv[2]) {
     stock.focus();
     stock.key("ArrowRight"); stock.key("Enter");
     frame(7);
-    assert.match(status.textContent, /B · 2 rows.*Selected B\. 2 rows kept/);
+    assert.match(status.textContent, /B · 2 trades.*Selected B\. 2 trades kept/);
     stock.key("ArrowRight", {shiftKey:true});
     frame(8);
     assert.equal(range.textContent, "B to C");
     stock.key("Escape"); frame(9);
-    assert.match(status.textContent, /No selection.*8 rows kept/);
+    assert.match(status.textContent, /No selection.*8 trades kept/);
     stock.key("ArrowRight"); stock.key("ArrowRight"); stock.key("Enter");
     frame(10);
     assert.equal(kept, 0);
-    assert.match(status.textContent, /E · 0 rows/);
+    assert.match(status.textContent, /E · 0 trades/);
     clear.fire("click", {stopPropagation() {}});
     frame(11);
     assert(clear.hidden && kept === 8);
@@ -262,7 +262,7 @@ if (process.argv[2]) {
     const began = performance.now();
     const turns = finish();
     console.log("slice:", theme, "199 rounds in", Math.round(performance.now() - began), "ms across", turns, "frames");
-    assert.match(nodes.luck.textContent, /1 time in 200$/);
+    assert.match(nodes.luck.textContent, /^1 time in 200 at most$/);
     nodes.narrow.fire("click");
     finish();
     assert.equal(nodes.average.textContent, "-0.14");
