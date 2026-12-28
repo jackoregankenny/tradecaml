@@ -101,7 +101,6 @@ In JavaScript, grouping by a number also needs memory.
 | [`Aggs`](aggs.mli) | Keeps each group’s totals as rows change |
 | [`Filter`](filter.mli) | Checks whether a row passes |
 | [`Value`](value.mli) | Compares cell values and makes keys for looking them up |
-| [`Exact`](exact.mli) | Writes numbers so they read back bit for bit |
 
 ## Tests and speed
 

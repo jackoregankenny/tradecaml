@@ -9,7 +9,7 @@ let now = Clock.now
 let words = ref 0.
 
 let report ?(calls = 1) name st =
-  let s = Stats.summary st in
+  let s = Frame_stats.summary st in
   Printf.printf "  %-34s p50 %8.4f  p95 %8.4f  p99 %8.4f  max %8.4f ms  alloc %6.1f w/call\n%!"
     name s.p50 s.p95 s.p99 s.max (!words /. float_of_int calls)
 
@@ -32,7 +32,7 @@ let () =
   let frames = 2000 in
   let run name setup step =
     setup ();
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     words := 0.;
     for i = 0 to frames - 1 do
       step i;
@@ -41,7 +41,7 @@ let () =
       Model.update m;
       let b = now () in
       words := !words +. (Gc.minor_words () -. w0);
-      Stats.add st (b -. a)
+      Frame_stats.add st (b -. a)
     done;
     report ~calls:frames (Printf.sprintf "%s (%d verts)" name (Lod.length (Model.lod m))) st
   in
@@ -58,7 +58,7 @@ let () =
     (fun i -> Model.pan_px m (if i mod 400 < 200 then 3. else -3.));
   (* Live updates: append + recompute, following the right edge. *)
   Model.fit m;
-  let st = Stats.create frames in
+  let st = Frame_stats.create frames in
   words := 0.;
   let r = Gen.rng 7l in
   for _ = 1 to frames do
@@ -69,13 +69,13 @@ let () =
     Model.append m x y;
     Model.set_last m (y *. 1.0001);
     Model.update m;
-    Stats.add st (now () -. a);
+    Frame_stats.add st (now () -. a);
     words := !words +. (Gc.minor_words () -. w0)
   done;
   report ~calls:frames "append + set_last + update" st;
   if Array.length Sys.argv > 2 && Sys.argv.(2) = "--line-only" then exit 0;
   words := 0.;
-  let st = Stats.create 100_000 in
+  let st = Frame_stats.create 100_000 in
   let rr = Series.range () in
   let len = Series.length s in
   for i = 0 to 99_999 do
@@ -83,7 +83,7 @@ let () =
     let b = min len (a + ((i * 104729) mod len)) in
     let t = now () in
     Series.minmax s a b rr;
-    Stats.add st (now () -. t)
+    Frame_stats.add st (now () -. t)
   done;
   report "minmax, random ranges" st
 
@@ -110,7 +110,7 @@ let () =
   let frames = 2000 in
   let run name setup step =
     setup ();
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     words := 0.;
     for i = 0 to frames - 1 do
       step i;
@@ -119,7 +119,7 @@ let () =
       Model.update ~min_bar_px:6. ~wick:2. m;
       let b = now () in
       words := !words +. (Gc.minor_words () -. w0);
-      Stats.add st (b -. a)
+      Frame_stats.add st (b -. a)
     done;
     let o = Model.candles m in
     report ~calls:frames
@@ -162,7 +162,7 @@ let () =
       specs
   in
   let frames = 2000 in
-  let st = Stats.create frames and r = Gen.rng 5l in
+  let st = Frame_stats.create frames and r = Gen.rng 5l in
   words := 0.;
   for i = 0 to frames - 1 do
     let p = Bars.last_close b in
@@ -171,7 +171,7 @@ let () =
     else Bars.tick b ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.001))) ~volume:7.;
     let a = now () in
     List.iter (fun ind -> Indicator.update ind b) inds;
-    Stats.add st (now () -. a)
+    Frame_stats.add st (now () -. a)
   done;
   report "all six, live tick (new bar /10)" st;
   (* Overlay lines through the line LOD, as the chart draws them. *)
@@ -183,14 +183,14 @@ let () =
   let lods = List.map (fun _ -> Lod.out ()) lines in
   let run name setup step =
     setup ();
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     for i = 0 to frames - 1 do
       step i;
       Model.update ~min_bar_px:6. ~wick:2. m;
       let group = Candles.group (Model.candles m) in
       let a = now () in
       List.iter2 (fun s o -> Lod.compute_grouped s (Model.view m) plot ~group ~origin:(Bars.origin b) o) lines lods;
-      Stats.add st (now () -. a)
+      Frame_stats.add st (now () -. a)
     done;
     report (Printf.sprintf "%s (%d lines)" name (List.length lines)) st
   in
@@ -217,7 +217,7 @@ let () =
   let frames = 2000 in
   let run name setup step =
     setup ();
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     words := 0.;
     for i = 0 to frames - 1 do
       step i;
@@ -227,7 +227,7 @@ let () =
       Lod.compute (Track.placed tr) (Model.view m) plot (Track.lod tr);
       let b = now () in
       words := !words +. (Gc.minor_words () -. w0);
-      Stats.add st (b -. a)
+      Frame_stats.add st (b -. a)
     done;
     report ~calls:frames name st
   in
@@ -255,7 +255,7 @@ let () =
     setup ();
     Model.update m;
     Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. o;
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     words := 0.;
     for i = 0 to frames - 1 do
       step i;
@@ -265,7 +265,7 @@ let () =
       Profile.compute b (Model.view m) plot ~log:false ~row_px:10. ~width:600. ~line:2. o;
       let d = now () -. a in
       words := !words +. (Gc.minor_words () -. w0);
-      Stats.add st d
+      Frame_stats.add st d
     done;
     report ~calls:frames (Printf.sprintf "%s (%d rects)" name (Profile.length o)) st
   in
@@ -300,7 +300,7 @@ let () =
       let o = Sessions.out () in
       let run name setup step =
         setup ();
-        let st = Stats.create frames in
+        let st = Frame_stats.create frames in
         words := 0.;
         for i = 0 to frames - 1 do
           step i;
@@ -310,7 +310,7 @@ let () =
           Sessions.compute b (Model.view m) plot ~mode ~log:false ~row_px:12. ~min_px:80. ~line:2. o;
           let d = now () -. a in
           words := !words +. (Gc.minor_words () -. w0);
-          Stats.add st d
+          Frame_stats.add st d
         done;
         report ~calls:frames (Printf.sprintf "%s %s (%d sessions)" label name (Sessions.drawn o)) st
       in
@@ -333,7 +333,7 @@ let () =
   for k = 1 to 14 do Book.prepare bk k done;
   let levels = now () -. a in
   let frames = 2000 and r = Gen.rng 11l in
-  let st = Stats.create frames in
+  let st = Frame_stats.create frames in
   words := 0.;
   for i = 0 to frames - 1 do
     let p = Bars.last_close b in
@@ -346,7 +346,7 @@ let () =
     Book.prepare bk 4;
     let d = now () -. a in
     words := !words +. (Gc.minor_words () -. w0);
-    Stats.add st d
+    Frame_stats.add st d
   done;
   Printf.printf "order book: %d bars x %d rows, build %.1f ms, all merged levels %.1f ms\n%!" n
     (Book.rows bk) built levels;

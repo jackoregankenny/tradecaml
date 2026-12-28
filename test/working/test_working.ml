@@ -432,6 +432,12 @@ let () =
   invalid "cash" (fun () -> cash w);
   assert (position w = -1)
 
+(* The lowest [int] is a fair answer. *)
+let () =
+  let w = create () in
+  adjust w Buy ~price:65_536 ~lots:32_768;
+  assert (cash w = -65_536 * 32_768)
+
 (* FIX lets a change bring back an order that has all traded. The lots it
    could add count until the exchange answers. *)
 let () =

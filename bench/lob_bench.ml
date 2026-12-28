@@ -41,17 +41,17 @@ let () =
   let replay name =
     let b = Lob.create () and half = n / 2 and batch = 1000 in
     let time from upto =
-      let lat = Stats.create ((upto - from) / batch + 1) in
+      let lat = Frame_stats.create ((upto - from) / batch + 1) in
       let w0 = Gc.minor_words () and t0 = Unix.gettimeofday () in
       let i = ref from in
       while !i < upto do
         let s = Unix.gettimeofday () in
         for k = !i to Int.min upto (!i + batch) - 1 do run b k done;
-        Stats.add lat ((Unix.gettimeofday () -. s) *. 1e9 /. float_of_int batch);
+        Frame_stats.add lat ((Unix.gettimeofday () -. s) *. 1e9 /. float_of_int batch);
         i := !i + batch
       done;
       let t1 = Unix.gettimeofday () and w1 = Gc.minor_words () in
-      let s = Stats.summary lat and m = upto - from in
+      let s = Frame_stats.summary lat and m = upto - from in
       Printf.printf "  %d ops: %.1f M ops/s, %.0f ns/op (1000-op batches: p50 %.0f, p99 %.0f, max %.0f ns), %.4f words/op\n%!"
         m (float_of_int m /. (t1 -. t0) /. 1e6) ((t1 -. t0) *. 1e9 /. float_of_int m) (s.p50 *. 1.) (s.p99 *. 1.) (s.max *. 1.)
         ((w1 -. w0) /. float_of_int m)

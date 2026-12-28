@@ -149,18 +149,20 @@ let loading s = s.loading
 let exhausted s = s.exhausted
 let set_on_event s f = s.on_event <- f
 
+let last_time b = if Bars.length b = 0 then neg_infinity else Bars.last_time b
+
 (* A bar as the feed has it now: the forming bar's new values, or the next
    bar. Older bars are ignored. *)
 let bar s ~time ~open_ ~high ~low ~close ~volume =
   match Model.data s.model with
   | Model.Bars b ->
-      let n = Bars.length b in
-      if n = 0 || time > Bars.last_time b then begin
+      let last = last_time b in
+      if time > last then begin
         Model.append_bar s.model ~time ~open_ ~high ~low ~close ~volume;
         s.on_event Live
       end
-      else if time = Bars.last_time b then begin
-        Bars.set b (n - 1) ~open_ ~high ~low ~close ~volume;
+      else if time = last then begin
+        Bars.set b (Bars.length b - 1) ~open_ ~high ~low ~close ~volume;
         s.on_event Live
       end
   | Model.Line _ -> ()
@@ -168,9 +170,9 @@ let bar s ~time ~open_ ~high ~low ~close ~volume =
 (* A trade: into the forming bar, or opening the next one. *)
 let trade s ~time ~price ~volume =
   match Model.data s.model with
-  | Model.Bars b when Bars.length b > 0 ->
+  | Model.Bars b ->
       let start = Interval.bar_start s.interval time in
-      let last = Bars.last_time b in
+      let last = last_time b in
       if start > last then begin
         Model.append_bar s.model ~time:start ~open_:price ~high:price ~low:price ~close:price ~volume;
         s.on_event Live
@@ -179,31 +181,44 @@ let trade s ~time ~price ~volume =
         Model.tick s.model ~price ~volume;
         s.on_event Live
       end
-  | _ -> ()
+  | Model.Line _ -> ()
 
-let load s ~symbol ~interval =
-  s.unsubscribe ();
-  s.unsubscribe <- ignore;
+let close s =
+  let unsubscribe = s.unsubscribe in
   s.gen <- s.gen + 1;
+  s.unsubscribe <- ignore;
+  unsubscribe ()
+
+(* The feed and [on_event] are the caller's code, and may load something else
+   or close the session before they return. Check [current] after each one. *)
+let load s ~symbol ~interval =
+  close s;
   let g = s.gen in
+  let current () = g = s.gen in
   s.symbol <- symbol;
   s.interval <- interval;
   s.loading <- true;
   s.exhausted <- false;
   s.on_event Loading;
-  s.feed.history ~symbol ~interval ~before:infinity ~count:s.page (fun b ->
-      if g = s.gen then begin
-        s.loading <- false;
-        s.exhausted <- Bars.length b < s.page;
-        Model.set_data s.model (Model.Bars b);
-        s.on_event Loaded;
-        s.unsubscribe <-
-          s.feed.subscribe ~symbol ~interval
-            { trade = (fun ~time ~price ~volume -> if g = s.gen then trade s ~time ~price ~volume);
-              bar =
-                (fun ~time ~open_ ~high ~low ~close ~volume ->
-                  if g = s.gen then bar s ~time ~open_ ~high ~low ~close ~volume) }
-      end)
+  let live =
+    { trade = (fun ~time ~price ~volume -> if current () then trade s ~time ~price ~volume);
+      bar =
+        (fun ~time ~open_ ~high ~low ~close ~volume ->
+          if current () then bar s ~time ~open_ ~high ~low ~close ~volume) }
+  in
+  let subscribe () =
+    let unsubscribe = s.feed.subscribe ~symbol ~interval live in
+    if current () then s.unsubscribe <- unsubscribe else unsubscribe ()
+  in
+  let loaded b =
+    s.loading <- false;
+    s.exhausted <- Bars.length b < s.page;
+    Model.set_data s.model (Model.Bars b);
+    s.on_event Loaded;
+    if current () then subscribe ()
+  in
+  if current () then
+    s.feed.history ~symbol ~interval ~before:infinity ~count:s.page (fun b -> if current () then loaded b)
 
 (* Fetch an older page once the view's left edge is within a screen of the
    first bar. Cheap to call every frame. *)
@@ -228,8 +243,3 @@ let backfill s =
               end)
         end
     | _ -> ()
-
-let close s =
-  s.unsubscribe ();
-  s.unsubscribe <- ignore;
-  s.gen <- s.gen + 1
