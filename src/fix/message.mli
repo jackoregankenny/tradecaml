@@ -23,7 +23,7 @@
     Looking up a field is O(f) for the [f] in the message. All but {!string},
     {!to_string} and {!group} are checked [[@zero_alloc]]. *)
 
-type t : mutable_data
+type t = Wire.message
 
 exception Invalid of { tag : int; reason : int }
 (** [reason] is a FIX [SessionRejectReason] (373), such as 1 for a missing

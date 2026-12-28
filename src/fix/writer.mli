@@ -9,7 +9,7 @@
     separator, byte 1. Anything else raises [Invalid_argument]. All are checked
     [[@zero_alloc]]. *)
 
-type t : mutable_data
+type t = Wire.writer
 
 val int : t @ local -> int -> int -> unit [@@zero_alloc]
 (** The tag, then the value. *)
