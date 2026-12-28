@@ -125,6 +125,39 @@ let () =
   Indicator.update ind b;
   assert (!called = 3)
 
+(* A study that fails halfway must not leave the next update out of step with
+   the bars. *)
+let () =
+  let fail = ref false and lengths = ref [] in
+  let ind = Indicator.create (Custom {
+    name = "sum"; outputs = [| "sum", Line |]; hidden = 0; overlay = false;
+    range = None; levels = [||]; warmup = max_int;
+    compute = (fun b ~outs ~hidden:_ ~from ~n ->
+      if !fail then failwith "study";
+      lengths := n :: !lengths;
+      Kernel.cumsum ~src:(Bars.unsafe_close b) ~dst:outs.(0) ~first:0 ~from ~n)
+  }) in
+  let b = Gen.bars ~start:100. 2 in
+  let failing change =
+    change ();
+    fail := true;
+    (match Indicator.update ind b with exception Failure _ -> () | () -> assert false);
+    fail := false;
+    lengths := [];
+    Indicator.update ind b;
+    let n = Bars.length b in
+    assert (List.for_all (fun k -> k <= n) !lengths);
+    let sum = ref 0. in
+    for i = 0 to n - 1 do
+      sum := !sum +. Bars.close b i;
+      assert (Indicator.value ind 0 i = !sum)
+    done
+  in
+  Indicator.update ind b;
+  failing (fun () -> Bars.prepend b (Gen.bars ~start:0. 1));
+  failing (fun () -> Bars.tick b ~price:3. ~volume:1.);
+  failing (fun () -> Bars.append b ~time:1e9 ~open_:1. ~high:1. ~low:1. ~close:1. ~volume:1.)
+
 let drift () =
   let n = 1_000_000 and p = 20 in
   let src = Column.create () and dst = Column.create () and rng = Random.State.make [| 75 |] in

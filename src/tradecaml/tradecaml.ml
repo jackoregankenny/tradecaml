@@ -1,7 +1,5 @@
 (* Every library's modules under one name. *)
 
-(* Before [Stats] below, which is the chart engine's frame timer and hides
-   the library of the same name. *)
 module Latency = Stats.Latency
 module Ewm = Stats.Ewm
 module Realised = Stats.Realised
@@ -30,7 +28,7 @@ module Sessions = Engine.Sessions
 module Style = Engine.Style
 module Theme = Engine.Theme
 module Feed = Engine.Feed
-module Stats = Engine.Stats
+module Frame_stats = Engine.Frame_stats
 module Bricks = Engine.Bricks
 module Track = Engine.Track
 module Lob = Lob

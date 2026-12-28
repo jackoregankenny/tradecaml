@@ -319,7 +319,16 @@ let far_from_zero () =
   near (Float_u.to_float mean) (5e7 +. (1. /. 3.));
   near (Float_u.to_float error) (1. /. 3.);
   Charts.select t ~chart:0 ~first:0 ~last:0;
-  near (Float_u.to_float (Luck.score (Luck.create ~least:2 t))) (sqrt 2.)
+  near (Float_u.to_float (Luck.score (Luck.create ~least:2 t))) (sqrt 2.);
+  (* Alike, but nothing like the first. *)
+  let t = Charts.create ~bins:[| 2; 2 |] in
+  List.iter (fun outcome -> Charts.add t ~outcome [| Int.min 1 (int_of_float outcome); 0 |]) [0.; 1e8; 1e8 +. 1.];
+  let half (g : Charts.group) = near (Float_u.to_float g.#error) 0.5 in
+  half (Charts.whole t ~chart:0 1);
+  half (Charts.bar t ~chart:0 1);
+  Charts.select t ~chart:0 ~first:1 ~last:1;
+  half (Charts.kept t);
+  half (Charts.bar t ~chart:1 0)
 
 let () =
   List.iter (fun bins -> invalid (fun () -> Charts.create ~bins)) [[||]; [| 0 |]; [| 256 |]; [| 1; -1 |]];

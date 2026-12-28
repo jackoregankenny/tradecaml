@@ -222,6 +222,41 @@ if (process.argv[2]) {
     console.log("slice: linked selections, input, scales, idle frames and teardown passed");
     return;
   }
+  if (process.argv[3] === "feed") {
+    require("../../src/js/tradecaml_js.bc.js");
+    // One request for each change, one live subscription for each chart, and
+    // none left once the widget is gone.
+    const asked = [], live = new Set();
+    const datafeed = {
+      onReady(f) { f({}) },
+      resolveSymbol(name, ok) { ok({name}) },
+      getBars(info, res, range, ok) {
+        asked.push(info.name + " " + res);
+        const time = i => 1.7e12 + i * 864e5;
+        ok([0, 1, 2].map(i => ({time:time(i), open:1, high:2, low:0, close:1, volume:1})), {noData:true})
+      },
+      subscribeBars(info, res, tick, id) { assert(!live.has(id)); live.add(id) },
+      unsubscribeBars(id) { assert(live.delete(id)) },
+    };
+    const widget = new tradecaml.widget({container:new Element("div"), datafeed, symbol:"A", interval:"D", renderer:"canvas"});
+    assert.deepEqual(asked.splice(0), ["A 1D"]);
+    let done = 0;
+    widget.setSymbol("B", "60", () => { done++; assert.equal(widget.activeChart().symbol(), "B") });
+    assert.deepEqual(asked.splice(0), ["B 60"]);
+    assert.equal(done, 1);
+    widget.activeChart().setResolution("5", () => done++);
+    assert.deepEqual(asked.splice(0), ["B 5"]);
+    assert.equal(done, 2);
+    assert.equal(live.size, 1);
+    widget.setLayout("2h");
+    assert.equal(live.size, 2);
+    widget.setLayout("s");
+    assert.equal(live.size, 1);
+    widget.remove();
+    assert.equal(live.size, 0);
+    console.log("feed: one request for each change, nothing left subscribed");
+    return;
+  }
   if (process.argv[3] === "slice") {
     const html = require("node:fs").readFileSync("../../demo/slice.html", "utf8");
     assert.match(html, /defer src="slice\.bc\.js"/);

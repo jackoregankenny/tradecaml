@@ -138,21 +138,21 @@ let () = brick_frames ()
 
 let sample_capacity () =
   List.iter (fun cap ->
-    match Stats.create cap with
+    match Frame_stats.create cap with
     | exception Invalid_argument _ -> ()
     | _ -> failwith "accepted a sample ring without a writable slot") [0; -1; min_int];
   let rng = Random.State.make [| 10 |] in
   for cap = 1 to 12 do
-    let s = Stats.create cap and samples = ref [] in
+    let s = Frame_stats.create cap and samples = ref [] in
     for _ = 1 to 100 do
-      if Random.State.int rng 12 = 0 then (Stats.clear s; samples := [])
+      if Random.State.int rng 12 = 0 then (Frame_stats.clear s; samples := [])
       else begin
         let v = Random.State.float rng 100. in
-        Stats.add s v;
+        Frame_stats.add s v;
         samples := List.filteri (fun i _ -> i < cap) (v :: !samples)
       end;
-      assert (Stats.count s = List.length !samples);
-      assert (Stats.count_above s 50. = List.length (List.filter (fun v -> v > 50.) !samples))
+      assert (Frame_stats.count s = List.length !samples);
+      assert (Frame_stats.count_above s 50. = List.length (List.filter (fun v -> v > 50.) !samples))
     done
   done
 
@@ -320,6 +320,82 @@ let live_bars () =
   assert (Bars.length b = 1 && Bars.close b 0 = 4.)
 
 let () = live_bars ()
+
+(* A new listing has no history. Its first trade opens its first bar. *)
+let first_trade () =
+  let callback = ref None in
+  let feed = Feed.{
+    symbols = [];
+    history = (fun ~symbol:_ ~interval:_ ~before:_ ~count:_ k -> k (Bars.create ()));
+    subscribe = (fun ~symbol:_ ~interval:_ live -> callback := Some live; ignore)
+  } in
+  let model = Model.create_data (Model.Bars (Bars.create ())) in
+  let session = Feed.session feed model in
+  Feed.load session ~symbol:"X" ~interval:(Minutes 1);
+  let live = Option.get !callback in
+  live.trade ~time:61. ~price:7. ~volume:2.;
+  live.trade ~time:119. ~price:9. ~volume:1.;
+  let b = Model.bars model in
+  assert (Bars.length b = 1 && Bars.time b 0 = 60. && Bars.open_ b 0 = 7. && Bars.close b 0 = 9. && Bars.volume b 0 = 3.)
+
+let () = first_trade ()
+
+(* However the callbacks re-enter the session, it holds one subscription at
+   most, for the symbol it shows, and none once closed. *)
+let subscriptions () =
+  let held = ref [] and waiting = Queue.create () in
+  let run ~delayed ~on_event ~on_subscribe =
+    held := [];
+    Queue.clear waiting;
+    let opened = ref None in
+    let feed = Feed.{
+      symbols = [];
+      history = (fun ~symbol:_ ~interval:_ ~before:_ ~count:_ k ->
+        let answer () = k (Gen.bars 5) in
+        if delayed then Queue.push answer waiting else answer ());
+      subscribe = (fun ~symbol ~interval:_ live ->
+        held := symbol :: !held;
+        on_subscribe (Option.get !opened) symbol live;
+        fun () -> held := List.filter (fun s -> not (String.equal s symbol)) !held)
+    } in
+    let s = Feed.session feed (Model.create_data (Model.Bars (Bars.create ()))) in
+    opened := Some s;
+    Feed.set_on_event s (on_event s);
+    Feed.load s ~symbol:"A" ~interval:(Minutes 1);
+    while not (Queue.is_empty waiting) do (Queue.pop waiting) () done;
+    s
+  in
+  let nothing _ _ = () and no_subscribe _ _ _ = () in
+  List.iter (fun delayed ->
+    let holds expected = assert (List.equal String.equal !held expected) in
+    let s = run ~delayed ~on_event:nothing ~on_subscribe:no_subscribe in
+    holds ["A"];
+    Feed.load s ~symbol:"B" ~interval:(Minutes 1);
+    while not (Queue.is_empty waiting) do (Queue.pop waiting) () done;
+    holds ["B"];
+    Feed.close s;
+    holds [];
+    let on event act s e = if e = event && String.equal (Feed.symbol s) "A" then act s in
+    let switch s = Feed.load s ~symbol:"B" ~interval:(Minutes 1) in
+    List.iter (fun event ->
+      ignore (run ~delayed ~on_event:(on event Feed.close) ~on_subscribe:no_subscribe : Feed.session);
+      holds [];
+      let s = run ~delayed ~on_event:(on event switch) ~on_subscribe:no_subscribe in
+      holds ["B"];
+      assert (String.equal (Feed.symbol s) "B" && not (Feed.loading s))) [Feed.Loading; Loaded];
+    (* A feed may send a trade before [subscribe] returns. *)
+    let trade act s symbol (live : Feed.live) =
+      if String.equal symbol "A" then begin
+        Feed.set_on_event s (fun e -> if e = Live && String.equal (Feed.symbol s) "A" then act s);
+        live.trade ~time:1e10 ~price:1. ~volume:1.
+      end
+    in
+    ignore (run ~delayed ~on_event:nothing ~on_subscribe:(trade Feed.close) : Feed.session);
+    holds [];
+    ignore (run ~delayed ~on_event:nothing ~on_subscribe:(trade switch) : Feed.session);
+    holds ["B"]) [false; true]
+
+let () = subscriptions ()
 
 let invalid f =
   match f () with exception Invalid_argument _ -> () | _ -> failwith "expected Invalid_argument"

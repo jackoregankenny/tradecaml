@@ -6,7 +6,7 @@ type t = { buf : Float.Array.t; mutable n : int; mutable head : int }
 
 (* A positive capacity and the modulo in add keep head in [0, capacity). *)
 let create cap =
-  if cap <= 0 then invalid_arg "Stats.create: non-positive capacity";
+  if cap <= 0 then invalid_arg "Frame_stats.create: non-positive capacity";
   { buf = Float.Array.make cap 0.; n = 0; head = 0 }
 
 let add t v =

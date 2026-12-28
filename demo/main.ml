@@ -63,7 +63,7 @@ let live_step c r ~new_point =
 let ms v = if Float.is_nan v then "–" else Text.fixed 2 v
 let ms3 v = if Float.is_nan v then "null" else Text.fixed 4 v
 let count n = Ticks.format_number ~decimals:0 (float_of_int n)
-let p3 (s : Stats.summary) = ms s.p50 ^ "/" ^ ms s.p95 ^ "/" ^ ms s.p99
+let p3 (s : Frame_stats.summary) = ms s.p50 ^ "/" ^ ms s.p95 ^ "/" ^ ms s.p99
 
 (* ---- Indicators menu ---- *)
 
@@ -206,16 +206,16 @@ let phases =
 type result = {
   name : string;
   fps : float;
-  work : Stats.summary;
-  interval : Stats.summary;
+  work : Frame_stats.summary;
+  interval : Frame_stats.summary;
   dropped : int;
-  parts : (string * Stats.summary) list;
+  parts : (string * Frame_stats.summary) list;
 }
 
 let parts c =
   let s = Chart.stats c in
-  [ ("geometry", Stats.summary s.geom); ("series", Stats.summary s.series);
-    ("axes", Stats.summary s.axes); ("overlay", Stats.summary s.overlay) ]
+  [ ("geometry", Frame_stats.summary s.geom); ("series", Frame_stats.summary s.series);
+    ("axes", Frame_stats.summary s.axes); ("overlay", Frame_stats.summary s.overlay) ]
 
 let run_bench chart ~on_done =
   let results = ref [] in
@@ -241,11 +241,11 @@ let run_bench chart ~on_done =
             end
             else begin
               let st = Chart.stats c in
-              let iv = Stats.summary st.interval in
+              let iv = Frame_stats.summary st.interval in
               results :=
                 { name = p.label; fps = float_of_int !frames *. 1000. /. (ts -. !t0);
-                  work = Stats.summary st.work; interval = iv;
-                  dropped = Stats.count_above st.interval (iv.p50 *. 1.5); parts = parts c }
+                  work = Frame_stats.summary st.work; interval = iv;
+                  dropped = Frame_stats.count_above st.interval (iv.p50 *. 1.5); parts = parts c }
                 :: !results;
               Chart.set_pointer c ~x:0. ~y:0. ~hover:false;
               ignore (Jsx.call Jsx.window "setTimeout" [| Jsx.fn0 (fun () -> start rest); Jsx.int 250 |]);
@@ -254,7 +254,7 @@ let run_bench chart ~on_done =
   in
   start phases
 
-let json_summary (x : Stats.summary) =
+let json_summary (x : Frame_stats.summary) =
   "{\"n\":" ^ string_of_int x.n ^ ",\"mean\":" ^ ms3 x.mean ^ ",\"p50\":" ^ ms3 x.p50
   ^ ",\"p95\":" ^ ms3 x.p95 ^ ",\"p99\":" ^ ms3 x.p99 ^ ",\"max\":" ^ ms3 x.max ^ "}"
 
@@ -291,15 +291,15 @@ let profile chart frames scenario =
     let m = Chart.model chart in
     Chart.fit chart;
     Chart.render_now chart;
-    let st = Stats.create frames in
+    let st = Frame_stats.create frames in
     for i = 0 to frames - 1 do
       Model.pan_px m (8. *. sin (float_of_int i /. 20.));
       let a = Jsx.now () in
       Model.update m;
-      Stats.add st (Jsx.now () -. a)
+      Frame_stats.add st (Jsx.now () -. a)
     done;
     "engine x" ^ string_of_int frames ^ " width " ^ Text.fixed 0 (Model.plot m).width ^ "px  update "
-    ^ p3 (Stats.summary st)
+    ^ p3 (Frame_stats.summary st)
     ^
     match Model.data m with
     | Model.Line _ -> "  verts " ^ string_of_int (Lod.length (Model.lod m))
@@ -322,9 +322,9 @@ let profile chart frames scenario =
   done;
   let s = Chart.stats chart in
   Chart.renderer_name (Chart.kind chart) ^ " " ^ scenario ^ " x" ^ string_of_int frames
-  ^ "  work " ^ p3 (Stats.summary s.work) ^ " | geometry+labels " ^ p3 (Stats.summary s.geom)
-  ^ " | series " ^ p3 (Stats.summary s.series) ^ " | axes " ^ p3 (Stats.summary s.axes)
-  ^ " | overlay " ^ p3 (Stats.summary s.overlay)
+  ^ "  work " ^ p3 (Frame_stats.summary s.work) ^ " | geometry+labels " ^ p3 (Frame_stats.summary s.geom)
+  ^ " | series " ^ p3 (Frame_stats.summary s.series) ^ " | axes " ^ p3 (Frame_stats.summary s.axes)
+  ^ " | overlay " ^ p3 (Frame_stats.summary s.overlay)
   end
 
 (* ---- Page ---- *)
@@ -574,7 +574,7 @@ let () =
       let pm = Jsx.get (Jsx.get Jsx.global "performance") "memory" in
       if Jsx.is_nullish pm then "n/a" else Text.fixed 0 (Jsx.fl pm "usedJSHeapSize" /. 1048576.) ^ " MB"
     in
-    let w = Stats.summary st.work and iv = Stats.summary st.interval in
+    let w = Frame_stats.summary st.work and iv = Frame_stats.summary st.interval in
     let shape =
       match Model.data m with
       | Model.Line _ ->
@@ -589,7 +589,7 @@ let () =
     set_text hud
       (Chart.renderer_name (Chart.kind chart) ^ " · " ^ count (Model.length m) ^ shape
      ^ "\nwork   p50 " ^ ms w.p50 ^ "  p95 " ^ ms w.p95 ^ "  p99 " ^ ms w.p99 ^ " ms  (geometry "
-     ^ ms (Stats.summary st.geom).p50 ^ ")\nframe  p50 " ^ ms iv.p50 ^ "  p95 " ^ ms iv.p95 ^ "  p99 "
+     ^ ms (Frame_stats.summary st.geom).p50 ^ ")\nframe  p50 " ^ ms iv.p50 ^ "  p95 " ^ ms iv.p95 ^ "  p99 "
      ^ ms iv.p99 ^ " ms  · heap " ^ mem ^ "\nload   " ^ Text.fixed 0 gen_ms ^ " ms")
   in
   ignore (Jsx.call Jsx.window "setInterval" [| Jsx.fn0 refresh; Jsx.int 250 |]);
