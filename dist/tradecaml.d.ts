@@ -31,17 +31,23 @@ declare namespace tradecaml {
     destroy(): void;
   }
 
+  type Side = "buy" | "sell" | "unknown";
+  interface Trade { time: number; price: number; size: number; side?: Side }
   interface Bars { time: Numbers; open: Numbers; high: Numbers; low: Numbers; close: Numbers; volume: Numbers }
 
   /** tradecaml's own feed shape (see `widget` for TradingView's). */
   interface Datafeed {
     history(symbol: string, interval: Interval, before: number, count: number, done: (bars: Bars) => void): void;
-    subscribe(symbol: string, interval: Interval, onTrade: (time: number, price: number, volume: number) => void): () => void;
+    subscribe(symbol: string, interval: Interval, onTrade: (time: number, price: number, volume: number, side?: Side) => void): () => void;
   }
 
   interface CandleChart extends Common {
     appendBar(time: number, open: number, high: number, low: number, close: number, volume: number): void;
-    tick(price: number, volume: number): void;
+    tick(price: number, volume: number, side?: Side): void;
+    /** Full snapshot in ascending price order. Positive lots for bids, negative for asks. */
+    recordDepth(tick: number, row0: number, lots: Numbers): void;
+    /** Oldest first. `tick` sets the footprint's price per row. Left out, the rows stay as they are. */
+    setTrades(trades: readonly Trade[], tick?: number): void;
     setData(bars: Bars): void;
     reset(): void;
     addIndicator(name: "sma" | "ema" | "bb" | "rsi" | "macd" | "vwap", params?: Record<string, number>): number;

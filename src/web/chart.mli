@@ -59,8 +59,29 @@ val set_bars : t -> Bars.t -> unit
 val append_bar :
   t -> time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
 
-val tick : t -> price:float -> volume:float -> unit
-(** A trade in the forming (last) bar. *)
+val tick : ?side:Trades.side -> t -> price:float -> volume:float -> unit
+(** One trade in the forming bar. Defaults to Unknown. Uses the bar start
+    or the last trade time, whichever is later. Raises Invalid_argument,
+    changing nothing, without a bar or for a trade
+    {!Tradecaml.Footprint.check_trade} refuses. *)
+
+val set_trades : ?tick:float -> t -> Trades.t -> unit
+(** Replace the chart's tape without changing bar totals. [tick] sets the
+    footprint's price per row, see {!Tradecaml.Footprint.create}. Left out,
+    the rows stay as they are. Raises Invalid_argument, changing nothing, for
+    a tape {!Tradecaml.Footprint.record} refuses.
+
+    The chart appends live trades to this same tape, about 33 bytes each. A
+    late trade takes the last one's time. After you change the tape yourself,
+    by loading older trades for example, call this again. Two charts fed the
+    same live trades each need their own tape, or every trade counts twice. *)
+
+val book : t -> Book.t option
+val set_book : t -> Book.t -> unit
+(** Attach depth. Raises Invalid_argument unless the book was created on the
+    very bars the chart shows. Charts of the same bars can share one book.
+    Call [invalidate] after [Book.record]. Replacing the bars, as a change of
+    symbol or interval does, clears both tape and book. *)
 
 (** {2 Data feeds}
 

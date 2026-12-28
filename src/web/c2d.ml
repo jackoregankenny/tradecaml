@@ -85,9 +85,9 @@ external fset : Jsx.t -> int -> float -> unit = "caml_js_set"
 
 (* Colour of depth byte [b] on [stops] (the theme's heat ramp), as one
    little-endian RGBA word; 0 is transparent. *)
-let heat_color (stops : Tradecaml.Theme.rgba array) b =
+let heat_color (stops : Tradecaml.Theme.rgba array) bright b =
   let at = Ramp.heat_at in
-  let v = float_of_int b /. 255. in
+  let v = Float.min 1. (2. ** (float_of_int (b - bright) /. 8.)) in
   let s = ref 1 in
   while !s < 5 && v > at.(!s) do incr s done;
   let a = stops.(!s - 1) and c = stops.(!s) in
@@ -97,12 +97,18 @@ let heat_color (stops : Tradecaml.Theme.rgba array) b =
   let alpha = if b = 0 then 0. else mix a.a c.a in
   ch (mix a.r c.r) +. (ch (mix a.g c.g) *. 256.) +. (ch (mix a.b c.b) *. 65536.) +. (ch alpha *. 16777216.)
 
-(* The table for the last stops asked for. *)
-let lut = ref ([||], ([||] : Tradecaml.Theme.rgba array))
+(* As in fs_heat, the square root of the size relative to the brightest
+   keeps small orders visible. A new brightest needs no texture upload. *)
+let lut = ref ([||], ([||] : Tradecaml.Theme.rgba array), -1)
 
-let heat_lut stops =
-  if Array.length (fst !lut) = 0 || snd !lut != stops then lut := (Array.init 256 (heat_color stops), stops);
-  fst !lut
+let heat_lut stops bright =
+  let colors, prev, last = !lut in
+  if prev == stops && last = bright then colors
+  else begin
+    let colors = Array.init 256 (heat_color stops bright) in
+    lut := colors, stops, bright;
+    colors
+  end
 
 (* Groups [j0, j0 + w) of level [k] by rows (rb - h, rb], one pixel each,
    top row first, into the canvas [image]. *)
@@ -113,9 +119,9 @@ let heat_image image book ~k ~j0 ~w ~rb ~h lut =
   let img = Jsx.call c2 "createImageData" [| Jsx.int w; Jsx.int h |] in
   let px = Jsx.new_ (Jsx.get Jsx.global "Uint32Array") [| Jsx.get (Jsx.get img "data") "buffer" |] in
   for x = 0 to w - 1 do
-    let bytes, off = Book.column book ~k ~j:(j0 + x) in
+    let bytes = Book.column book ~k ~j:(j0 + x) in
     for y = 0 to h - 1 do
-      let byte = Char.code (Bytes.unsafe_get bytes (off + rb - y)) in
+      let byte = Char.code (Bytes.get bytes (rb - y)) in
       if byte > 0 then fset px ((y * w) + x) lut.(byte)
     done
   done;
@@ -134,19 +140,21 @@ let heatmap c ~image book (v : Tradecaml.View.t) (pr : Tradecaml.View.rect) ~k ~
   let n = Book.length book and rows = Book.rows book in
   if n > Book.first book && rows > 0 then begin
     let org = Book.origin book and tick = Book.tick book and r0 = Book.row0 book in
-    Book.prepare book k;
-    let a, b = Book.entries book k in
-    let j0 = Int.max a ((Int.max (Book.first book) (int_of_float (Float.floor v.x0)) + org) asr k) in
-    let j1 = Int.min (b - 1) ((Int.min (n - 1) (int_of_float (Float.ceil v.x1)) + org) asr k) in
+    let j0, j1 = Book.visible book ~k ~x0:v.x0 ~x1:v.x1 in
     let price y = if log then exp y else y in
     let ra = Int.max 0 (int_of_float (Float.floor (price v.y0 /. tick)) - r0) in
     let rb = Int.min (rows - 1) (int_of_float (Float.floor (price v.y1 /. tick)) - r0) in
     if j0 <= j1 && ra <= rb then begin
-      heat_image image book ~k ~j0 ~w:(j1 - j0 + 1) ~rb ~h:(rb - ra + 1) (heat_lut stops);
+      heat_image image book ~k ~j0 ~w:(j1 - j0 + 1) ~rb ~h:(rb - ra + 1)
+        (heat_lut stops (Book.brightest book ~k ~j0 ~j1));
       let sx = pr.width /. (v.x1 -. v.x0) and g = float_of_int (1 lsl k) in
       let py p = pr.top +. ((v.y1 -. (if log then Tradecaml.View.log_y p else p)) *. (pr.height /. (v.y1 -. v.y0))) in
-      blit c image ~clip:pr
-        ~x:(pr.left +. (((float_of_int j0 *. g) -. float_of_int org -. 0.5 -. v.x0) *. sx))
+      let px i = pr.left +. ((float_of_int i -. 0.5 -. v.x0) *. sx) in
+      (* The end groups may reach past the bars we have. *)
+      let left = Float.max pr.left (px (Book.first book)) in
+      let right = Float.min (pr.left +. pr.width) (px n) in
+      blit c image ~clip:{ pr with left; width = right -. left }
+        ~x:(px ((j0 lsl k) - org))
         ~w:(float_of_int (j1 - j0 + 1) *. g *. sx)
         ~top:(py (float_of_int (r0 + rb + 1) *. tick)) ~bottom:(py (float_of_int (r0 + ra) *. tick))
     end

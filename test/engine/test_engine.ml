@@ -252,7 +252,8 @@ let synthetic_history () =
     feed.history ~symbol ~interval ~before:infinity ~count:1000 (fun b -> page := b);
     !page
   in
-  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> ());
+  let live = Feed.{ trade_with_side = (fun ~side:_ ~time:_ ~price:_ ~volume:_ -> assert false);
+                    trade = (fun ~time:_ ~price:_ ~volume:_ -> ());
                     bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
   let cancel = feed.subscribe ~symbol ~interval:Interval.Day live in
   let check interval =
@@ -282,7 +283,8 @@ let cancelled_trade () =
   let every _ f = callback := f; ignore in
   let feed = Feed.synthetic ~minutes:2 ~now:2_200_000_000. ~defer:(fun f -> f ()) ~every Feed.samples in
   let interval = Interval.Minutes 1 and symbol = "DAP" in
-  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> incr calls);
+  let live = Feed.{ trade_with_side = (fun ~side:_ ~time:_ ~price:_ ~volume:_ -> assert false);
+                    trade = (fun ~time:_ ~price:_ ~volume:_ -> incr calls);
                     bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
   let volume () =
     let v = ref 0. in
@@ -330,15 +332,46 @@ let first_trade () =
     subscribe = (fun ~symbol:_ ~interval:_ live -> callback := Some live; ignore)
   } in
   let model = Model.create_data (Model.Bars (Bars.create ())) in
-  let session = Feed.session feed model in
+  let tape = Md.Trades.create () in
+  let on_trade ~side ~time ~price ~volume = Md.Trades.append tape ~time ~price ~size:volume ~side in
+  let session = Feed.session ~on_trade feed model in
   Feed.load session ~symbol:"X" ~interval:(Minutes 1);
   let live = Option.get !callback in
   live.trade ~time:61. ~price:7. ~volume:2.;
-  live.trade ~time:119. ~price:9. ~volume:1.;
+  live.trade_with_side ~side:Sell ~time:119. ~price:9. ~volume:1.;
+  live.trade ~time:0. ~price:8. ~volume:999.;
+  assert (Md.Trades.length tape = 2 && Md.Trades.side tape 0 = Unknown && Md.Trades.side tape 1 = Sell);
   let b = Model.bars model in
   assert (Bars.length b = 1 && Bars.time b 0 = 60. && Bars.open_ b 0 = 7. && Bars.close b 0 = 9. && Bars.volume b 0 = 3.)
 
 let () = first_trade ()
+
+(* [on_trade] may move on to another symbol. The trade it was told about
+   must not reach the new one's bars. *)
+let moved_on () =
+  let bar price =
+    let b = Bars.create () in
+    Bars.append b ~time:0. ~open_:price ~high:price ~low:price ~close:price ~volume:1.;
+    b
+  in
+  let callback = ref None and act = ref ignore in
+  let feed = Feed.{
+    symbols = [];
+    history = (fun ~symbol ~interval:_ ~before:_ ~count:_ k -> k (bar (if String.equal symbol "A" then 1. else 2.)));
+    subscribe = (fun ~symbol ~interval:_ live -> if String.equal symbol "A" then callback := Some live; ignore)
+  } in
+  let model = Model.create_data (Model.Bars (Bars.create ())) in
+  let session = Feed.session ~on_trade:(fun ~side:_ ~time:_ ~price:_ ~volume:_ -> !act ()) feed model in
+  List.iter (fun time ->
+    act := ignore;
+    Feed.load session ~symbol:"A" ~interval:(Minutes 1);
+    act := (fun () -> Feed.load session ~symbol:"B" ~interval:(Minutes 1));
+    (Option.get !callback).trade ~time ~price:9. ~volume:3.;
+    let b = Model.bars model in
+    assert (String.equal (Feed.symbol session) "B");
+    assert (Bars.length b = 1 && Bars.close b 0 = 2. && Bars.volume b 0 = 1.)) [5.; 65.]
+
+let () = moved_on ()
 
 (* However the callbacks re-enter the session, it holds one subscription at
    most, for the symbol it shows, and none once closed. *)

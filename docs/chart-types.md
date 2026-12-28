@@ -4,7 +4,7 @@
 
 Use candles to see how prices moved, a line to follow the last price, or a volume
 profile to see where most trading took place. All 21 styles use the same price bars.
-You can switch without changing your feed.
+For a footprint, add individual trades. For a heatmap, add the order book.
 
 Call `Chart.set_chart_style chart Heikin_ashi` in OCaml or
 `chart.setStyle("heikin-ashi")` in JavaScript. [Start a chart](api.md).
@@ -12,8 +12,8 @@ Call `Chart.set_chart_style chart Heikin_ashi` in OCaml or
 | To see | Try |
 |---|---|
 | The first, highest, lowest and last price in each bar | [Candles and bars](#bar-styles) |
-| The split between buys and sells at each price | [Footprint](#footprint). Past trades are made up |
-| Orders waiting at each price over time | [Liquidity heatmap](#liquidity-heatmap). The orders are made up |
+| The split between buys and sells at each price | [Footprint](#footprint) |
+| Orders waiting at each price over time | [Liquidity heatmap](#liquidity-heatmap) |
 | How much traded or how long prices stayed in a range | [Session volume profile and TPO](#session-volume-profile-and-tpo) |
 | The busiest prices in the part you’re looking at | [Visible-range volume profile](#visible-range-volume-profile) |
 | Moves big enough to cross a threshold | [Renko, line break, Kagi and point & figure](#renko-line-break-kagi-point--figure) |
@@ -108,51 +108,56 @@ you’ll see ordinary candles. Each thin candle has rows of prices beside it.
 | Bold right number | At least three times the left amount one row below |
 | Bold left number | At least three times the right amount one row above |
 
-The comparison uses at least one unit for the other row. A tick here is one price step,
-rounded to about a fourteenth of the recent price range. Rows combine 1, 2, 5, 10 and
-more ticks to stay at least 15 pixels tall.
+The comparison uses at least one unit for the other row. A tick here is one price step.
+You can [choose it](api.md#trades-and-orders). Otherwise it’s about a fourteenth of
+how far recent bars moved. Rows combine 1, 2, 5, 10 and more ticks to stay at least
+15 pixels tall. A bar keeps up to 65,536 rows. One that travels further keeps its prices
+in pairs, then in fours, and so on.
 
-**Past bars don’t contain individual trades.** [`Footprint`](../src/market/footprint.mli)
-makes up a repeatable path through every row. It goes from open to low to high to close,
-visiting the high before the low for a falling bar. A rise counts as a buy and a fall
-as a sale.
+A bar tells you how much traded. It can’t tell you who bought at which price.
+[Give the chart the individual trades](api.md#trades-and-orders). Each trade counts
+at its own price, even when several arrive before the next picture. A bar without
+trades stays an ordinary candle. If you have only part of the trades, the rows show
+only that part.
 
-While you have footprints on, each frame checks how much volume the latest bar has gained. It
-puts all of that at the latest close and guesses the side from the change in price. An
-unchanged price keeps the previous direction. It can’t separate trades that arrived between
-two frames. Adding older bars leaves recorded rows alone. The compiler checks
-`Footprint.fill` for new memory use apart from growing buffers. Both drawing methods use
-Canvas 2D for the cells and text.
+A trade belongs to the bar that started at or just before its time. Trades before the
+first bar wait for older bars. When the feed leaves out the side, a rise from the
+previous trade counts as a buy and a fall as a sale. The same price keeps the previous
+side. The first guess is a buy.
+
+The picture uses made-up trades from [Gen](../src/market/gen.mli).
 
 ## Liquidity heatmap
 
 <img src="img/heatmap.png" alt="Liquidity heatmap" width="100%">
 
-Use `setStyle("heatmap")` to see how an order book changes. **These orders and trade
-bubbles are made up.** There’s no feed of real amounts waiting at each price yet.
+Use `setStyle("heatmap")` and [give the chart snapshots](api.md#trades-and-orders)
+of the orders waiting at each price. The line follows the closing price. Each column
+covers one bar. Without a snapshot the column is blank.
 
-Each column covers one bar. Bright horizontal bands show large orders waiting, often
-at round prices. A band ends when orders are withdrawn or the price trades through them.
-The white line follows the price. Big trades appear as green bubbles for buys and red
-for sells. Bars beside the price axis show what’s waiting now.
+A bright band means a lot was waiting at that price. If you saw 20 lots and then 5,
+the column keeps 20 and the bar beside the price axis shows 5. If the order disappears,
+the bar beside the axis goes away. When you zoom out, groups of 2, 4, 8 and more bars
+also keep the largest amount at each price.
 
-[`Book`](../src/market/book.mli) starts from the bar prices. It puts fewer orders further
-away. The background moves slowly. Large orders last tens to hundreds of bars and fade
-quickly when the price passes them. The same starting seed gives the same result.
+Zoom in to see up to two bubbles per column. They mark the biggest trades you supplied,
+green for buys and red for sells. The picture uses made-up orders and trades from
+[Gen](../src/market/gen.mli).
 
-Only the latest 50,000 bars get columns. A new bar adds one column and a live trade
-updates the last. Older history usually needs only its own columns and the group crossing
-the old start. The grid leaves 75% extra room on either side. Adding history beyond
-the grid or taking the history past 50,000 bars means rebuilding.
+[Book](../src/market/book.mli) keeps the latest 50,000 bars. Each price takes one byte
+per bar. Zero means empty. Each doubling in size adds four steps, so even very large
+orders fit.
 
-Each price takes one byte per column on a log scale. When you zoom out, groups of 2, 4,
-8 and more bars keep the largest amount at each price. Groups stay with their bars.
-There’s at most one column per candle. Tests check updates against a fresh build byte
-for byte, check older history leaves existing columns alone when it fits, and check
-each group’s maximum.
+A few orders in a real book are enormous. On 30 December 2019 Apple had one for about
+39,000 shares, when half the prices nearby had about 100 or fewer. If that one set the
+scale, everything else would be nearly black. So the brightest colour stands for the
+amount that 99% of the prices in a column stay at or under, and anything bigger looks
+the same. If most prices hold much the same amount, that would light them all up. So
+the brightest colour is also at least 8 times the middle amount, unless nothing is
+that big. The column on screen with the highest scale sets it for the rest. Colours
+follow the square root of each amount’s share, so smaller orders still show up.
 
-WebGPU keeps 2,048 rows of columns on the graphics card. Only new or changed columns
-need sending. It uses six colours from `Theme.heat` and smooths the edges of bubbles.
+WebGPU keeps 2,048 columns on the graphics card and sends only new or changed ones.
 Canvas 2D stretches a small image with one pixel per visible cell over the chart.
 
 ## Session volume profile and TPO
@@ -236,11 +241,12 @@ setup](performance.md). Times below are milliseconds. The median is the middle f
 
 | Chart | Work | Time |
 |---|---|---|
-| Heatmap, native | Live update, add 2,000 older bars to 20,000, rebuild 50,000 | 0.03 ms, 41 ms, about 1 second |
-| Heatmap, browser | Load one page of older bars | About 50 ms |
-| Heatmap, browser | Drag or zoom, work on the main thread | WebGPU median 0.2 ms and p99 under 0.5 ms. Canvas 2D 0.6 ms |
-| Session profiles, native | One million one-minute bars, median per frame | SVP 0.01 ms, TPO 0.2–0.3 ms, about two words of new memory |
-| Visible-range profile, native | One million bars in view, median | Drag 0.24 ms, zoom 0.6 ms |
+| Heatmap, native on M4 Pro | Record 200 prices across 1,024 rows, median and p99 | 0.005 ms and 0.006 ms |
+| Heatmap, native on M4 Pro | Record the same, then find the brightest colour for 2,000 columns | 0.014 ms and 0.017 ms |
+| Heatmap, native on M4 Pro | Record 50,000 such snapshots, then build 14 levels of groups | 265.7 ms and 94.3 ms |
+| Footprint, native on M4 Pro | Add 100 trades one by one to the same bar, median and p99 | 0.003 ms and 0.0063 ms |
+| Session profiles, native | One million one-minute bars, median per frame | SVP 0.002 ms, TPO 0.039 ms, about two words of new memory |
+| Visible-range profile, native | One million bars in view, median | Drag 0.049 ms, zoom 0.137 ms |
 | Visible-range profile, browser | One million bars in view, p99 | Drag 0.8 ms, zoom 1.7 ms |
 
 The ordinary candle drawing calculations need no new memory per frame.

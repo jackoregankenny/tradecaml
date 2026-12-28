@@ -320,48 +320,52 @@ let () =
           Model.zoom_x_at m ~px:1500. ~factor:(if i mod 200 < 100 then 0.98 else 1. /. 0.98)))
     [ ("SVP", Sessions.Volume); ("TPO", Sessions.Tpo) ]
 
-(* ---- Order book depth ---- *)
+(* ---- Trades and order book depth ---- *)
 
 let () =
   let n = Book.cap in
-  let b = Gen.bars n in
-  let bk = Book.create () in
+  let b = Gen.bars n and d = Depth.create () in
+  let bk = Book.create ~tick:0.01 ~row0:9500 ~rows:1024 b in
+  for i = 0 to 99 do
+    Depth.set d ~side:Bid ~price:(9999 - i) ~size:(i + 1);
+    Depth.set d ~side:Ask ~price:(10001 + i) ~size:(i + 1)
+  done;
   let a = now () in
-  Book.sync bk b;
+  for i = 0 to n - 1 do Book.record_at bk ~i d done;
   let built = now () -. a in
   let a = now () in
   for k = 1 to 14 do Book.prepare bk k done;
-  let levels = now () -. a in
-  let frames = 2000 and r = Gen.rng 11l in
-  let st = Frame_stats.create frames in
-  words := 0.;
-  for i = 0 to frames - 1 do
-    let p = Bars.last_close b in
-    if i mod 10 = 0 then
-      Bars.append b ~time:(Bars.last_time b +. 60.) ~open_:p ~high:p ~low:p ~close:p ~volume:5.
-    else Bars.tick b ~price:(p *. (1. +. ((Gen.next r -. 0.5) *. 0.0004))) ~volume:3.;
-    let w0 = Gc.minor_words () in
-    let a = now () in
-    Book.sync bk b;
-    Book.prepare bk 4;
-    let d = now () -. a in
-    words := !words +. (Gc.minor_words () -. w0);
-    Frame_stats.add st d
-  done;
-  Printf.printf "order book: %d bars x %d rows, build %.1f ms, all merged levels %.1f ms\n%!" n
-    (Book.rows bk) built levels;
-  report ~calls:frames "book, live tick (new bar /10)" st;
-  (* Backfill: 2,000 older bars in front of 20,000. *)
-  let full = Gen.bars 22_000 in
-  let b = Feed.slice full 2000 22_000 in
-  let bk = Book.create () in
-  Book.sync bk b;
-  for k = 1 to 12 do Book.prepare bk k done;
-  Bars.prepend b (Feed.slice full 0 2000);
-  let a = now () in
-  Book.sync bk b;
-  for k = 1 to 12 do Book.prepare bk k done;
-  Printf.printf "  book backfill, 2000 bars onto 20000: %.1f ms (epoch %d)\n%!" (now () -. a) (Book.epoch bk)
+  Printf.printf "order book: %d bars x %d rows, build %.1f ms, 14 merged levels %.1f ms\n%!" n
+    (Book.rows bk) built (now () -. a);
+  let measure name f =
+    let frames = 2000 in
+    let st = Frame_stats.create frames in
+    words := 0.;
+    for i = 0 to frames - 1 do
+      let w0 = Gc.minor_words () and a = now () in
+      f i;
+      let d = now () -. a in
+      words := !words +. (Gc.minor_words () -. w0);
+      Frame_stats.add st d
+    done;
+    report ~calls:frames name st
+  in
+  measure "book, 200 resting prices" (fun i ->
+      Depth.set d ~side:Bid ~price:(10000 - (i mod 100)) ~size:(i + 1);
+      Book.record bk d);
+  let j1 = Book.origin bk + n - 1 in
+  measure "same, then colours for 2,000 columns" (fun i ->
+      Depth.set d ~side:Bid ~price:(10000 - (i mod 100)) ~size:(3000 + i);
+      Book.record bk d;
+      ignore (Book.brightest bk ~k:0 ~j0:(j1 - 1999) ~j1 : int));
+  let fp = Footprint.create () and tape = Trades.create () in
+  let time = Bars.last_time b and price = Bars.last_close b in
+  let trade () =
+    Trades.append tape ~time ~price ~size:1. ~side:Buy;
+    Footprint.record fp b tape
+  in
+  trade ();
+  measure "footprint, 100 live trades" (fun _ -> for _ = 1 to 100 do trade () done)
 
 (* ---- History backfill ---- *)
 

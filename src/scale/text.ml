@@ -85,7 +85,8 @@ let group s =
 
 let number ~decimals v = group (fixed decimals v)
 
-(* Short magnitudes for volumes: "950", "12.3K", "4.56M", "1.2B". *)
+(* Short magnitudes for volumes: "950", "12.3K", "4.56M", "1.2B". Under a
+   hundredth, two digits past the zeros: "0.00035". *)
 let compact v =
   let a = Float.abs v in
   let scaled d suffix =
@@ -95,7 +96,8 @@ let compact v =
   if a >= 1e9 then scaled 1e9 "B"
   else if a >= 1e6 then scaled 1e6 "M"
   else if a >= 1e3 then scaled 1e3 "K"
-  else fixed (if a >= 100. || Float.round a = a then 0 else 2) v
+  else if a >= 100. || Float.round a = a then fixed 0 v
+  else fixed (if a >= 0.01 then 2 else 1 + int_of_float (Float.ceil (-.log10 a))) v
 
 (* ---- Text that reads back exactly ---- *)
 
