@@ -1,0 +1,74 @@
+open Handoff
+
+(* Give a stalled peer a deadline even if the other worker raised. *)
+let run write read =
+  let deadline = Unix.gettimeofday () +. 1.5 in
+  let wait ready =
+    while not (ready ()) do
+      if Unix.gettimeofday () > deadline then failwith "stalled handoff"
+    done
+  in
+  let jobs = Cores.map ~cores:2 (fun writer ->
+    if writer then write wait else read wait;
+    Multicore.current_domain ()) [|true; false|] in
+  assert (jobs.(0) <> jobs.(1))
+
+let n = 100_000
+
+let ring () =
+  let open Ring in
+  let t = create ~capacity:3 ~width:2 in
+  let write wait =
+    let w = writer t in
+    for i = 1 to n do
+      set w 0 i; set w 1 (-i);
+      wait (fun () -> not (full w));
+      push w
+    done
+  in
+  let read wait =
+    let r = reader t in
+    for i = 1 to n do
+      wait (fun () -> next r);
+      assert (get r 0 = i && get r 1 = -i)
+    done;
+    assert (not (next r))
+  in
+  run write read
+
+let latest () =
+  let open Latest in
+  let keys = 4 in
+  let t = create ~keys ~width:2 in
+  let ready = Atomic.make false and done_ = Atomic.make false in
+  let write wait =
+    let w = writer t in
+    wait (fun () -> Atomic.get ready);
+    for i = 1 to n do
+      set w 0 i; set w 1 (-i);
+      publish w (i mod keys)
+    done;
+    Atomic.set done_ true
+  in
+  let read wait =
+    let r = reader t and seen = Array.make keys 0 in
+    Atomic.set ready true;
+    wait (fun () ->
+      let finished = Atomic.get done_ in
+      let k = next r in
+      if k = -1 then finished
+      else begin
+        let i = get r 0 in
+        assert (i mod keys = k && i > seen.(k) && i <= n && get r 1 = -i);
+        seen.(k) <- i;
+        false
+      end);
+    for i = n - keys + 1 to n do assert (seen.(i mod keys) = i) done
+  in
+  run write read
+
+let () =
+  if Cores.count () > 1 then begin
+    ring ();
+    latest ()
+  end
