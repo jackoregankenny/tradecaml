@@ -8,8 +8,9 @@ has to wait for the other. Sending and reading rows use no locks and need no new
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.handoff` to
 `libraries` in your `dune` file. It only runs outside the browser.
 
-In [this example](../../examples/handoff_example.ml), the writer sends the best buy and
-sell prices for one stock, then a trade. It chooses to wait if the trade queue is full.
+Open `Handoff`. In [this example](../../examples/handoff_example.ml), `q` writes quotes
+(the best buy and sell prices) and `t` writes trades. The writer chooses to wait if the
+trade queue is full.
 
 ```ocaml
 Latest.set q 0 (price - 1); Latest.set q 1 (price + 1);
@@ -35,7 +36,6 @@ let rec frame () =
 |---|---|
 | [`Ring`](ring.mli) | Passes on every row in order, for trades, orders or a log |
 | [`Latest`](latest.mli) | Keeps the newest row for each key, such as a stock number, and tells you which keys changed |
-| [`Mem`](mem.mli) | Handles the memory the two cores share |
 
 ## If the reader falls behind
 
@@ -82,7 +82,8 @@ reader picks it up, so there’s always room.
 ## How it’s tested
 
 The compiler can’t check that both ends stay off each other’s rows. We tell it by hand
-that the shared memory is safe in [one file](mem.ml). All shared access goes through it.
+that the shared memory is safe in [one file](mem.ml). All shared access goes through
+this [private module](mem.mli).
 
 [The tests](../../test/handoff/README.md) replace that file with pretend memory that can
 pause either side before each step. They try every order of steps that matters for small
