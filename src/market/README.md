@@ -1,22 +1,40 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `market` · `tradecaml.market`
+# `market`: price bars
 
-Market data: bars, intervals, synthetic prices, order books and order flow.
+Turns trades into bars: the first, highest, lowest and last price in each minute, hour or
+day, and how much traded. The charts draw these.
 
-| Module | What it is |
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.market` to
+`libraries` in your `dune` file.
+
+From [an example you can run](../../examples/bars_example.ml):
+
+```ocaml
+let bars = Bars.create () in
+Bars.append bars ~time:0. ~open_:10. ~high:10. ~low:10. ~close:10. ~volume:1.;
+Bars.tick bars ~price:12. ~volume:3.;
+Bars.tick bars ~price:11. ~volume:2.;
+assert (Bars.high bars 0 = 12. && Bars.close bars 0 = 11. && Bars.volume bars 0 = 6.);
+Bars.append bars ~time:60. ~open_:11. ~high:15. ~low:9. ~close:14. ~volume:4.;
+let five = Interval.resample (Minutes 5) bars in
+assert (Bars.length five = 1 && Bars.high five 0 = 15. && Bars.volume five 0 = 10.)
+```
+
+`append` starts a bar. `tick` adds a trade to the last one.
+
+| Name | What it is |
 |---|---|
-| [`Bars`](bars.mli) | Columnar OHLCV with O(log n) range extrema and an edit ring. |
-| [`Interval`](interval.mli) | 1m … W intervals, bar alignment and resampling. |
-| [`Gen`](gen.mli) | Deterministic synthetic prices: a geometric random walk with GARCH(1,1) volatility clustering. It's bit-for-bit the same natively and in JS. |
-| [`Book`](book.mli) | Order-book depth over time for the liquidity heatmap: walls that sit, get pulled or are traded through, stored one byte per tick and merged into levels. |
-| [`Footprint`](footprint.mli) | Bid/ask volume per price per bar. History is synthesised; live trades are classified by the tick rule. |
+| [`Bars`](bars.mli) | The bars, and the highest and lowest price across any stretch of them |
+| [`Interval`](interval.mli) | How long a bar lasts, from one minute to a week, and turning short bars into longer ones |
+| [`Gen`](gen.mli) | Made-up prices for tests and demos. They have quiet and busy spells like real ones, and are the same every time |
+| [`Book`](book.mli) | How much was waiting to trade at each price over time, for the [heatmap](../../docs/chart-types.md#liquidity-heatmap) |
+| [`Footprint`](footprint.mli) | How much was bought and sold at each price inside a bar, for the [footprint chart](../../docs/chart-types.md#footprint) |
 
-## OxCaml here
+Good to know:
 
-- `Bars.append`, `tick`, `price_range` and `volume_range` are `[@zero_alloc]`. `tick` writes columns directly, because `set`'s float arguments would be boxed.
-- `Footprint.fill` (synthesis and row merging) is `[@zero_alloc]`. The synthesis is `[@inline]` so its floats stay unboxed.
-
-## Interview topics it exercises
-
-OHLCV aggregation and resampling; order-book mechanics; the tick rule (the fallback step of Lee–Ready trade classification); bid/ask imbalance; volatility clustering.
+- **Times are seconds since 1970, in UTC,** and must go up.
+- **`Book` and the past bars in `Footprint` are made up for now.** Only live trades are real
+  there. For a real order book, use [`md`](../md/README.md).
+- A trade doesn’t say who started it, so `Footprint` guesses from the price: up means a
+  buyer, down means a seller.
