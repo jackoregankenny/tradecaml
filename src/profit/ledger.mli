@@ -30,8 +30,9 @@
       is Fees (-2.)
     ]}
 
-    The parts always add up to the cash you have taken in, plus what you hold at the
-    latest price. With whole numbers that is exact while no part passes 2{^52}.
+    The parts add up to the cash you have taken in, plus what you hold at the
+    latest price. With whole numbers this is exact while all intermediate values
+    (including positions and sums of young lots) stay within ±2{^53}.
 
     A stock is anything you trade, numbered from zero. All of them share one
     clock, in seconds, which can't go backwards. *)
@@ -58,10 +59,10 @@ val price : t -> time:float -> stock:int -> float -> unit [@@zero_alloc]
 val trade : t -> time:float -> stock:int -> lots:float -> price:float -> fee:float -> unit [@@zero_alloc]
 (** You bought [lots], or sold them if [lots] is negative. [fee] is money, negative if you
     were paid. [Edge] compares [price] with the last {!price}, so report that first.
-    O(1) amortised. Trades younger than [after] seconds take memory, and it is used
-    again.
+    O(1) amortised. Trades at most [after] seconds old take memory, which is reused.
     @raise Invalid_argument, changing nothing, as {!price} does, for zero lots,
-    or before the stock's first {!price}. *)
+    for lots or fees that are NaN or beyond 1e100 either way, or before the
+    stock's first {!price}. *)
 
 val carry : t -> stock:int -> lots:float -> unit [@@zero_alloc]
 (** Lots that came or went without a trade: yesterday's position, or a transfer. They
@@ -71,7 +72,8 @@ val carry : t -> stock:int -> lots:float -> unit [@@zero_alloc]
     or beyond 1e100 either way. *)
 
 val position : t -> stock:int -> float# [@@zero_alloc]
-(** Lots held, negative if you have sold more than you had. *)
+(** Lots held, negative if you have sold more than you had.
+    @raise Invalid_argument for a missing stock. *)
 
 (** {2 Reading}
 

@@ -62,6 +62,29 @@ let bad_curve t m =
       bad (fun () -> let _ = Curve.longest_below t ~first ~last in ()))
     [min_int, 0; -1, 0; 1, 0; 0, n; 0, max_int]
 
+let full_curve () =
+  let t = Short_curve.create ~parts:1 in
+  for i = 0 to 126 do Short_curve.record t ~time:(float i) [| float i |] done;
+  invalid (fun () -> Short_curve.record t ~time:127. [| 200. |]);
+  assert (Short_curve.length t = 127);
+  for i = 0 to 126 do
+    assert (float_of (Short_curve.time t i) = float i);
+    assert (float_of (Short_curve.total t i) = float i);
+    assert (float_of (Short_curve.part t ~part:0 i) = float i)
+  done
+
+(* Several lows in different blocks round to the same drop. The clock
+   stands still, so the first real spell wins even at zero seconds. *)
+let rounded_ties () =
+  let t = Curve.create ~parts:1 and m = C.create ~parts:1 in
+  for i = 0 to 255 do
+    let x = if i < 32 || i = 128 || i = 255 then 1e100 else 1. /. float i in
+    Curve.record t ~time:0. [| x |];
+    C.record m ~time:0. [| x |];
+    stretch t m 0 i
+  done;
+  for first = 0 to 255 do stretch t m first 255 done
+
 let curves () =
   List.iter (fun parts -> invalid (fun () -> Curve.create ~parts)) [min_int; 0; 256; max_int];
   let t = Curve.create ~parts:2 and m = C.create ~parts:2 in
@@ -214,6 +237,8 @@ let () =
   List.iter (fun after -> invalid (fun () -> Ledger.create ~after ~worth:[| 1. |])) [-1.; nan; infinity; neg_infinity];
   ledger 0.;
   ledger 10.;
+  full_curve ();
+  rounded_ties ();
   curves ();
   let native = Sys.backend_type = Native in
   List.iter (fun fractional -> random_curve (if native then 2000 else 512) ~fractional ~sample:false) [false; true];
