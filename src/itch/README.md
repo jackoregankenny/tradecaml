@@ -7,7 +7,8 @@ or keep a book of waiting orders for each stock. You can also record the day to 
 orders of your own afterwards.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.itch` to
-`libraries` in your `dune` file. It only runs outside the browser.
+`libraries` in your `dune` file. It needs a native program, which is what `dune` builds
+by default. It doesn’t work in a browser or in bytecode.
 You need a 64-bit machine.
 
 [This example](../../examples/itch_example.ml) reads one order to buy 100 shares at $12.34.
@@ -103,8 +104,8 @@ a lower order number at that price.
 
 **An order can trade at a different price.** A type C trade away from the displayed price
 doesn’t tell you the queue there traded. There were 3,836 such trades. Excluding those
-at an auction’s exact time, 3,791 of 3,795 were one tick worse for the waiting order
-and four were half a tick worse. This fits orders displayed one tick back to respect a
+at an auction’s exact time, 3,791 of 3,795 were one cent worse for the waiting order
+and four were half a cent worse. This fits orders displayed one cent back to respect a
 better price on another exchange. The file gives no reason.
 
 **Buy prices can exceed sell prices during a halt.** Orders wait without trading.
@@ -112,9 +113,10 @@ An auction matches orders at one price to reopen the stock. Some trades arrive b
 the announcement of that price, others about a millisecond after it and the trading
 status update, mixed with new orders. Until then the book can show shares already sold.
 
-The recorder waits for the first ordinary message that finds no orders left at prices
-better than the auction price on their side. Late reports can’t fill an order placed
-after the auction price was announced.
+After the auction, the recorder waits until trading is allowed, the best buy price is below
+the best sell price and no orders are left that should have traded in the auction. It starts
+again at the first ordinary order message that finds all three true. Late reports can’t fill
+an order placed after the auction price was announced.
 
 ## What the file can’t tell you
 
@@ -129,11 +131,12 @@ after the auction price was announced.
 - **The restart time is approximate.** A waiting order misses anything the first
   ordinary message removes. A better-priced order left over from the auction delays
   the restart until it goes. Part of an MBOT order delayed it by three messages.
-- **Hidden trades (`P`) give no side.** Leaving them out can miss a trade between the
+- **Hidden trades (`P`) don’t say which side was waiting.** `Itch.Stock` ignores them because it
+  can’t tell which displayed orders would have traded. It can miss a trade between the
   best buy and sell prices.
 - **Reused ids can slip through.** Nasdaq promises a fresh number for each order that
-  day. The reader refuses reuse of a number that was once the highest shown. Other
-  reuse goes unnoticed.
+  day. `Itch.Stock` refuses a number that was once the highest shown, and one that a waiting
+  order still has. Other reuse can go unnoticed.
 
 ## Tests and measurement
 

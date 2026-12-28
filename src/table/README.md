@@ -59,7 +59,8 @@ and restore the settings.
 Use `row` for one visible position, `find` for the reverse and `window` for a screenful.
 Keep the entry and its `version_of` at each screen position. Redraw if either changes.
 To flash a cell, look for the same entry with a new version and different text.
-**Compare versions only with `<>`.** They wrap after 2³¹ changes in JavaScript.
+**Compare versions only with `<>`.** In JavaScript the count can pass its largest number and
+turn negative, so a newer version can be the smaller one.
 
 ## Totals and export
 

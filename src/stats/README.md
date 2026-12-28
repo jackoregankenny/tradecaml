@@ -8,9 +8,9 @@ how much a price moves. You don’t have to keep every reading.
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.stats` to
 `libraries` in your `dune` file.
 
-In [this example](../../examples/stats_example.ml) you send a request every 10 ms and
-wait for a reply. One of 101 requests takes a whole second. That hides 99 requests you
-never got to send.
+In [this example](../../examples/stats_example.ml) you plan to send a request every 10 ms
+but wait for each reply before sending another. One of 101 requests takes a whole second.
+While you wait, you miss 99 requests you planned to send.
 
 ```ocaml
 open Stats
@@ -48,7 +48,8 @@ between reports, or merge counts with the same settings from several workers.
 
 Like [HdrHistogram](https://hdrhistogram.github.io/HdrHistogram/), `Latency` divides each
 doubling of the delay into 2 raised to `bits` equal ranges. A quantile, such as the 99%
-cut-off above, gives the top of its range. It never rounds down. The relative error is at
+cut-off above, gives the top of its range, or the largest reading if that’s smaller. It
+never rounds down. The relative error is at
 most one divided by the number of ranges per doubling.
 
 Above `limit` you get `Overflow`. Those readings still count towards the total, which

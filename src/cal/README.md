@@ -2,8 +2,9 @@
 
 # `cal`: find out when a market opens and closes
 
-Look up trading hours in local time or UTC. Start with one of the calendars below or
-supply your own week, holidays and short days. It works offline without system time
+Set trading hours in local time, then give any moment in UTC to find its trading session or
+the next open or close. `Zone` converts between the two. Start with one of the calendars
+below or supply your own week, holidays and short days. It works offline without system time
 zone files or JavaScript date functions.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.cal` to

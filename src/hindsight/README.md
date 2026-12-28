@@ -74,8 +74,8 @@ For a sale, reverse the sides and price comparisons below.
   `next` up to your limit, taking at most `size` at each price.
 - At your price, you join the back. A trade with a buyer who joined after you would
   have reached you first. Trades with earlier buyers don’t count.
-- A seller trading lower, joining the book at or below your bid, or an auction matching
-  orders below it would also have reached you.
+- You would also have traded if a waiting buyer traded at a lower price, a sell order
+  joined the book at or below your bid, or an auction finished below your bid.
 
 The first of those later events wins. `never` means nothing has reached you **so far**.
 Use `fill_lots` to count how much reached you in that event. Take at most what you had
@@ -99,8 +99,9 @@ better order trades in full. At the auction price report each waiting order’s 
 Use `allotted` for late reports that affect only that queue. There’s no sharing in
 proportion to size and your order can’t change the auction price.
 
-During a trading halt, keep reporting displayed amounts but close each event with no
-bid or ask. Report all available prices as new waiting orders when trading resumes.
+During a trading halt, report changes to the displayed amounts with `resized` and end each
+event with no bid or ask. Don’t call `rested` for orders that join during the halt. When
+trading resumes, call `rested` once for each price and side that still shows an amount.
 
 ## On real orders
 

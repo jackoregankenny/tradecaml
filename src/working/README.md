@@ -55,12 +55,16 @@ For one order at a time use `place` and `change` on a separate `Working.t`.
 | `could_buy` and `could_sell` | The most that could still trade on each side, including changes on the way |
 
 Use the last two to check risk. Lowering a limit can’t undo a trade. Even an order that
-has all traded still counts if a change on the way could add more. Nasdaq ignores such
-changes, so call `closed` there once nothing is left.
+has all traded still counts if a change on the way could add more. Some exchanges ignore
+such changes, as Nasdaq’s OUCH protocol does. There, call `closed` once nothing is left.
 
 **Report fills before closing an order.** A late fill still counts, but another order
-may have used the room and you could pass your limit. After a disconnect, call `found`
-with the amount left **plus** any fills still to report. Then report those fills.
+may have used the room and you could pass your limit.
+
+After a disconnect, first find out what the exchange still has. Make sure nothing you sent
+earlier can still take effect. Then call `found` with the amount left **plus** any fills you
+haven’t reported yet, and report those fills.
+
 Use `adjust` for a starting position or to reverse a trade the exchange cancels.
 
 ## Limits

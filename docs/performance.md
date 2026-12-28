@@ -48,10 +48,10 @@ For a line with more than two points per pixel across, the chart keeps the first
 lowest, highest and last point in each group. This method is called M4. You still see
 the peaks and dips. A peak or dip near an edge can move one pixel sideways.
 
-When candles would be narrower than about 2.5 screen pixels, the chart combines 2, 4,
-8 or more bars at a time. It keeps the first price, highest high, lowest low and final
-price and adds up the volume. There are usually only about 150 to 450 candles to draw.
-That took less time than drawing a line in these tests.
+When candles would be narrower than 2.5 CSS pixels, or three pixels on an ordinary screen,
+the chart combines 2, 4, 8 or more bars at a time. It keeps the first price, highest high,
+lowest low and final price and adds up the volume. There are usually only about 150 to 450
+candles to draw. That took less time than drawing a line in these tests.
 
 ### Reuse work as you move
 
@@ -60,10 +60,10 @@ Groups stay attached to the data. Dragging doesn’t change which bars belong to
 | What changes | What the chart works out again |
 |---|---|
 | You drag | Just the groups coming into view |
-| You zoom out | Reuses the same groups until the width doubles, then joins pairs to make bigger groups |
+| You zoom out | Keeps the same groups until the data in each pixel passes the next power of two. Then it joins pairs of the smaller groups it still has |
 | You zoom back in | Reuses a recent width if it still has it |
 | A trade comes in | One group at each candle size and one value for each indicator line |
-| You edit a point | The line groups it belongs to. `Series` remembers recent edit positions |
+| You edit a point | The group it belongs to and sometimes the visible groups after it. Those before the earliest recent edit stay |
 | You move the pointer | Just the crosshair layer |
 | Nothing changes | Nothing |
 

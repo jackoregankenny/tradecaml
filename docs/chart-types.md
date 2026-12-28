@@ -36,7 +36,7 @@ and lowest. Volume is the amount traded.
 |---|---|
 | `candles` | A body between open and close, with thin lines out to the high and low |
 | `hollow` | Hollow when the close is above the open. Colour compares this close with the previous one |
-| `volume-candles` | Width shows volume, from 20% of the space for the quietest visible bar to all of it for the busiest |
+| `volume-candles` | Width shows volume, from a fifth of the usual width for the quietest visible bar to all of it for the busiest |
 | `heikin-ashi` | Candles made from averaged prices to smooth out changes |
 | `bars` | A high-to-low line with marks for open and close, often called OHLC |
 | `high-low` | A body covering the whole range |
@@ -79,12 +79,13 @@ from the same parts. [Why the built-in list is short](scope.md).
 |---|---|
 | Regular | Equal price changes |
 | Logarithmic | Equal percentage changes |
-| Percent | Percentage points gained or lost since the first visible bar |
-| Indexed to 100 | The first visible bar starts at 100. A 5% rise reads 105 |
+| Percent | Percentage gained or lost since the first visible bar’s close |
+| Indexed to 100 | The first visible bar’s close counts as 100. A 5% rise reads 105 |
 
-The last two change labels as you drag. Only log changes the shape. Use `%` and `log`
-below the price axis and `A` to fit the scale automatically. Use `Chart.set_scale` or
-`chart.setScale("log")` in code. Indexed mode (`"indexed"`) is available only in code.
+The last two need that close to be above zero. They change labels as you drag. Only log
+changes the shape. Use `%` and `log` below the price axis and `A` to fit the scale
+automatically. Use `Chart.set_scale` or `chart.setScale("log")` in code. Indexed mode
+(`"indexed"`) is available only in code.
 
 Log mode takes the natural log when drawing prices, including lines over them. Stored
 groups keep their original values. Tests check points and rectangles against the same
@@ -116,10 +117,12 @@ makes up a repeatable path through every row. It goes from open to low to high t
 visiting the high before the low for a falling bar. A rise counts as a buy and a fall
 as a sale.
 
-Live volume is real. Once per frame it puts all new volume at the latest close.
-An unchanged price keeps the previous direction. Adding older bars leaves recorded rows
-alone. The compiler checks `Footprint.fill` for new memory use apart from growing buffers.
-Both drawing methods use Canvas 2D for the cells and text.
+While you have footprints on, each frame checks how much volume the latest bar has gained. It
+puts all of that at the latest close and guesses the side from the change in price. An
+unchanged price keeps the previous direction. It can’t separate trades that arrived between
+two frames. Adding older bars leaves recorded rows alone. The compiler checks
+`Footprint.fill` for new memory use apart from growing buffers. Both drawing methods use
+Canvas 2D for the cells and text.
 
 ## Liquidity heatmap
 
@@ -193,8 +196,9 @@ A thin line marks the busiest price across the chart. The stronger shading marks
 value area, the rows around that price holding at least 70% of volume.
 
 Rows are about five pixels high. Price steps follow 1, 2, 5 and multiples of ten so
-rows stay put as you drag. Only bars entering or leaving the view need counting again.
-A live update changes one bar. Tests compare with a fresh count after random drags,
+rows stay put as you drag. A small move usually counts only the bars entering or leaving the
+view, and a live update usually counts one. A big move, a new price step or an edit to an
+older bar can mean counting them all again. Tests compare with a fresh count after random drags,
 zooms, trades and bars added at either end. They check the busiest row and the 70% rule.
 
 ## Renko, line break, Kagi, point & figure

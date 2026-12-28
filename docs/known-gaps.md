@@ -15,7 +15,8 @@ a logarithmic price scale still stretches the image evenly.
 
 **Past [footprints](chart-types.md#footprint) use made-up trades.** A price bar doesn’t
 contain its individual trades and there’s no way to supply those for past bars yet.
-Even live, trades arriving in the same frame count together at the last price.
+Even live, trades arriving in the same frame count together at the last price, and the chart
+guesses which side started them.
 
 **Volume by price is approximate.** The [volume profile](chart-types.md#visible-range-volume-profile)
 spreads each bar’s volume (how much traded) evenly across its price range. TradingView
@@ -67,8 +68,9 @@ uses four words of memory for two floating-point values. With steadily falling p
 `lowest` can do the same.
 
 **Adding older bars can change the last decimal places.** EMA, RSI and MACD use earlier
-results to calculate the next one. After loading history they keep old results once
-they’re within `1e-10` of a fresh calculation. Differences of about that size can remain.
+results to calculate the next one. After loading history the chart works forward from the
+oldest bar and stops once new and old results agree to about ten digits. Later results can
+differ from a full calculation by about that much.
 
 ## Pauses and memory use
 

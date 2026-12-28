@@ -134,8 +134,9 @@ let () =
 | `raster` | A grid of waits or price moves after the first trade |
 | `by_distance` | A table by distance from the best price, weighted by how long you could have placed each order |
 
-The map looks up the middle price a chosen time after each trade. Another update at
-the latest time can still change it. Changing that delay means one pass over each column.
+The map looks up the middle price a chosen time after each trade. Another update at the
+latest time can still change it. Changing that delay means one pass through everything
+recorded.
 
 Quiet stretches count in full. Repeated times add no weight. Recent orders may still
 be waiting. If the later price isn’t known, only the average price move leaves that

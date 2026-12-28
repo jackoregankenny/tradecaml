@@ -119,10 +119,13 @@ const chart = tradecaml.candleChart(el, {
 chart.setSymbol("DAP"); chart.setInterval("1H"); chart.onFeedEvent(e => ...);  // loading, loaded, prepended, live
 ```
 
-[`Feed.session`](../src/engine/feed.mli) works without a screen. It loads the newest
-2,000 bars. When you get within one screen of the left edge it asks for older ones,
-keeping the same bars in view. It ignores late replies after a change of symbol or
-interval. Live trades update the current bar or start the next one.
+[`Feed.session`](../src/engine/feed.mli) works without a screen. `Feed.load` asks for the
+newest bars, 2,000 unless you say otherwise. Call `Feed.backfill` whenever the view moves.
+It asks for older bars when you’re within one screen of the left edge and keeps the same
+bars in view. The web chart makes both calls for you.
+
+It ignores late replies after a change of symbol or interval. Once there’s at least one bar,
+live trades update the current bar or start a later one. Trades from earlier bars are ignored.
 
 Loading older bars updates indicators and the stored groups of candles. Drawings stay
 with their times. For repeatable made-up prices use `Feed.synthetic` with `Feed.samples`
@@ -184,7 +187,7 @@ widget.onChartReady(() => {
 |---|---|
 | `onReady(cb)` | Runs first. The chart connects when you answer |
 | `resolveSymbol(name, ok, err)` | Saves the details for each symbol. On error the chart shows no bars |
-| `getBars(info, res, {from, to, countBack, firstDataRequest}, ok, err)` | Requests 2,000 bars at a time going backwards. A short page without `noData` leads to up to eight more requests. `noData` stops the search |
+| `getBars(info, res, {from, to, countBack, firstDataRequest}, ok, err)` | Asks for 2,000 bars at a time, going backwards. Send fewer without `noData` and the chart asks for the rest from further back, up to eight more times. `noData` stops it |
 | `subscribeBars(info, res, onTick, guid, reset)` | `onTick(bar)` replaces the current bar at the same time, adds a later one and ignores older ones |
 | `unsubscribeBars(guid)` | Runs when the symbol or interval changes and on `remove` |
 | `searchSymbols` | Never called. There’s no search box yet |

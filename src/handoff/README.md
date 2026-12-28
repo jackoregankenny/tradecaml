@@ -6,7 +6,8 @@ Send every trade to a trading rule, or just the latest prices to a screen. Neith
 has to wait for the other. Sending and reading rows use no locks and need no new memory.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.handoff` to
-`libraries` in your `dune` file. It only runs outside the browser.
+`libraries` in your `dune` file. It needs a native program, which is what `dune` builds
+by default. It doesn’t work in a browser or in bytecode.
 
 Open `Handoff`. In [this example](../../examples/handoff_example.ml), `q` writes quotes
 (the best buy and sell prices) and `t` writes trades. The writer chooses to wait if the
@@ -114,5 +115,7 @@ The lock won one case. With one key and a reader that never stops, publishing to
 24 ns with the lock and 57 ns without. The lock let the reader see only a fiftieth as
 many updates.
 
-Each row takes one write that the other core sees all at once. Sending groups of rows
-would save writes, but forgetting to send a group would leave its rows unseen.
+`Ring` publishes each row with one write that the other core sees all at once. `Latest` swaps
+the row into place and also queues its key if the reader hasn’t been told about it yet.
+Sending groups of rows would save writes, but forgetting to send a group would leave its rows
+unseen.
