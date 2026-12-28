@@ -32,6 +32,7 @@ let prices = Array.copy opening
 let clock = ref Gen.start_time
 
 let bars = Bars.create ()
+let history = Trades.create ()
 let subscribers : Feed.live list ref = ref []
 let delta = Track.create ~name:"Cumulative delta" ~overlay:false Line
 let net = ref 0
@@ -105,7 +106,9 @@ let trade ~recent =
   else Bars.tick bars ~price:p ~volume:v;
   net := !net + if buy then size else -size;
   Track.add delta ~time (float_of_int !net);
-  List.iter (fun (l : Feed.live) -> l.trade ~time ~price:p ~volume:v) !subscribers;
+  let side = if buy then Trades.Buy else Sell in
+  if List.is_empty !subscribers then Trades.append history ~time ~price:p ~size:v ~side;
+  List.iter (fun (l : Feed.live) -> l.trade_with_side ~side ~time ~price:p ~volume:v) !subscribers;
   if recent then print ~buy ~price ~size;
   update 0 size;
   update (1 + random 11) (lots ());
@@ -141,6 +144,7 @@ let () =
   ignore (Chart.add_indicator price (Ema 21));
   ignore (Chart.add_indicator price (Ema 50));
   Chart.add_track price delta;
+  Chart.set_trades footprint history;
   Chart.set_chart_style footprint Footprint
 
 let ladder = Ladder.create ~traded:volume book
