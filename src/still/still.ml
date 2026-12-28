@@ -53,15 +53,16 @@ type t = {
 }
 
 (* Neumaier's sum keeps the small results that huge ones would swallow.
-   Halve them first, or rounding could overflow it. *)
+   There are fewer than 2^30, so this scale can't overflow. As a power of
+   two it doesn't round either. *)
 let average a =
-  let scale = 2. *. float (A.length a) and sum = ref 0. and lost = ref 0. in
+  let sum = ref 0. and lost = ref 0. in
   A.iter (fun x ->
-      let x = x /. scale in
+      let x = x *. 0x1p-30 in
       let next = !sum +. x in
       lost := !lost +. (if Float.abs !sum >= Float.abs x then !sum -. next +. x else x -. next +. !sum);
       sum := next) a;
-  2. *. (!sum +. !lost)
+  (!sum +. !lost) /. (float (A.length a) *. 0x1p-30)
 
 let create a =
   let m = A.length a in
@@ -207,11 +208,13 @@ let update t i =
     track t i j (unbox factor)
   done;
   let least = box (chance t) and now = 1. /. !total in
-  if now < least then begin
+  (* A middle result wins nothing. Any change in the total is rounding. *)
+  let fell = z <> 0. && now < least in
+  if fell then begin
     t.from <- t.starts.(t.best);
     t.fell <- t.best < 8
   end;
-  A.set t.chances i (Float.min least now)
+  A.set t.chances i (if fell then now else least)
 
 (* Two results this close may only differ by rounding. *)
 let[@inline] slack x gap = 0x1p-50 *. Float.abs x +. 0x1p-50 *. Float.abs gap
@@ -243,20 +246,23 @@ let advance t i =
     bet t i k ~below ~upto:!upto
   done
 
+let[@inline always] finite x = Float.max (-.max_float) (Float.min max_float x)
+
 (* Outside these limits every shifted result clears the entire backtest.
+   Twice the slack at the edge covers the slack of any shift beyond it.
    Huge results can be further apart than the largest number. *)
 let extremes t =
   let least = A.get t.back 0 and most = A.get t.back (A.length t.back - 1) in
   let smallest = box t.smallest and largest = box t.largest in
-  #{ low = unbox (Float.min max_float (smallest -. most -. slack smallest most));
-     high = unbox (Float.max (-.max_float) (largest -. least +. slack largest least)) }
+  let low = finite (smallest -. most) and high = finite (largest -. least) in
+  #{ low = unbox (low -. 2. *. slack smallest low); high = unbox (high +. 2. *. slack largest high) }
 
 (* Guesses are close together from [low] to [high], then further and
    further apart out to the extremes. So one wild result can't use them
    all up, and an answer that drifts away only gets coarser. *)
 let replay t n (range : gap) =
   let outer = extremes t in
-  let a = Float.max (-.max_float) (box outer.#low) and b = Float.min max_float (box outer.#high) in
+  let a = finite (box outer.#low) and b = finite (box outer.#high) in
   let low = Float.max a (box range.#low) and high = Float.min b (box range.#high) in
   let half = Float.max min_float (0.5 *. high -. 0.5 *. low) and center = 0.5 *. low +. 0.5 *. high in
   let far edge = Float.min max_float (Float.abs (edge -. center) /. half) in
@@ -292,9 +298,8 @@ let bounds t =
   let high =
     if A.get t.worse last +. A.get t.better last < 20. then infinity
     else if !h = last then box outer.#high else A.get t.grid !h in
-  (* If every cell is excluded, even a constant shift fails to fit.
-     Keep the whole observed spread in the absence of an empty answer. *)
-  if !l > !h then #(outer, false)
+  (* If every cell is excluded, no constant shift fits. *)
+  if !l > !h then #(#{ low = unbox nan; high = unbox nan }, false)
   else
     let narrow = !h - !l <= dense / 2 in
     let edge = (!l < last / 2 - dense && Float.is_finite low) || (!h > last / 2 + dense && Float.is_finite high) in
