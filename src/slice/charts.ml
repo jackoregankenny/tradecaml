@@ -9,7 +9,12 @@
    With focus F, every other chart C has a table of (F.bins+1) rows of
    (C.bins+1) slots, ignoring the selections on F and C. Changing only F
    leaves these tables and F.shown intact. Adds extend them in place.
-   Changing focus rebuilds the tables but leaves all visible counts alone. *)
+   Changing focus rebuilds the tables but leaves all visible counts alone.
+
+   Outcomes are kept as their distance from the first one, [origin]. Spread
+   is the sum of the squares less the square of the sum, and the difference of
+   two big numbers would lose it: think of prices near 50,000,000 that differ
+   by 1. Measured from one of themselves, they are small. *)
 
 type tally = { rows : int array; total : Float.Array.t; squares : Float.Array.t }
 type group = #{ rows : int; total : float#; mean : float#; error : float# }
@@ -30,6 +35,7 @@ type t = {
   mutable chunks : chunk array;
   mutable length : int;
   mutable focused : int;
+  mutable origin : float#;
   kept : tally;
   all : tally;
 }
@@ -64,7 +70,7 @@ let create ~bins =
     if bins < 1 || bins > 255 then invalid_arg "Charts.create: need 1 to 255 bars";
     { bins; first = -1; last = -1; shown = tally (bins + 1); whole = tally bins; table = tally 0 }
   in
-  { charts = Array.map chart bins; chunks = [||]; length = 0; focused = -1; kept = tally 1; all = tally 1 }
+  { charts = Array.map chart bins; chunks = [||]; length = 0; focused = -1; origin = #0.; kept = tally 1; all = tally 1 }
 
 let charts t = Array.length t.charts
 let length t = t.length
@@ -124,7 +130,7 @@ let record t block i ~adding =
   end
 
 let add t ~outcome bars =
-  if not (Float.is_finite outcome) then invalid_arg "Charts.add: outcome isn't finite";
+  if not (Float.abs outcome <= 1e100) then invalid_arg "Charts.add: outcome out of range";
   if Array.length bars <> charts t then invalid_arg "Charts.add: one bar per chart";
   for j = 0 to charts t - 1 do
     if bars.(j) < -1 || bars.(j) >= t.charts.(j).bins then invalid_arg "Charts.add: no such bar"
@@ -132,8 +138,9 @@ let add t ~outcome bars =
   if t.length = max_int || t.length lsr bits >= Sys.max_array_length then invalid_arg "Charts.add: full";
   let i = offset t.length in
   if i = 0 then extend t (t.length lsr bits);
-  let block = chunk t t.length and v = Float_u.of_float outcome in
-  Float.Array.set block.outcomes i outcome;
+  if t.length = 0 then t.origin <- Float_u.of_float outcome;
+  let block = chunk t t.length and v = Float_u.sub (Float_u.of_float outcome) t.origin in
+  Float.Array.set block.outcomes i (Float_u.to_float v);
   for j = 0 to charts t - 1 do
     let c = t.charts.(j) and bar = bars.(j) in
     Bytes.set_uint8 block.columns.(j) i (if bar < 0 then missing else bar);
@@ -191,20 +198,23 @@ let select t ~chart:j ~first ~last =
 
 let clear t ~chart:j = move t j (chart t j) (-1) (-1)
 
-let group (y : tally) i =
-  let rows = y.rows.(i) in
-  let total = Float.Array.get y.total i and squares = Float.Array.get y.squares i and n = Float.of_int rows in
-  let mean = if rows = 0 then Float.nan else total /. n in
-  let spread = Float.max 0. (squares -. (total *. mean)) in
+let[@inline] group origin (y : tally) i =
+  let rows = y.rows.(i) and origin = Float_u.to_float origin in
+  let sum = Float.Array.get y.total i and squares = Float.Array.get y.squares i and n = Float.of_int rows in
+  let mean = if rows = 0 then Float.nan else sum /. n in
+  let spread = Float.max 0. (squares -. (sum *. mean)) in
   let error = if rows < 2 then Float.nan else Float.sqrt (spread /. (n -. 1.) /. n) in
-  #{ rows; total = Float_u.of_float total; mean = Float_u.of_float mean; error = Float_u.of_float error }
+  #{ rows; total = Float_u.of_float ((n *. origin) +. sum); mean = Float_u.of_float (origin +. mean);
+     error = Float_u.of_float error }
 
 let check_bar t j i =
   let c = chart t j in
   if i < 0 || i >= c.bins then invalid_arg "Charts: no such bar";
   c
 
-let bar t ~chart i = group (check_bar t chart i).shown i
-let whole t ~chart i = group (check_bar t chart i).whole i
-let kept t = group t.kept 0
-let all t = group t.all 0
+let bar t ~chart i = group t.origin (check_bar t chart i).shown i
+let whole t ~chart i = group t.origin (check_bar t chart i).whole i
+let kept t = group t.origin t.kept 0
+let all t = group t.origin t.all 0
+let kept_from_first t = group #0. t.kept 0
+let all_from_first t = group #0. t.all 0

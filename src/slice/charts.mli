@@ -18,9 +18,8 @@
       assert (rows = 2 && Float_u.to_float total = -2.)
     ]}
 
-    Outcomes are finite. Sums are exact for whole numbers while they and the
-    sums of their squares stay under 2{^53}, so count money in ticks or
-    cents.
+    Count money in ticks or cents. Totals of whole numbers are exact while the
+    number of rows times the largest outcome stays under 2{^52}.
 
     Chart and bar numbers start at zero. Invalid indices raise
     [Invalid_argument]. Reads cost O(1). Only growth allocates on add,
@@ -41,8 +40,8 @@ val add : t -> outcome:float -> int array -> unit [@@zero_alloc]
     if that is unknown: the row is then left out of that chart, and of the
     others while that chart has a selection. The array can be used again.
     Add rows in time order if you use {!Luck}. O(charts) amortised.
-    @raise Invalid_argument, changing nothing, for an outcome that isn't
-    finite, the wrong number of bars, one out of range, or a full table. *)
+    @raise Invalid_argument, changing nothing, for an outcome that is NaN
+    or beyond 1e100 either way, the wrong number of bars, one out of range, or a full table. *)
 
 val length : t -> int
 (** Rows added, up to [max_int] (2{^31} - 1 in the browser), subject to memory. *)
@@ -94,7 +93,11 @@ val all : t -> group [@@zero_alloc]
 
 (**/**)
 
-(* For [Luck]. Unchecked rows and charts, [missing] for an unknown bar. *)
+(* For [Luck]. Unchecked rows and charts, [missing] for an unknown bar.
+   Outcomes here, and their totals and means, are measured from the first
+   outcome added. *)
 val missing : int
 val outcome : t -> int -> float
 val place : t -> chart:int -> int -> int
+val kept_from_first : t -> group [@@zero_alloc]
+val all_from_first : t -> group [@@zero_alloc]

@@ -6,15 +6,17 @@ let invalid f =
   | exception Invalid_argument _ -> ()
   | _ -> failwith "expected Invalid_argument"
 
-let same a b =
-  let a = Float_u.to_float a and b = Float_u.to_float b in
-  assert (a = b || (Float.is_nan a && Float.is_nan b))
+(* The simple version gets to a mean and an error by another route, so the
+   last digits differ. Totals of whole numbers may not. *)
+let near a b =
+  assert ((Float.is_nan a && Float.is_nan b) || Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs b))
+let same a b = near (Float_u.to_float a) (Float_u.to_float b)
 
 let group (a : Charts.group) (b : Model.group) =
   let #{ rows; total; mean; error } : Charts.group = a in
   let #{ rows = n; total = sum; mean = avg; error = se } : Model.group = b in
   assert (rows = n);
-  same total sum;
+  assert (Float_u.to_float total = Float_u.to_float sum);
   same mean avg;
   same error se
 
@@ -36,14 +38,14 @@ let check t m =
     done
   done;
   for row = 0 to Charts.length t - 1 do
-    assert (Charts.outcome t row = Model.outcome m row)
+    assert (Charts.outcome t row = Model.outcome m row -. Model.outcome m 0)
   done
 
 let bad_inputs t m =
   let bad f = invalid f; check t m in
   let n = Charts.charts t and width = Charts.bins t ~chart:0 in
   let bars = Array.make n 0 in
-  List.iter (fun outcome -> bad (fun () -> Charts.add t ~outcome bars)) [nan; infinity; neg_infinity];
+  List.iter (fun outcome -> bad (fun () -> Charts.add t ~outcome bars)) [nan; infinity; neg_infinity; 1e200; -1.1e100];
   bad (fun () -> Charts.add t ~outcome:1. [||]);
   bad (fun () -> Charts.add t ~outcome:1. (Array.make (n + 1) 0));
   List.iter (fun bar ->
@@ -67,7 +69,7 @@ let bad_inputs t m =
   List.iter (fun (first, last) -> bad (fun () -> Charts.select t ~chart:0 ~first ~last))
     [min_int, 0; -1, -1; 0, width; 1, 0; 0, max_int]
 
-let random_charts bins steps =
+let random_charts ?(from = 0.) bins steps =
   let t = Charts.create ~bins and m = Model.create ~bins in
   let rng = Random.State.make [| steps |] in
   let random n = Random.State.int rng n in
@@ -85,7 +87,7 @@ let random_charts bins steps =
       Model.select m ~chart ~first ~last
     | _ ->
       Array.iteri (fun j width -> row.(j) <- if random 6 = 0 then -1 else random width) bins;
-      let outcome = float (random 201 - 100) in
+      let outcome = from +. float (random 201 - 100) in
       Charts.add t ~outcome row;
       Model.add m ~outcome row;
       Array.fill row 0 (Array.length row) max_int
@@ -110,15 +112,7 @@ let growth () =
   check t m;
   Charts.clear t ~chart:0;
   Model.clear m ~chart:0;
-  check t m;
-  let l = Luck.create t and r = Naive_luck.create m in
-  List.iter (fun rows ->
-      Luck.run l ~rows;
-      Naive_luck.run r ~rows;
-      assert (Luck.rounds l = Naive_luck.rounds r);
-      same (Luck.score l) (Naive_luck.score r);
-      same (Luck.chance l) (Naive_luck.chance r))
-    [4095; 1; 1; 8192; 4712; 34_002]
+  check t m
 
 let axes () =
   let edges axis =
@@ -163,6 +157,15 @@ let axes () =
   assert (List.init 5 (Axis.edge axis) = [""; "0"; "1"; "5"; ""]);
   let share = Axis.with_unit "%" (Axis.linear ~lo:(-10.) ~hi:30. ~bins:4) in
   assert (Axis.span share ~first:0 ~last:1 = "-10 to 10%" && Axis.edge share 4 = "30%");
+  (* Neighbours never read the same. *)
+  let words axis = List.init (Axis.bins axis + 1) (Axis.edge axis) in
+  assert (words (Axis.cuts [| 1e-8; 2e-8 |]) = [""; "0.00000001"; "0.00000002"; ""]);
+  assert (words (Axis.cuts [| 1000000000.1; 1000000000.2 |]) = [""; "1000000000.1"; "1000000000.2"; ""]);
+  assert (words (Axis.linear ~lo:0. ~hi:1. ~bins:3) = ["0"; "0.333333"; "0.666667"; "1"]);
+  List.iter (fun (lo, hi, bins) ->
+      let words = words (Axis.linear ~lo ~hi ~bins) in
+      assert (List.length (List.sort_uniq String.compare words) = bins + 1))
+    [0., 1e-7, 3; 0., 1e-310, 7; -1e300, 1e300, 9; 1e6, 1e6 +. 1e-3, 11; -5., 5., 255];
   edges (Axis.cuts [||]);
   edges (Axis.cuts (Array.init 254 float));
   let names = [| "bid"; "ask" |] in
@@ -187,18 +190,25 @@ let axes () =
   invalid (fun () -> Axis.names [||]);
   invalid (fun () -> Axis.names (Array.make 256 ""))
 
-let hunts () =
-  let bins = [| 8; 5; 7 |] in
-  let t = Charts.create ~bins and m = Model.create ~bins in
-  let l = Luck.create ~least:3 t and r = Naive_luck.create ~least:3 m in
+(* Run both and compare every round, however the rows are split up. *)
+let hunt_both ?least t m =
+  let l = Luck.create ?least t and r = Naive_luck.create ?least m in
+  let seen = ref 0 in
   let compare () =
     let rounds = Luck.rounds l in
     assert (rounds = Naive_luck.rounds r);
-    if rounds > 0 then assert (Luck.found l (rounds - 1) = Naive_luck.found r (rounds - 1));
-    same (Luck.score l) (Naive_luck.score r);
-    same (Luck.chance l) (Naive_luck.chance r)
+    if rounds > 0 && rounds <> !seen then near (Luck.found l (rounds - 1)) (Naive_luck.latest r);
+    seen := rounds;
+    near (Float_u.to_float (Luck.score l)) (Naive_luck.score r);
+    near (Float_u.to_float (Luck.chance l)) (Naive_luck.chance r)
   in
   let run rows = Luck.run l ~rows; Naive_luck.run r ~rows; compare () in
+  l, run, compare
+
+let hunts () =
+  let bins = [| 8; 5; 7 |] in
+  let t = Charts.create ~bins and m = Model.create ~bins in
+  let l, run, compare = hunt_both ~least:3 t m in
   let select chart first last =
     Charts.select t ~chart ~first ~last;
     Model.select m ~chart ~first ~last;
@@ -242,17 +252,82 @@ let hunts () =
     Charts.clear t ~chart;
     Model.clear m ~chart;
     run 512
+  done
+
+(* Slides that wrap round inside a block of rows and across its edge. *)
+let long_hunt () =
+  let bins = [| 6; 1; 4 |] in
+  let t = Charts.create ~bins and m = Model.create ~bins in
+  for i = 0 to 8200 do
+    let row = [| i mod 7 - 1; 0; i mod 5 - 1 |] and outcome = float (i * i mod 1009) in
+    Charts.add t ~outcome row;
+    Model.add m ~outcome row
   done;
-  let flat = Charts.create ~bins:[| 1 |] in
-  for _ = 1 to 5 do Charts.add flat ~outcome:1. [| 0 |] done;
-  Charts.select flat ~chart:0 ~first:0 ~last:0;
-  let luck = Luck.create ~least:2 flat in
-  Luck.run luck ~rows:25;
-  assert (Float_u.to_float (Luck.score luck) = 0. && Float_u.to_float (Luck.chance luck) = 1.)
+  Charts.select t ~chart:2 ~first:1 ~last:3;
+  Model.select m ~chart:2 ~first:1 ~last:3;
+  let _, run, _ = hunt_both t m in
+  List.iter run [4095; 1; 1; 4096; 7; 1; 8201; 100]
+
+let chance ?least ~rounds t =
+  let luck = Luck.create ?least t in
+  while Luck.rounds luck < rounds do Luck.run luck ~rows:1000 done;
+  luck, Float_u.to_float (Luck.chance luck)
+
+(* Adding the same numbers up in another order must not look like news. *)
+let ties () =
+  (* All the same, and selected before they were added. *)
+  List.iter (fun outcome ->
+      let t = Charts.create ~bins:[| 3 |] in
+      Charts.select t ~chart:0 ~first:0 ~last:1;
+      for i = 0 to 59 do Charts.add t ~outcome [| i mod 3 |] done;
+      let luck, before = chance t ~rounds:199 in
+      Charts.select t ~chart:0 ~first:0 ~last:1;
+      assert (before = 1. && Float_u.to_float (Luck.chance luck) = 1. && Float_u.to_float (Luck.score luck) = 0.))
+    [1.; 0.1; -7.3; 1e100];
+  (* Every slide puts 17 or 18 ones of 35 in the first bar. Both are as far
+     from a half. The same again a long way from zero, and in tenths. *)
+  List.iter (fun (from, step) ->
+      let t = Charts.create ~bins:[| 2 |] in
+      for i = 0 to 59 do Charts.add t ~outcome:(from +. (step *. float (i land 1))) [| if i < 35 then 0 else 1 |] done;
+      Charts.select t ~chart:0 ~first:0 ~last:0;
+      let _, chance = chance t ~rounds:199 in
+      assert (chance = 1.))
+    [0., 1.; 5e7, 1.; 0.3, 0.1; -1234.56, 0.01]
+
+(* A few rows that couldn't line up better. Only leaving them where they are
+   would score as well, and no slide may do that. *)
+let always_moves () =
+  for n = 4 to 70 do
+    let t = Charts.create ~bins:[| 2 |] in
+    for i = 0 to n - 1 do Charts.add t ~outcome:(if i < n / 2 then 1. else 0.) [| if i < n / 2 then 0 else 1 |] done;
+    Charts.select t ~chart:0 ~first:0 ~last:0;
+    let luck, _ = chance ~least:2 t ~rounds:300 in
+    let mine = Float_u.to_float (Luck.score luck) in
+    for round = 0 to 299 do
+      (* Half-way round swaps winners for losers, which is as unusual. *)
+      if n land 1 = 1 then assert (Luck.found luck round < mine -. 1e-6)
+    done
+  done
+
+(* A small spread a long way from zero. *)
+let far_from_zero () =
+  let t = Charts.create ~bins:[| 2 |] in
+  List.iteri (fun i outcome -> Charts.add t ~outcome [| i / 2 |]) [5e7; 5e7; 5e7 +. 1.];
+  let #{ rows; total; mean; error } : Charts.group = Charts.all t in
+  assert (rows = 3 && Float_u.to_float total = 150_000_001.);
+  near (Float_u.to_float mean) (5e7 +. (1. /. 3.));
+  near (Float_u.to_float error) (1. /. 3.);
+  Charts.select t ~chart:0 ~first:0 ~last:0;
+  near (Float_u.to_float (Luck.score (Luck.create ~least:2 t))) (sqrt 2.)
 
 let () =
   List.iter (fun bins -> invalid (fun () -> Charts.create ~bins)) [[||]; [| 0 |]; [| 256 |]; [| 1; -1 |]];
   axes ();
   List.iter (fun bins -> random_charts bins 2000) [[| 1 |]; [| 255; 1 |]; [| 3; 5; 7; 11; 4 |]];
+  random_charts ~from:5e7 [| 4; 6; 3 |] 1000;
   growth ();
-  hunts ()
+  hunts ();
+  long_hunt ();
+  ties ();
+  always_moves ();
+  far_from_zero ()

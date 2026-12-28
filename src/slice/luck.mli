@@ -11,10 +11,14 @@
     may well be luck.
 
     {[
+      Charts.select charts ~chart:0 ~first:2 ~last:4;
       let luck = Luck.create charts in
-      while Luck.rounds luck < 200 do Luck.run luck ~rows:100_000 done;
+      while Luck.rounds luck < 199 do Luck.run luck ~rows:100_000 done;
       Float_u.to_float (Luck.chance luck)   (* 0.31: nothing to see here *)
     ]}
+
+    No round ever finishes with nothing selected or an empty table, so check
+    before you wait for one.
 
     The hunt takes the best range of bars in any one chart. If you have
     selections in several charts, it then takes the best range of what is
@@ -38,7 +42,8 @@ val run : t -> rows:int -> unit [@@zero_alloc]
     if nothing is selected, [rows <= 0] or the round buffer has reached
     [Sys.max_floatarray_length] scores. O(charts) per row, plus
     O(sum of squared chart widths) to try the ranges after each pass.
-    Keeps one float per finished round, growing the buffer as needed. *)
+    Keeps one float per finished round, growing the buffer as needed.
+    [n] rows can slide [n - 1] ways, so more rounds than that repeat some. *)
 
 val rounds : t -> int
 (** Rounds finished, for the number of charts now in use. At most
