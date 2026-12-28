@@ -68,9 +68,11 @@ let report label hits runs =
 let () =
   let start = Unix.gettimeofday () in
   (* Nineteen slides plus the original give a smallest chance of 5%.
-     Bound the number of trials to keep this in the regular test suite. *)
+     The regular suite makes a few trials. For the README we made 3,000:
+     scripts/build.sh ./test/slice/test_luck.exe
+     _build/default/test/slice/test_luck.exe 3000 *)
   let smoke = Array.length Sys.argv > 1 && Sys.argv.(1) = "--smoke" in
-  let runs = if smoke then 20 else 150 in
+  let runs = if smoke then 20 else if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 150 in
   let n = 1000 and rounds = 19 in
   List.iter (fun (phi, planted, daily) ->
       let one = ref 0 and two = ref 0 and naive = ref 0 in
