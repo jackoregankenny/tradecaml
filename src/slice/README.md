@@ -93,9 +93,9 @@ With a million trades in six charts of 48 bars each:
 
 | | Time |
 |---|---:|
-| Move the edge of a selection, and update every chart | 6 µs |
-| Get a chart ready, once, when the pointer reaches it | 30 ms |
-| Add one trade | 67 ns |
+| Move the edge of a selection, and update every chart | 7.5 µs |
+| Get a chart ready, once, when the pointer reaches it | 32 ms |
+| Add one trade | 73 ns |
 | One round of `Luck` over 100,000 trades | 2.0 ms |
 | The same, looking in up to two charts | 3.0 ms |
 
