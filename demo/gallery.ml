@@ -1,48 +1,39 @@
-(* The live sections of the gallery use BTC/USDT from
-   Binance's public market data (see Binance). Each section's stat line
-   reads the engine as it runs. *)
+(* Kinds of chart, on live Bitcoin prices from Binance's public market data
+   (see Binance). The line under each chart says what it is doing right now. *)
 
 open Tradecaml
 open Tradecaml_web
+open Demo_page
 
-let by_id id = Jsx.call Jsx.document "getElementById" [| Jsx.str id |]
-let set_text e s = Jsx.set e "textContent" (Jsx.str s)
-let count n = Text.number ~decimals:0 (float_of_int n)
-let ms v = Text.fixed 3 v
-
-let theme =
-  let mq = Jsx.call Jsx.window "matchMedia" [| Jsx.str "(prefers-color-scheme: dark)" |] in
-  if Jsx.to_bool (Jsx.get mq "matches") then Theme.dark else Theme.light
+let count n = Text.group (string_of_int n)
 
 let symbol = "BTCUSDT"
 
-(* Stat lines, refreshed off the frame path. *)
+(* The line under each chart, refreshed twice a second. *)
 let stats = ref []
-let stat id f = stats := (by_id (id ^ "-stat"), f) :: !stats
+let stat id f = stats := (id ^ "-stat", f) :: !stats
 
 let candles ?(feed = Binance.feed ()) ?visible_bars ~interval id =
   let c =
     Chart.create_candles ~theme ?visible_bars ~name:(symbol ^ " · " ^ Interval.label interval)
-      ~parent:(by_id id) (Bars.create ())
+      ~parent:(element id) (Bars.create ())
   in
   Chart.connect c feed ~symbol ~interval;
   c
 
-let work c = (Frame_stats.summary (Chart.stats c).work).p50
+let work c =
+  let ms = (Frame_stats.summary (Chart.stats c).work).p50 in
+  if Float.is_nan ms then "" else " · " ^ Text.fixed 2 ms ^ " ms a frame"
 
-(* colstore, downsample, engine: candles from paged history plus live
-   trades; zoomed out, bars merge into groups that are cached per level. *)
+(* Older candles load as you scroll left, and trades arrive live. *)
 let section_candles () =
   let c = candles ~interval:(Interval.Minutes 1) "candles" in
   stat "candles" (fun () ->
       let m = Chart.model c and o = Model.candles (Chart.model c) in
-      count (Model.length m) ^ " bars loaded (scroll left for more) · " ^ count (Candles.visible o)
-      ^ " visible · " ^ count (Candles.drawn o) ^ " candles drawn"
-      ^ (if Candles.group o > 1 then " (×" ^ string_of_int (Candles.group o) ^ " merged)" else "")
-      ^ " · frame work " ^ ms (work c) ^ " ms")
+      count (Model.length m) ^ " candles loaded · " ^ count (Candles.visible o) ^ " in view, drawn as "
+      ^ count (Candles.drawn o) ^ work c)
 
-(* ta: built-in studies run on the kernels, and a study of your own is a few
-   kernel calls. *)
+(* Two indicators that come with the library, and one made here. *)
 let atr p =
   Indicator.Custom
     { name = "ATR " ^ string_of_int p; outputs = [| ("ATR", Indicator.Line) |]; hidden = 1;
@@ -57,15 +48,14 @@ let section_studies () =
   let c = candles ~interval:(Interval.Minutes 5) "studies" in
   List.iter (fun s -> ignore (Chart.add_indicator c s)) [ Indicator.Bollinger (20, 2.); Vwap; atr 14 ];
   stat "studies" (fun () ->
-      String.concat " · " (List.map Indicator.name (Chart.indicators c))
-      ^ " · recomputed per tick from the bar that changed · frame work " ^ ms (work c) ^ " ms")
+      String.concat ", " (List.map Indicator.name (Chart.indicators c))
+      ^ " · each trade updates only the newest value" ^ work c)
 
-(* engine Track: the live trades as dots by aggressor side, and the running
-   buy minus sell volume, placed inside the bars that hold their times. *)
+(* Live trades as dots, and buying minus selling as a line in its own pane. *)
 let section_tracks () =
-  let buys = Track.create ~name:"Buy aggressor" ~overlay:true Track.Buys in
-  let sells = Track.create ~name:"Sell aggressor" ~overlay:true Track.Sells in
-  let cvd = Track.create ~name:"Cumulative volume delta" ~overlay:false Track.Line in
+  let buys = Track.create ~name:"Buyers" ~overlay:true Track.Buys in
+  let sells = Track.create ~name:"Sellers" ~overlay:true Track.Sells in
+  let cvd = Track.create ~name:"Buying minus selling" ~overlay:false Track.Line in
   let delta = ref 0. and trades = ref 0 in
   let on_trade ~time ~price ~qty ~buy =
     Track.add (if buy then buys else sells) ~time price;
@@ -76,16 +66,14 @@ let section_tracks () =
   let c = candles ~feed:(Binance.feed ~on_trade ()) ~visible_bars:24 ~interval:(Interval.Minutes 1) "tracks" in
   List.iter (Chart.add_track c) [ buys; sells; cvd ];
   stat "tracks" (fun () ->
-      count !trades ^ " live trades since load · delta " ^ Text.fixed 4 !delta ^ " BTC · frame work "
-      ^ ms (work c) ^ " ms")
+      count !trades ^ " trades since you opened this page · " ^ Text.fixed 3 !delta ^ " BTC" ^ work c)
 
-(* market Footprint: volume at each price inside the bar, split by side. *)
+(* How much traded at each price inside a candle, split by who was in a hurry. *)
 let section_footprint () =
   let c = candles ~visible_bars:8 ~interval:(Interval.Minutes 1) "footprint" in
   Chart.set_chart_style c Style.Footprint;
   stat "footprint" (fun () ->
-      "Binance trades since load · candles where no trades arrived · frame work "
-      ^ ms (work c) ^ " ms")
+      "Trades since you opened this page. Earlier minutes stay as candles" ^ work c)
 
 let section_depth () =
   let c = candles ~visible_bars:16 ~interval:(Interval.Minutes 1) "depth" in
@@ -106,12 +94,12 @@ let section_depth () =
         incr count;
         Chart.invalidate c
       end);
-  stat "depth" (fun () -> string_of_int !count ^ " live snapshots since load · one dollar per row")
+  stat "depth" (fun () -> string_of_int !count ^ " pictures of the order book so far · one dollar a row")
 
 let section_example () =
   let b = Gen.bars 300 in
   let show id style visible_bars =
-    let c = Chart.create_candles ~theme ~visible_bars ~name:"Made-up market" ~parent:(by_id id) b in
+    let c = Chart.create_candles ~theme ~visible_bars ~name:"Made-up market" ~parent:(element id) b in
     Chart.set_trades c (Gen.synthetic_trades b);
     Chart.set_chart_style c style;
     c
@@ -119,55 +107,49 @@ let section_example () =
   Chart.set_book (show "example-book" Heatmap 110) (Gen.synthetic_book b);
   ignore (show "example-trades" Footprint 8)
 
-(* engine Sessions: volume at price per day, with the value area and POC. *)
+(* How much traded at each price on each day. *)
 let section_sessions () =
   let c = candles ~interval:(Interval.Minutes 5) "sessions" in
   Chart.set_chart_style c Style.Svp;
   stat "sessions" (fun () ->
-      count (Model.length (Chart.model c)) ^ " five-minute bars · one profile per UTC day · frame work "
-      ^ ms (work c) ^ " ms")
+      count (Model.length (Chart.model c)) ^ " five-minute candles · days run midnight to midnight UTC" ^ work c)
 
-(* web Spark: the smallest widget on the kit's plumbing (Surface, Frame,
-   Lod), here the same closes in 160 x 32 px under the line chart. *)
+(* The same prices as the line chart above it, small enough for a table cell. *)
 let spark line =
   let row = Jsx.el "div" in
   Jsx.set row "className" (Jsx.str "stat");
   List.iter (fun (k, v) -> Jsx.style row k v)
-    [ ("display", "flex"); ("alignItems", "center"); ("gap", "12px"); ("borderTop", "1px solid var(--border)") ];
+    [ ("display", "flex"); ("alignItems", "center"); ("gap", "12px"); ("borderTop", "1px solid var(--line)") ];
   let box = Jsx.el "div" in
   List.iter (fun (k, v) -> Jsx.style box k v) [ ("width", "160px"); ("height", "32px"); ("flex", "none") ];
   let label = Jsx.el "span" in
-  set_text label "Spark: the same closes as a sparkline, on the widget kit's Surface and Frame";
+  Jsx.set label "textContent" (Jsx.str "Spark: the same prices, small enough for a table cell");
   Jsx.append_child row box;
   Jsx.append_child row label;
-  let section = Jsx.get (by_id "lines") "parentNode" in
+  let section = Jsx.get (element "lines") "parentNode" in
   Jsx.append_child section row;
   ignore (Spark.create ~theme ~parent:box line)
 
-(* downsample Lod: a long line reduced to at most four vertices per pixel
-   column (first, min, max, last), which draws the same as every point. *)
+(* A long line, drawn from at most four points for each column of pixels. *)
 let section_lines () =
   (* A line chart needs its points up front: create it when they arrive. *)
   let chart = ref None in
   Binance.history ~symbol ~interval:(Interval.Minutes 1) ~before:infinity ~count:20_000 (fun b ->
       let line = Series.create () in
       for i = 0 to Bars.length b - 1 do Series.append line (Bars.time b i) (Bars.close b i) done;
-      let c = Chart.create ~theme ~name:(symbol ^ " · closes") ~parent:(by_id "lines") line in
+      let c = Chart.create ~theme ~name:(symbol ^ " · closing prices") ~parent:(element "lines") line in
       Chart.fit c;
       chart := Some c;
       spark line);
   stat "lines" (fun () ->
       match !chart with
-      | None -> "loading 20,000 one-minute closes (20 requests)…"
+      | None -> "Loading 20,000 prices…"
       | Some c ->
           let lod = Model.lod (Chart.model c) in
-          count (Model.length (Chart.model c)) ^ " one-minute closes · " ^ count (Lod.visible lod)
-          ^ " visible → " ^ count (Lod.length lod) ^ " vertices drawn"
-          ^ (if Lod.reduced lod then " (M4)" else "")
-          ^ " · frame work " ^ ms (work c) ^ " ms")
+          count (Lod.visible lod) ^ " prices in view, drawn with " ^ count (Lod.length lod) ^ " points" ^ work c)
 
 let () =
-  Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
+  Binance.failed := (fun () -> Jsx.set (element "offline") "hidden" (Jsx.bool false));
   section_candles ();
   section_studies ();
   section_tracks ();
@@ -178,4 +160,4 @@ let () =
   section_lines ();
   ignore
     (Jsx.call Jsx.window "setInterval"
-       [| Jsx.fn0 (fun () -> List.iter (fun (el, f) -> set_text el (f ())) !stats); Jsx.int 500 |])
+       [| Jsx.fn0 (fun () -> List.iter (fun (id, f) -> text id (f ())) !stats); Jsx.int 500 |])

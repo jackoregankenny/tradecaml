@@ -27,10 +27,14 @@ let interval_code i =
 let num v = Jsx.to_float (Jsx.fun_call (Jsx.get Jsx.global "Number") [| v |])
 let nth a i = Jsx.get a (string_of_int i)
 
+(* What to do when Binance can't be reached. *)
+let failed = ref (fun () -> ())
+
 let get_json url k =
   let p = Jsx.call Jsx.window "fetch" [| Jsx.str url |] in
   let p = Jsx.call p "then" [| Jsx.fn2 (fun r _ -> Jsx.call r "json" [||]) |] in
-  ignore (Jsx.call p "then" [| Jsx.fn1 k |])
+  let read rows = if Jsx.is_nullish (Jsx.get rows "length") then !failed () else k rows in
+  ignore (Jsx.call p "then" [| Jsx.fn1 read; Jsx.fn1 (fun _ -> !failed ()) |])
 
 (* Candles [[openTime, open, high, low, close, volume, ...], ...], oldest first. *)
 let bars_of rows =

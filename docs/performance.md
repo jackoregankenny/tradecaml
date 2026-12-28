@@ -236,7 +236,7 @@ drag with 10% in view, zoom, move the crosshair and append every frame.
 
 | Page | What it runs |
 |---|---|
-| `/demo/index.html?bench=1` | tradecaml candles on WebGPU. Add `&renderer=canvas` for Canvas 2D or `&type=line` for a line |
+| `/demo/speed.html?bench=1` | tradecaml candles on WebGPU. Add `&renderer=canvas` for Canvas 2D or `&type=line` for a line |
 | `/bench/compare/index.html?lib=uplot&bench=1` | uPlot lines |
 | `/bench/compare/index.html?lib=lwc&bench=1` | Lightweight Charts lines |
 

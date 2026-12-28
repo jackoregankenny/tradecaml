@@ -1,12 +1,10 @@
 open Tradecaml
 open Tradecaml_web
+open Demo_page
 module Market = Slice_market
 module Charts = Tradecaml.Slice.Charts
 module Luck = Tradecaml.Slice.Luck
 
-let element id = Jsx.meth Jsx.document "getElementById" [| Jsx.str id |]
-let text id s = Jsx.set (element id) "textContent" (Jsx.str s)
-let click id f = Jsx.listen (element id) "click" (fun _ -> f ())
 let disable id on = Jsx.set (element id) "disabled" (Jsx.bool on)
 let count n = Text.group (string_of_int n)
 let average (g : Charts.group) =
@@ -14,12 +12,6 @@ let average (g : Charts.group) =
   else
     let x = Float_u.to_float g.#mean in
     (if x >= 0.005 then "+" else "") ^ Text.fixed 2 x
-
-let theme =
-  let query = Jsx.get (Jsx.get Jsx.window "location") "search" in
-  let params = Jsx.new_ (Jsx.get Jsx.global "URLSearchParams") [| query |] in
-  let name = Jsx.meth params "get" [| Jsx.str "theme" |] in
-  if not (Jsx.is_nullish name) && Jsx.to_string name = "light" then Theme.light else Theme.dark
 
 (* Run [f] when the page has nothing better to do, for as many milliseconds
    as the browser says it can spare: up to 50 if nobody is touching the page.
@@ -130,7 +122,6 @@ let load run ~scrambled batch =
   Frame.request frame
 
 let () =
-  Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
   let original = Market.create () and generate = Market.generate () in
   let active = ref (mount original) and scrambled = ref false and days = ref [] in
   let choose chart first last =
