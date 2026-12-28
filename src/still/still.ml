@@ -1,17 +1,21 @@
 (* Rows [0,length) are written in every history column. Each set bit of
    length stands for a sorted run of that many rows in [order], largest
-   run first. Equal values are ordered by a permutation of their original
-   row numbers, counting the backtest first. [ranks] saves each row's
-   position among live rows at insertion, so replay needs no new sort.
+   run first.
+
+   A place counts each result below twice and each equal one once, so
+   equal results share the middle of their places. [places] saves each
+   row's place among the live rows at insertion, so replay needs no new
+   sort.
 
    Gap bets run from day one, even after moving the grid. Slots 0 and
-   [last] always bet on the two extreme ranks in the backtest. Between
-   them, slots increase in gap and therefore decrease in rank. *)
+   [last] always bet on the two extreme places in the backtest. Between
+   them, slots increase in gap and therefore decrease in place. *)
 
 module A = Float.Array
 let box = Float_u.to_float
 let unbox = Float_u.of_float
-let limit = Int.min 2_147_483_647 (Int.min Sys.max_array_length Sys.max_floatarray_length)
+(* A place is up to twice the count, and must fit in the browser too. *)
+let limit = Int.min 1_073_741_823 (Int.min Sys.max_array_length Sys.max_floatarray_length)
 let last = 130
 let[@inline] stake j = 0.9 /. float (1 lsl j)
 
@@ -21,12 +25,12 @@ type gap = #{ low : float#; high : float# }
 type t = {
   back : A.t;
   expected : float#;
-  ties : int array;
+  step : float#;
   mutable length : int;
   mutable live : A.t;
   mutable order : int array;
   mutable scratch : int array;
-  mutable ranks : int array;
+  mutable places : int array;
   mutable chances : A.t;
   mutable lows : A.t;
   mutable highs : A.t;
@@ -35,6 +39,8 @@ type t = {
   powers : int array;
   starts : int array;
   mutable best : int;
+  mutable from : int;
+  mutable fell : bool;
   mutable reserve : float#;
   mutable smallest : float#;
   mutable largest : float#;
@@ -45,36 +51,34 @@ type t = {
   mutable replayed : int;
 }
 
-(* MurmurHash3 finalizer. Odd multipliers and xor shifts are invertible,
-   so even an entirely flat history has a strict order. *)
-let coin i =
-  let open Int32 in
-  let x = of_int (i + 1) in
-  let x = mul (logxor x (shift_right_logical x 16)) 0x85ebca6bl in
-  let x = mul (logxor x (shift_right_logical x 13)) 0xc2b2ae35l in
-  to_int (logxor x (shift_right_logical x 16))
+(* Neumaier's sum keeps the small results that huge ones would swallow.
+   Halve them first, or rounding could overflow it. *)
+let average a =
+  let scale = 2. *. float (A.length a) and sum = ref 0. and lost = ref 0. in
+  A.iter (fun x ->
+      let x = x /. scale in
+      let next = !sum +. x in
+      lost := !lost +. (if Float.abs !sum >= Float.abs x then !sum -. next +. x else x -. next +. !sum);
+      sum := next) a;
+  2. *. (!sum +. !lost)
 
 let create a =
   let m = A.length a in
   if m = 0 || m > limit then invalid_arg "Still.create: bad backtest length";
   A.iter (fun x -> if not (Float.is_finite x) then invalid_arg "Still.create: non-finite result") a;
-  let rows = Array.init m Fun.id in
-  Array.sort (fun i j ->
-      let c = Float.compare (A.get a i) (A.get a j) in
-      if c = 0 then Int.compare (coin i) (coin j) else c) rows;
-  let back = A.init m (fun i -> A.get a rows.(i)) in
-  (* Divide first, or a few huge results could overflow the sum. Rounding
-     mustn't push the average past the smallest or largest result either. *)
-  let average = A.fold_left (fun sum x -> sum +. x /. float m) 0. a in
-  let expected = Float.max (A.get back 0) (Float.min (A.get back (m - 1)) average) in
+  let back = A.copy a in
+  A.sort Float.compare back;
+  let least = A.get back 0 and most = A.get back (m - 1) in
+  let expected = Float.max least (Float.min most (average a)) in
+  let step = Float.min max_float (A.get back (m - 1 - m / 4) -. A.get back (m / 4)) in
   let empty = A.create 0 in
-  { back; expected = unbox expected;
-    ties = Array.map coin rows;
-    length = 0; live = empty; order = [||]; scratch = [||]; ranks = [||];
+  { back; expected = unbox expected; step = unbox step;
+    length = 0; live = empty; order = [||]; scratch = [||]; places = [||];
     chances = empty; lows = empty; highs = empty;
     money = A.make 16 (0.5 /. 16.); runs = A.make 16 1.; powers = Array.make 16 0;
     starts = Array.make 16 0;
-    best = 0; reserve = #0.5; smallest = unbox infinity; largest = unbox neg_infinity;
+    best = 0; from = 0; fell = true;
+    reserve = #0.5; smallest = unbox infinity; largest = unbox neg_infinity;
     grid = A.make (last + 1) 0.; bets = A.make ((last + 1) * 16) (1. /. 16.);
     better = A.create (last + 1); worse = A.create (last + 1); replayed = 0 }
 
@@ -89,18 +93,14 @@ let grow t i =
     t.lows <- Grow.floats_keep t.lows i n;
     t.highs <- Grow.floats_keep t.highs i n;
     t.order <- Grow.ints_keep t.order n ~fill:0;
-    t.ranks <- Grow.ints_keep t.ranks n ~fill:0;
+    t.places <- Grow.ints_keep t.places n ~fill:0;
     t.scratch <- Grow.ints n
   end
-
-let[@inline] before t a b =
-  let x = A.get t.live a and y = A.get t.live b in
-  x < y || (x = y && coin (A.length t.back + a) < coin (A.length t.back + b))
 
 let merge t first mid stop =
   let a = ref first and b = ref mid in
   for k = first to stop - 1 do
-    if !b = stop || (!a < mid && before t t.order.(!a) t.order.(!b)) then begin
+    if !b = stop || (!a < mid && A.get t.live t.order.(!a) <= A.get t.live t.order.(!b)) then begin
       t.scratch.(k) <- t.order.(!a);
       incr a
     end else begin
@@ -110,19 +110,26 @@ let merge t first mid stop =
   done;
   Grow.blit_ints t.scratch first t.order first (stop - first)
 
+(* Past the rows of one run below [x], or below and equal to it. *)
+let[@inline always] search_run t x ~equal first stop =
+  let lo = ref first and hi = ref stop in
+  while !lo < !hi do
+    let mid = !lo + ((!hi - !lo) lsr 1) in
+    let y = A.get t.live t.order.(mid) in
+    if y < x || (equal && y = x) then lo := mid + 1 else hi := mid
+  done;
+  !lo
+
 let insert t i =
-  let stop = ref i and rank = ref 0 in
+  let x = A.get t.live i and stop = ref i and place = ref 0 in
   while !stop > 0 do
     let first = !stop land (!stop - 1) in
-    let lo = ref first and hi = ref !stop in
-    while !lo < !hi do
-      let mid = !lo + ((!hi - !lo) lsr 1) in
-      if before t t.order.(mid) i then lo := mid + 1 else hi := mid
-    done;
-    rank := !rank + (!lo - first);
+    let below = search_run t x ~equal:false first !stop in
+    let upto = search_run t x ~equal:true below !stop in
+    place := !place + (below - first) + (upto - first);
     stop := first
   done;
-  t.ranks.(i) <- !rank;
+  t.places.(i) <- !place;
   t.order.(i) <- i;
   let size = ref 1 in
   while i land !size <> 0 do
@@ -130,14 +137,15 @@ let insert t i =
     size := 2 * !size
   done
 
-(* When gaps increase, start at the previous rank and double the
-   search distance until the new rank is bracketed. *)
-let back_rank t x tie stop =
+(* How many of the first [stop] backtest rows are below [x], or below and
+   equal to it. Search down from [stop] in doubling steps. As gaps
+   increase, each answer is close to the one before. *)
+let search_back t x ~equal stop =
   let lo = ref 0 and hi = ref stop and step = ref 1 in
   while !hi > 0 && !lo = 0 do
     let j = Int.max 0 (!hi - !step) in
     let y = A.get t.back j in
-    if y < box x || (y = box x && t.ties.(j) < tie) then lo := j + 1
+    if y < box x || (equal && y = box x) then lo := j + 1
     else begin
       hi := j;
       step := if !step > !hi / 2 then !hi else 2 * !step
@@ -146,20 +154,20 @@ let back_rank t x tie stop =
   while !lo < !hi do
     let j = !lo + ((!hi - !lo) lsr 1) in
     let y = A.get t.back j in
-    if y < box x || (y = box x && t.ties.(j) < tie) then lo := j + 1 else hi := j
+    if y < box x || (equal && y = box x) then lo := j + 1 else hi := j
   done;
   !lo
 
-let[@inline] score t i rank =
-  let n = A.length t.back + i + 1 in
-  unbox (1. -. 2. *. (float (t.ranks.(i) + rank) +. 0.5) /. float n)
+(* From almost 1 for the lowest result yet to almost -1 for the highest. *)
+let[@inline] score t i place =
+  unbox (1. -. float (t.places.(i) + place + 1) /. float (A.length t.back + i + 1))
 
 (* Discard windfalls before the next multiplication or sum can overflow.
    Losing money (including underflow to zero) can only weaken evidence. *)
 let[@inline] cap x = if x > 1e300 then 1e300 else x
 
 let[@zero_alloc] chance t = if t.length = 0 then #1. else unbox (A.get t.chances (t.length - 1))
-let[@zero_alloc] change t = #{ from = t.starts.(t.best); worse = t.best < 8 }
+let[@zero_alloc] change t = #{ from = t.from; worse = t.fell }
 
 (* Keep the winning run comparable even after a bet hits the money cap.
    Its score is runs[j] times 2^(512 * powers[j]), with runs[j] in
@@ -179,9 +187,11 @@ let track t i j factor =
      || (t.powers.(j) = t.powers.(t.best) && A.get t.runs j > A.get t.runs t.best)
   then t.best <- j
 
-let update t i tie =
-  let rank = back_rank t (unbox (A.get t.live i)) tie (A.length t.back) in
-  let z = box (score t i rank) in
+let update t i =
+  let x = unbox (A.get t.live i) in
+  let upto = search_back t x ~equal:true (A.length t.back) in
+  let below = search_back t x ~equal:false upto in
+  let z = box (score t i (below + upto)) in
   let left = 0.5 *. log 50. /. log (float i +. 51.) in
   let release = (box t.reserve -. left) /. 16. in
   t.reserve <- unbox left;
@@ -195,14 +205,25 @@ let update t i tie =
     total := !total +. bet;
     track t i j (unbox factor)
   done;
-  A.set t.chances i (Float.min (box (chance t)) (1. /. !total))
+  let least = box (chance t) and now = 1. /. !total in
+  if now < least then begin
+    t.from <- t.starts.(t.best);
+    t.fell <- t.best < 8
+  end;
+  A.set t.chances i (Float.min least now)
 
-let bet t i k rank =
-  let z = box (score t i rank) in
+(* Two results this close may only differ by rounding. *)
+let[@inline] slack x gap = 0x1p-50 *. Float.abs x +. 0x1p-50 *. Float.abs gap
+
+(* The worse bets take the highest place that rounding and ties allow, the
+   better ones the lowest. *)
+let bet t i k ~below ~upto =
+  let high = box (score t i (2 * below)) and low = box (score t i (2 * upto)) in
   let worse = ref 0. and better = ref 0. in
   for j = 0 to 7 do
-    let d = stake j *. z and p = 16 * k + 2 * j in
-    let a = cap (A.get t.bets p *. (1. +. d)) and b = cap (A.get t.bets (p + 1) *. (1. -. d)) in
+    let p = 16 * k + 2 * j in
+    let a = cap (A.get t.bets p *. (1. +. stake j *. low)) in
+    let b = cap (A.get t.bets (p + 1) *. (1. -. stake j *. high)) in
     A.set t.bets p a;
     A.set t.bets (p + 1) b;
     worse := !worse +. a;
@@ -212,37 +233,45 @@ let bet t i k rank =
   A.set t.better k !better
 
 let advance t i =
-  let m = A.length t.back in
-  let tie = coin (m + i) and x = A.get t.live i and rank = ref m in
+  let x = A.get t.live i and upto = ref (A.length t.back) in
   for k = 1 to last - 1 do
-    rank := back_rank t (unbox (x -. A.get t.grid k)) tie !rank;
-    bet t i k !rank
+    let gap = A.get t.grid k in
+    let slack = slack x gap in
+    upto := search_back t (unbox (x -. gap +. slack)) ~equal:true !upto;
+    let below = search_back t (unbox (x -. gap -. slack)) ~equal:false !upto in
+    bet t i k ~below ~upto:!upto
   done
 
 (* Outside these limits every shifted result clears the entire backtest.
-   Step out before subtracting too, in case x - gap rounds back to a tie. *)
+   Huge results can be further apart than the largest number. *)
 let extremes t =
-  let top = Float.next_after (A.get t.back (A.length t.back - 1)) infinity in
-  let bottom = Float.next_after (A.get t.back 0) neg_infinity in
-  #{ low = unbox (Float.next_after (box t.smallest -. top) neg_infinity);
-     high = unbox (Float.next_after (box t.largest -. bottom) infinity) }
+  let least = A.get t.back 0 and most = A.get t.back (A.length t.back - 1) in
+  let smallest = box t.smallest and largest = box t.largest in
+  #{ low = unbox (Float.min max_float (smallest -. most -. slack smallest most));
+     high = unbox (Float.max (-.max_float) (largest -. least +. slack largest least)) }
 
+(* Guesses are evenly spaced for shifts up to the middle half of the
+   backtest, then further and further apart. One huge result can't
+   use them all up. *)
 let replay t n (bounds : gap) =
   let a = Float.max (-.max_float) (box bounds.#low) and b = Float.min max_float (box bounds.#high) in
+  let step = if box t.step > 0. then box t.step else Float.max min_float (b *. 0x1p-20 -. a *. 0x1p-20) in
+  let[@inline] bend gap = Float.asinh (Float.max (-.max_float) (Float.min max_float (gap /. step))) in
+  let first = bend a and stop = bend b in
   let previous = ref a in
   for k = 1 to last - 1 do
-    let p = float (k - 1) /. float (last - 2) in
-    let g = if Float.is_finite (b -. a) then a +. p *. (b -. a) else (1. -. p) *. a +. p *. b in
-    previous := Float.max !previous (Float.min b g);
+    let g = step *. Float.sinh (first +. float (k - 1) /. float (last - 2) *. (stop -. first)) in
+    previous := if k = last - 1 then b else if k = 1 then a else Float.max !previous (Float.min b g);
     A.set t.grid k !previous;
     for j = 16 * k to 16 * k + 15 do A.set t.bets j (1. /. 16.) done
   done;
   for i = 0 to n - 1 do advance t i done;
   t.replayed <- n
 
-(* A sum of opposing bets needn't be monotone. On [a,b] the worse
-   bets are worth at least their value at a, the better ones at b.
-   Only discard a whole interval when even that sum rules it out. *)
+(* A sum of opposing bets needn't rise or fall steadily. But for any gap
+   from a to b, the worse bets make at least what they show at a, and the
+   better ones what they show at b. Only discard a whole interval when
+   even that sum rules it out. *)
 let bounds t =
   let outer = extremes t in
   let l = ref 0 and h = ref last in
@@ -264,8 +293,9 @@ let bounds t =
 
 let estimate t i =
   let n = i + 1 in
-  bet t i 0 (A.length t.back);
-  bet t i last 0;
+  let m = A.length t.back in
+  bet t i 0 ~below:m ~upto:m;
+  bet t i last ~below:0 ~upto:0;
   if t.replayed = 0 && A.get t.better 0 +. A.get t.worse 0 < 20.
      && A.get t.better last +. A.get t.worse last < 20.
   then #{ low = unbox neg_infinity; high = unbox infinity }
@@ -279,7 +309,8 @@ let estimate t i =
       let low = Float.max (box range.#low) (box outer.#low) in
       let high = Float.min (box range.#high) (box outer.#high) in
       let padding = (high -. low) *. 0.5 in
-      replay t n #{ low = unbox (low -. padding); high = unbox (high +. padding) };
+      replay t n #{ low = unbox (Float.max (box outer.#low) (low -. padding));
+                    high = unbox (Float.min (box outer.#high) (high +. padding)) };
       let #(range, _) = bounds t in
       range
     end else range
@@ -292,7 +323,7 @@ let[@zero_alloc] add t x =
   grow t i;
   A.set t.live i x;
   insert t i;
-  update t i (coin (m + i));
+  update t i;
   t.smallest <- unbox (Float.min (box t.smallest) x);
   t.largest <- unbox (Float.max (box t.largest) x);
   let #{ low; high } = estimate t i in
@@ -314,23 +345,14 @@ let gap t =
 let wait t ~worse =
   if not (worse > 0. && Float.is_finite worse) then invalid_arg "Still.wait: need a finite positive fall";
   let m = A.length t.back in
-  (* Group equal shifted observations. Their insertion positions are
-     uniform across the entire tied block, including both ends. Two
-     cursors visit each backtest row at most once. *)
-  let growth = A.make 8 0. and first = ref 0 and lo = ref 0 and hi = ref 0 in
-  while !first < m do
-    let x = A.get t.back !first -. worse and stop = ref (!first + 1) in
-    while !stop < m && A.get t.back !stop -. worse = x do incr stop done;
-    while !lo < m && A.get t.back !lo < x do incr lo done;
-    while !hi < m && A.get t.back !hi <= x do incr hi done;
-    let weight = float (!stop - !first) /. (float (!hi - !lo) +. 1.) in
-    for rank = !lo to !hi do
-      let z = 1. -. 2. *. (float rank +. 0.5) /. (float m +. 1.) in
-      for j = 0 to 7 do
-        A.set growth j (A.get growth j +. weight *. log1p (stake j *. z))
-      done
-    done;
-    first := !stop
+  (* As worse results rise, two cursors visit each backtest row once. *)
+  let growth = A.make 8 0. and below = ref 0 and upto = ref 0 in
+  for i = 0 to m - 1 do
+    let x = A.get t.back i -. worse in
+    while !below < m && A.get t.back !below < x do incr below done;
+    while !upto < m && A.get t.back !upto <= x do incr upto done;
+    let z = 1. -. float (!below + !upto + 1) /. float (m + 1) in
+    for j = 0 to 7 do A.set growth j (A.get growth j +. log1p (stake j *. z)) done
   done;
   (* One stake starts with 1/16. As live rows accumulate they dilute
      the comparison with the backtest. Fit a loss of 3.7/m in log

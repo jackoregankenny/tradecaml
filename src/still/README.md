@@ -36,27 +36,28 @@ let () =
   let #{ from; worse } : Still.change = Still.change t in
   assert (from = 0 && worse);
   assert (F.to_float low <= -4. && F.to_float high >= -4.);
-  assert (F.to_float low > -5.04 && F.to_float high < -2.99)
+  assert (F.to_float low > -5.2 && F.to_float high < -2.9)
 ```
 
 - **How long might it take?** Before trading, `wait` guessed 16 days to spot a loss
   of four ticks a day. Here the alarm came on day 15. Rows count from zero.
-- **How unusual is that?** If nothing changed, at most 5 in 100 strategies would
-  ever see `chance` fall to 0.05 or less. That’s a risk of a false alarm. It doesn’t
+- **How unusual is that?** A strategy that hasn’t changed has at most a 1 in 20 chance
+  of ever seeing `chance` fall to 0.05. That’s the risk of a false alarm. It doesn’t
   give the odds that your strategy is broken. `chance` remembers the strongest
   evidence so far, so it won’t rise again after a recovery.
-- **When did it start?** `change` guesses things got worse on the first live day.
-  It always makes a guess, even when there’s little evidence. A better market can
-  set off the alarm too. Neither answer tells you why.
+- **When did it start?** `change` goes with that strongest evidence. It guesses things
+  got worse on the first live day. It always makes a guess, even when there’s little
+  to go on. A better market can set off the alarm too. Neither answer tells you why.
 - **How much?** By day 110, `gap` puts us about three to five ticks a day worse.
   It measures live minus backtest. Suppose the only change was a fixed amount
   added to each result from day one. In at least 95 out of 100 such runs, the
   interval should hold that amount every time you look. A wide interval, even
   one open to infinity, means it’s too early to say.
 
-`expected` is the average day in the backtest. If the whole `gap` is below `-expected`,
-your strategy is losing money. `length` counts the live days. For any one of them,
-`result`, `chance_at` and `gap_at` give you the result and the answers you had that day.
+`length` counts the live days. For any one of them, `result`, `chance_at` and `gap_at`
+give you the result and the answers you had that day. `expected` is the average day in
+the backtest. None of this says whether you’re making money. For that, add up the
+live results, or use [`profit`](../profit/README.md).
 
 ## What makes the daily check fair?
 
@@ -72,11 +73,12 @@ So `chance` is one divided by the most money we’ve ever had.
 
 To measure the gap, try taking different amounts off every live result and bet
 again, this time with the whole pound from day one. Keep every amount that
-hasn’t made £20 at this look. Round outwards. Between two amounts we use the
-lower winnings for each side, so a gap can’t slip through between guesses.
-If every amount is ruled out, we show the full spread of the observed differences.
+hasn’t made £20 at this look. We try 129 amounts, and rule out the ones between two
+guesses only when every one of them must have made £20. If nothing is left, we show
+the full spread of the observed differences.
 
-The ideas come from Ville’s inequality (1939), Vovk’s conformal test martingales and Shafer and Vovk on testing by betting.
+The ideas come from Ville’s inequality (1939), Vovk’s conformal test martingales and
+Shafer and Vovk on testing by betting.
 
 ## Good to know
 
@@ -84,21 +86,25 @@ The ideas come from Ville’s inequality (1939), Vovk’s conformal test marting
   Add up a day, or longer if needed. Use the same length of time and the same
   units throughout. Use a backtest you didn’t pick for looking unusually good.
   The odds include the luck of that backtest and apply to one strategy.
-- **Ties need a coin.** The proof assumes a fresh random order for equal results.
-  To give the same answer every time, we use a fixed shuffle based on row numbers.
-  With ties the stated odds are an approximation. Whole ticks avoid accidental
-  differences from rounding.
+- **Equal days share a place.** Many strategies do nothing on most days. Those days
+  sit together in the middle of their places, so they say next to nothing. The proof
+  needs every result to differ. With equal ones it still covers any single look. For
+  all looks together we tried 45 mixes, from coin flips to strategies that trade one
+  day in 50, 400 runs each. False alarms came in 0 to 2.3% of them.
 - **A huge loss still counts as one bad day.** Ranks pick up changes in typical
   results. Watch the worst fall in [`profit`](../profit/README.md) too.
 - **Small changes take a long time.** `wait` is a rough guide to how long it takes
-  half the time. It tries the fall on the backtest itself and estimates how fast
-  the best bet would grow. Live days gradually outnumber backtest days, making
-  a difference harder to see. We subtract 3.7 divided by the backtest length from
-  the average log growth per day to allow for that. We fitted 3.7 by comparing
-  estimates with middle waiting times in simulated bell-shaped results, using
-  250 to 2,000 backtest days and falls of 0.1 to 1 standard deviation. That’s a
-  tenth to one times the usual size of the daily swings. `max_int` means you
-  may never know: the fall is too small to see against a backtest that short.
+  half the time. It tries the fall on the backtest itself and works out how fast the
+  best bet would grow. As live days pile up, each new one is compared mostly with
+  other live days, and they’ve changed too. So a small change can hide for good if
+  the backtest is short. To allow for that we take 3.7 divided by the backtest length
+  off the growth per day, a number we fitted to simulations. The guess was usually
+  within a third of the real wait for 20 to 5,000 backtest days, whether results were
+  bell-shaped, lopsided, prone to extremes or in whole ticks. It gets worse when the
+  wait is many hundreds of days. `max_int` means we can’t give you a number.
+
+To check the simulations yourself, run `scripts/build.sh test/still/simulation.exe`, then
+`_build/default/test/still/simulation.exe full`. It takes about half a minute.
 
 ## Speed
 
