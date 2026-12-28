@@ -1,14 +1,15 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `handoff` · `tradecaml.handoff`
+# `handoff`: pass numbers between two cores
 
-Get numbers from one core to another without either waiting. `Ring` passes on every
-row, in order: trades to a strategy. `Latest` passes on the newest row for each key and
-says which keys changed: quotes to a screen. No locks, no allocation, and
-[the compiler checks](#what-the-compiler-checks) that no other core uses either end.
-Native only: link `(libraries tradecaml.handoff)`.
+Send every trade to a trading rule, or just the latest prices to a screen. Neither core
+has to wait for the other. Sending and reading rows use no locks and need no new memory.
 
-From [the example](../../examples/handoff_example.ml), the feed's side:
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.handoff` to
+`libraries` in your `dune` file. It only runs outside the browser.
+
+In [this example](../../examples/handoff_example.ml), the writer sends the best buy and
+sell prices for one stock, then a trade. It chooses to wait if the trade queue is full.
 
 ```ocaml
 Latest.set q 0 (price - 1); Latest.set q 1 (price + 1);
@@ -18,7 +19,7 @@ Ring.set t 0 instrument; Ring.set t 1 price; Ring.set t 2 3;
 Ring.push t
 ```
 
-After a hundred thousand of those, this draws each instrument once:
+After 100,000 updates, the reader can draw each stock once. Here’s the loop in outline.
 
 ```ocaml
 let rec frame () =
@@ -30,69 +31,74 @@ let rec frame () =
   end
 ```
 
-## Which to use
+| Name | What it does |
+|---|---|
+| [`Ring`](ring.mli) | Passes on every row in order, for trades, orders or a log |
+| [`Latest`](latest.mli) | Keeps the newest row for each key, such as a stock number, and tells you which keys changed |
+| [`Mem`](mem.mli) | Handles the memory the two cores share |
+
+## If the reader falls behind
 
 | | `Ring` | `Latest` |
 |---|---|---|
-| The reader gets | Every row | The newest row of each key that changed |
-| If the reader is slow | It fills up, and `full` tells the writer | It misses what was replaced in between |
-| Space | The rows you ask for, up to the next power of two | Three rows a key |
-| For | Trades, orders, a log | Quotes, positions, anything on a screen |
+| When the writer gets ahead | `full` tells it when there’s no room | New rows replace earlier ones for the same key |
+| Space | The capacity you ask for, rounded up to a power of two | Three rows per key |
 
-A row is a fixed number of fields, each an `int` or a `float#`. For something else, send
-the position of it in an array that never changes.
+Choose a fixed number of fields per row. Each holds an `int` or a `float#`, a whole
+number or a floating-point number. For anything else, send its position in an array that
+never changes.
 
-Neither blocks, so waiting is up to you: spin with `Domain.cpu_relax` if it has to be
-fast, or look once a frame. One writer and one reader each. For two readers, make two.
+For a short wait, you can keep checking with `Domain.cpu_relax`. For a screen, check once
+per frame. Limit how many keys you read per frame if the writer keeps going. A stock can
+change again while you draw it.
 
 ## What the compiler checks
 
-`Ring.t` can go to any core, and there you ask it for `Ring.writer` or `Ring.reader`.
-Those can't leave. Use one on another core and it doesn't compile:
+Share the `Ring.t` itself. On the core that will write, ask for `Ring.writer`. On the
+other, ask for `Ring.reader`. Trying to use either end on a different core won’t compile.
 
 ```
 Error: This value is "contended"
 ```
 
-That needs `Multicore`, `Domain.Safe` or [`Cores`](../cores/README.md) to start the other
-core. OCaml's older `Domain.spawn` checks nothing, and gives a warning that says so.
-Threads on the same core aren't told apart either, so use each end from only one.
+Use `Multicore`, `Domain.Safe` or [`Cores`](../cores/README.md) to start the other core.
+The older `Domain.spawn` skips these checks and warns you. The compiler can’t tell apart
+threads on the same core. **Use each end from just one thread.** If a signal handler
+raises an exception during a call, stop using that end.
 
-A second writer on the same ring raises, so there is never more than one of each.
+Both queues allow one writer and one reader. Asking for a second raises an exception.
+For two readers, make two queues.
 
-What the compiler can't check is that the two ends never touch the same row at once. The
-bytes they share are declared safe [by hand](mem.ml), and everything shared goes through
-that one file. So the tests check it.
+## How a row stays in one piece
 
-## How it works
+`Ring` counts rows written and rows read. Each end changes only its own count. It checks
+the other count only when it seems to have run out of rows or space.
 
-`Ring` is an array of rows and two counts, the rows written and the rows read. Each end
-moves only its own count, and looks at the other's only when it seems to have run out.
+In `Latest` the writer fills one row while the reader has another. To publish, the writer
+swaps its row with the third in one step. The reader does the same to pick up the newest
+row. Neither sees a half-written row. A key joins a `Ring` of changes only once until the
+reader picks it up, so there’s always room.
 
-`Latest` keeps three rows a key. The writer fills one in, the reader reads another, and
-the third lies between them. To publish, the writer swaps its own for that one in a single
-step, and to see the newest, so does the reader. Each always has a row to itself, so the
-writer never waits and the reader never sees half a row. A key goes into a `Ring` of
-changed keys only if the reader had seen all there was, so it waits there at most once
-and there is always room.
+## How it’s tested
 
-## How it's tested
+The compiler can’t check that both ends stay off each other’s rows. We tell it by hand
+that the shared memory is safe in [one file](mem.ml). All shared access goes through it.
 
-[The tests](../../test/handoff/README.md) compile these same two files against a pretend
-memory that can stop either side before each step. Then they run small cases in every
-order that could make a difference, 10,769 in all. In each, no word may be written while
-the other side could be using it, and what arrives must be what was sent. A program with no such
-clashes behaves the same on real hardware as it does there, by OCaml's
-[memory model](https://ocaml.org/manual/5.2/memorymodel.html). It caught all 18 mistakes
-put in on purpose, which are listed there. Longer runs go through both on two real cores.
+[The tests](../../test/handoff/README.md) replace that file with pretend memory that can
+pause either side before each step. They try every order of steps that matters for small
+cases, 10,769 in all. Neither side may write a word the other could be using. Every result
+must match what was sent. OCaml’s [memory rules](https://ocaml.org/manual/5.2/memorymodel.html)
+give the same behaviour on hardware when there are no such clashes.
 
-That covers small cases, not every case. Nor does it cover the compiler.
+The tests caught all 18 mistakes put in on purpose. They don’t cover every case or test
+the compiler. Longer tests run both queues on two real cores.
 
-## Measurements
+## Speed
 
-`scripts/bench.sh bench_handoff` on an Apple M4 Pro on mains power, middle of three runs.
-The [benchmark](../../bench/bench_handoff.ml) does the same jobs with a `Mutex`, around a
-`Queue` or an array with a list of what changed.
+Run `scripts/bench.sh bench_handoff`. These are the middle results of three runs on an
+Apple M4 Pro on mains power. The [comparison](../../bench/bench_handoff.ml) uses a lock
+(`Mutex`) around a queue, or around an array and a list of changes. Times are in
+nanoseconds (ns) and microseconds (µs).
 
 | | `handoff` | `Mutex` |
 |---|---:|---:|
@@ -103,9 +109,9 @@ The [benchmark](../../bench/bench_handoff.ml) does the same jobs with a `Mutex`,
 | `Latest`, publish while the reader never stops | 20 ns | 31 ns |
 | `Latest`, read one key that changed | 25 ns | 260 ns |
 
-Neither side allocates. The lock publishes faster in one case, a single key with a reader
-that never stops: 24 ns against 57. It does so by hardly letting the reader in, which gets
-a fiftieth of the updates.
+The lock won one case. With one key and a reader that never stops, publishing took
+24 ns with the lock and 57 ns without. The lock let the reader see only a fiftieth as
+many updates.
 
-Every row costs one atomic write. Sending them off in batches would save some of those,
-but a row somebody forgot to send off would sit there unseen.
+Each row takes one write that the other core sees all at once. Sending groups of rows
+would save writes, but forgetting to send a group would leave its rows unseen.

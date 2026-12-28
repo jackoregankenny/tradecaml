@@ -1,12 +1,15 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `cores` · `tradecaml.cores`
+# `cores`: run several jobs at once
 
-Run independent jobs on several cores and get the results back in order.
-Native only: link `(libraries tradecaml.cores)`.
+Give it an array of independent jobs. It shares them between processor cores and gives you
+the answers in the order you asked for them, even if some jobs take longer than others.
 
-From [the example](../../examples/cores_example.ml), comparing strategies
-against one recorded day, where `join` buys up to a position limit:
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.cores` to
+`libraries` in your `dune` file. It only runs outside the browser.
+
+[This example](../../examples/cores_example.ml) tries three trading rules on the same
+recorded day. Each `join` rule buys until it holds the amount you set.
 
 ```ocaml
 let day = record () in
@@ -16,23 +19,36 @@ let results = Cores.map ~cores:2 buy strategies in
 assert (Array.map Blind.Result.position results = [|3; 1; 5|])
 ```
 
-Each core takes the next job as it becomes free, so uneven jobs balance.
+| Name | What it does |
+|---|---|
+| [`Cores`](cores.mli) | Shares out the jobs with `map` and tells you how many cores you can use with `count` |
+
+## How many cores to use
+
+`Cores.count ()` includes the core you’re on. Ask for at least one. Each free core takes
+the next job. You’ll get at most one core per job and at most `count ()` in all. If a
+worker can’t start, the others share the work.
+
+With one core, one job, or a `map` inside another job, your own core does everything.
 
 ## What the compiler checks
 
-A job can read anything that never changes, such as a
-[`Blind.Day.t`](../blind/blind.mli), and keep mutable state of its own. It
-can't update a shared ref or read an array someone else could be writing:
-that is a type error, not a race to find later. The input array stays with the
-caller, and the workers read an immutable copy.
+Jobs can read data that never changes, such as a recorded [day](../blind/blind.mli).
+Each job can change its own data. Code that changes a shared variable or reads an array
+another job could write to won’t compile. You keep the input array. The workers read a
+copy they can’t change.
 
-## How many cores
+## When a job fails
 
-`Cores.count ()` is how many there are, including the caller's. Ask for any
-number. With one core, one job, or a `map` inside a job, the caller does all
-the work.
+No one takes another job. Jobs already under way finish. You get the exception from the
+failed job that came first in the input. Turn on `Printexc.record_backtrace` in the caller
+to see where in the worker it went wrong.
 
-On an M4 Pro (8 fast cores, 4 slow), `scripts/bench.sh cores_bench`:
+## Tests and speed
+
+Run `JOBS=2 scripts/build.sh @test/cores/runtest @examples/runtest` for the tests.
+Here’s how long `scripts/bench.sh cores_bench` took on an M4 Pro with eight fast
+cores and four slower ones.
 
 | 200 strategies over 200,000 events | Time | Speed-up |
 |---|---:|---:|
@@ -41,13 +57,5 @@ On an M4 Pro (8 fast cores, 4 slow), `scripts/bench.sh cores_bench`:
 | 4 | 107 ms | 4.0 |
 | 8 | 60 ms | 7.1 |
 
-Handing out a job costs tens of nanoseconds, so jobs smaller than about a
-microsecond belong in a plain loop.
-
-## When a job fails
-
-No new jobs start. Those already started finish, and then the caller raises
-the exception of the first that failed, in input order. Turn on
-`Printexc.record_backtrace` in the caller to keep the worker's trace.
-
-`JOBS=2 scripts/build.sh @test/cores/runtest @examples/runtest` runs the tests.
+Handing out a job takes tens of nanoseconds. If each job takes less than about a
+microsecond, a millionth of a second, use a plain loop.
