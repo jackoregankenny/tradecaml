@@ -15,13 +15,14 @@ type t = {
   chart : int;
   labels : string array;
   format : float -> string;
-  mutable extent : float;
+  mutable up : float;  (* how far the bars and their errors reach above zero *)
+  mutable down : float;  (* and below it *)
 }
 
 let create surface theme charts chart axis format =
   { surface; ctx = C.get (Surface.layer surface 0); cache = C.measure_cache ();
     paint = Paint.make theme (Surface.dpr surface); charts; chart; format;
-    labels = Array.init (Slice.Axis.bins axis) (Slice.Axis.label axis); extent = 0. }
+    labels = Array.init (Slice.Axis.bins axis) (Slice.Axis.label axis); up = 0.; down = 0. }
 
 let dpr t = Surface.dpr t.surface
 let width t = Surface.px_width t.surface
@@ -35,7 +36,10 @@ let top t = 40. *. dpr t
 let foot t = height t -. 26. *. dpr t
 let strip t = Float.min (26. *. dpr t) (0.18 *. (foot t -. top t))
 let bottom t = foot t -. strip t -. 8. *. dpr t
-let zero t = (top t +. bottom t) *. 0.5
+
+(* Device pixels for one unit of the outcome. *)
+let unit_ t = if t.up +. t.down > 0. then (bottom t -. top t) /. (t.up +. t.down) else 0.
+let zero t = if unit_ t > 0. then top t +. (t.up *. unit_ t) else (top t +. bottom t) *. 0.5
 let bar t i = Charts.bar t.charts ~chart:t.chart i
 let whole t i = Charts.whole t.charts ~chart:t.chart i
 
@@ -65,16 +69,21 @@ let values measure (g : Charts.group) =
   | Total -> Float_u.to_float g.#total, error *. float g.#rows
 
 let fit t measure dragging =
-  let extent = ref 0. and count = ref 1 in
+  let up = ref 0. and down = ref 0. and count = ref 1 in
   for i = 0 to bins t - 1 do
     count := Int.max !count (whole t i).#rows;
     let group = bar t i in
     if group.#rows > 0 then begin
       let value, error = values measure group in
-      extent := Float.max !extent (Float.abs value +. error)
+      up := Float.max !up (value +. error);
+      down := Float.max !down (error -. value)
     end
   done;
-  if not dragging || !extent > t.extent then t.extent <- !extent;
+  (* Room for the smaller side's label, and for a glimpse of the other colour. *)
+  let least = 0.12 *. Float.max !up !down in
+  let fit old now = if dragging then Float.max old now else Float.max now least in
+  t.up <- fit t.up !up;
+  t.down <- fit t.down !down;
   !count
 
 let axes t =
@@ -91,9 +100,10 @@ let axes t =
     if measure label <= x then C.fill_text c label x y
   in
   line (zero t) p.crosshair "0";
-  if t.extent > 0. && zero t -. top t > 15. *. d then begin
-    line (top t) p.grid (t.format t.extent);
-    line (bottom t) p.grid (t.format (-.t.extent))
+  let limit y value = if Float.abs (y -. zero t) > 15. *. d then line y p.grid (t.format value) in
+  if unit_ t > 0. then begin
+    limit (top t) t.up;
+    limit (bottom t) (-.t.down)
   end;
   C.text_align c p.left;
   let end_of_last = ref (left t -. 8. *. d) in
@@ -125,7 +135,7 @@ let column t measure count i ~dim ~filtered =
     C.fill_style c p.text;
     C.fill_rect c x (foot t -. height) w height;
     let value, error = values measure group in
-    let y v = if t.extent = 0. then zero t else zero t -. v /. t.extent *. (zero t -. top t) in
+    let y v = zero t -. (v *. unit_ t) in
     let pale = group.#rows < 2 || Float.abs value <= 2. *. error in
     C.global_alpha c (alpha *. if pale then 0.34 else 0.94);
     C.fill_style c (if value > 0. then p.up else p.down);
@@ -154,7 +164,8 @@ let band t first last =
   C.global_alpha c 1.;
   let handle at =
     C.fill_rect c (at -. d) y (2. *. d) h;
-    C.round_rect c (at -. 2.5 *. d) (zero t -. 9. *. d) (5. *. d) (18. *. d) (2. *. d)
+    let middle = (top t +. bottom t) *. 0.5 in
+    C.round_rect c (at -. 2.5 *. d) (middle -. 9. *. d) (5. *. d) (18. *. d) (2. *. d)
   in
   handle x; handle right
 
