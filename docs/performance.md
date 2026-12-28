@@ -223,3 +223,22 @@ Each runs five 4 s phases (pan with everything in view, pan with 10% in view,
 zoom, crosshair sweep, live append every frame). Each phase reports FPS,
 p50/p95/p99 work, frame interval, and slow frames. Results are also left in
 `window.tradecamlBench` / `window.compareBench`.
+
+## The other libraries
+
+Measured on an M4 Pro. To repeat one, run `scripts/bench.sh` and its name, with nothing else
+running.
+
+| | Time | Name |
+|---|---|---|
+| Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
+| Checking a FIX execution report and reading six fields | 0.75 µs | `bench_fix` |
+| Getting a number to another core, half of there and back | 83 ns | `bench_handoff` |
+| Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
+| Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
+| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](../examples/sweep.ml) |
+| Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
+| Ladder update after one price change | 59 ns | `ui_bench` |
+| Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
+| Preparing a frame of a line chart with all 1M points in view | 0.05 ms | `bench` |
