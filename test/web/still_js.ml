@@ -10,11 +10,11 @@ let write name s =
   if String.equal !broken name then failwith name;
   if !long then String.make 200 'x' else s
 
-let mount ?(offset = 0.) ?(rows = 275) unit =
+let mount ?(offset = 0.) ?(rows = 275) ?(dates = false) unit =
   let history = Still.create (Float.Array.init rows (fun i -> float (i mod 11 - 4) +. offset)) in
   let format v = write "format" (Text.number ~decimals:2 v) in
-  let label i = write "label" (String.capitalize_ascii unit ^ " " ^ string_of_int (i + 1)) in
-  let view = View.create ~parent ~theme:!theme ~format ~unit ~label history in
+  let label = if dates then Some (fun i -> write "label" ("May " ^ string_of_int (i + 1))) else None in
+  let view = View.create ~parent ~theme:!theme ~format ~unit ?label history in
   let add n shift =
     for _ = 1 to n do Still.add history (float (Still.length history mod 11 - 4) +. shift) done;
     View.changed view
@@ -52,6 +52,7 @@ let () =
   export "noProfit" (fun () -> mount ~offset:(-2.) "day");
   export "mountDay" (fun () -> mount "day");
   export "mountHour" (fun () -> mount "hour");
-  export "longWords" (fun () -> long := true; mount (String.make 200 'x'));
+  export "mountDates" (fun () -> mount ~dates:true "day");
+  export "longWords" (fun () -> long := true; mount ~dates:true (String.make 200 'x'));
   List.iter (fun k -> export ("break_" ^ k) (fun () -> broken := k)) ["format"; "label"; ""];
   mount "day"

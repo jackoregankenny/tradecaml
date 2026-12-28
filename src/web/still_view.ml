@@ -54,9 +54,13 @@ let listen t =
     on "onblur" (fun e -> Jsx.style root "outline" "none"; clear e) ]
 
 let create ?(theme = Theme.dark) ?(format = Text.number ~decimals:2) ?(unit = "day") ?label ~parent history =
-  let label = match label with Some f -> f | None -> fun i -> String.capitalize_ascii unit ^ " " ^ string_of_int (i + 1) in
+  let number i = unit ^ " " ^ Text.group (string_of_int (i + 1)) in
+  let label, within = match label with
+    | Some f -> f, f
+    | None -> (fun i -> String.capitalize_ascii (number i)), number
+  in
   let surface = Surface.create ~parent 2 in
-  let plot = Plot.create surface theme history format unit label in
+  let plot = Plot.create surface theme history format unit label within in
   let t = { plot; frame = Frame.create (); theme; cursor = -1; keyboard = false; events = [] } in
   Frame.set_draw t.frame (fun _ dirty ->
       if dirty land 1 <> 0 then Plot.draw plot;
