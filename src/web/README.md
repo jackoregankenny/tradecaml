@@ -99,6 +99,14 @@ the latest 30 minutes. Enter pins an order without a pointer, arrows then
 move it, and a status element describes it for screen readers. Vertical panning disables automatic price fitting
 until reset. The display caps the price window at 512 ticks.
 
+## Slice
+
+Create one [`Slice_view`](slice_view.mli) per table and mount each chart
+in its own sized parent. Drag to filter the other charts, move the band
+or either edge, and double-click to clear. Arrows inspect, Shift extends,
+Enter selects one bar and Escape clears. Call `changed` after adding rows
+or selecting from code. Use `set_on_select` to update your own figures.
+
 ## A widget's lifecycle
 
 [`spark.ml`](spark.ml) does each step in a few lines; [`chart.ml`](chart.ml) does the same with three layers.

@@ -1,0 +1,193 @@
+open Tradecaml
+module C = Canvas
+module Charts = Slice.Charts
+
+type measure = Average | Total
+
+(* The same edges in device pixels drive picking, dragging and painting.
+   Keep the left margin fixed even when the numbers change mid-drag. *)
+type t = {
+  surface : Surface.t;
+  ctx : C.t;
+  cache : C.measure;
+  mutable paint : Paint.t;
+  charts : Charts.t;
+  chart : int;
+  labels : string array;
+  format : float -> string;
+  mutable extent : float;
+}
+
+let create surface theme charts chart axis format =
+  { surface; ctx = C.get (Surface.layer surface 0); cache = C.measure_cache ();
+    paint = Paint.make theme (Surface.dpr surface); charts; chart; format;
+    labels = Array.init (Slice.Axis.bins axis) (Slice.Axis.label axis); extent = 0. }
+
+let dpr t = Surface.dpr t.surface
+let width t = Surface.px_width t.surface
+let height t = Surface.px_height t.surface
+let bins t = Array.length t.labels
+let left t = Float.min (49. *. dpr t) (width t *. 0.23)
+let step t = Float.max 1. (width t -. left t -. 10. *. dpr t) /. float (bins t)
+let edge t i = left t +. float i *. step t
+let centre t i = edge t i +. step t *. 0.5
+let top t = 40. *. dpr t
+let foot t = height t -. 26. *. dpr t
+let strip t = Float.min (26. *. dpr t) (0.18 *. (foot t -. top t))
+let bottom t = foot t -. strip t -. 8. *. dpr t
+let zero t = (top t +. bottom t) *. 0.5
+let bar t i = Charts.bar t.charts ~chart:t.chart i
+let whole t i = Charts.whole t.charts ~chart:t.chart i
+
+let restyle t theme =
+  t.paint <- Paint.make theme (dpr t);
+  C.clear_measures t.cache
+
+let range t first last =
+  if first < 0 then ""
+  else if first = last then t.labels.(first)
+  else t.labels.(first) ^ " to " ^ t.labels.(last)
+
+let describe t i =
+  let (#{ rows; mean; error; total } : Charts.group) = bar t i in
+  let name = t.labels.(i) ^ " · " ^ Text.group (string_of_int rows) ^ (if rows = 1 then " row" else " rows") in
+  if rows = 0 then name, "No trades here"
+  else
+    let fmt x = t.format (Float_u.to_float x) in
+    let error = if rows < 2 then "" else " ± " ^ fmt error in
+    name, "Avg " ^ fmt mean ^ error ^ " · Total " ^ fmt total
+
+let values measure (g : Charts.group) =
+  let error = if g.#rows < 2 then 0. else Float_u.to_float g.#error in
+  match measure with
+  | Average -> Float_u.to_float g.#mean, error
+  | Total -> Float_u.to_float g.#total, error *. float g.#rows
+
+let fit t measure dragging =
+  let extent = ref 0. and count = ref 1 in
+  for i = 0 to bins t - 1 do
+    count := Int.max !count (whole t i).#rows;
+    let group = bar t i in
+    if group.#rows > 0 then begin
+      let value, error = values measure group in
+      extent := Float.max !extent (Float.abs value +. error)
+    end
+  done;
+  if not dragging || !extent > t.extent then t.extent <- !extent;
+  !count
+
+let axes t =
+  let c = t.ctx and p = t.paint and d = dpr t in
+  C.text_baseline c p.middle;
+  C.text_align c p.right;
+  C.font c p.fonts.(Paint.f_axis);
+  C.fill_style c p.text;
+  let measure = C.measure t.cache c ~font:Paint.f_axis in
+  let line y colour label =
+    C.stroke_style c colour;
+    C.begin_path c; C.hline c (left t) (edge t (bins t)) y; C.stroke c;
+    let x = left t -. 7. *. d in
+    if measure label <= x then C.fill_text c label x y
+  in
+  line (zero t) p.crosshair "0";
+  if t.extent > 0. && zero t -. top t > 15. *. d then begin
+    line (top t) p.grid (t.format t.extent);
+    line (bottom t) p.grid (t.format (-.t.extent))
+  end;
+  C.text_align c p.left;
+  let end_of_last = ref (left t -. 8. *. d) in
+  Array.iteri (fun i s ->
+      let w = measure s in
+      let x = Float.max (left t) (Float.min (width t -. w -. 3. *. d) (centre t i -. 0.5 *. w)) in
+      if x >= !end_of_last +. 8. *. d && x +. w <= width t then begin
+        C.fill_text c s x (height t -. 12. *. d);
+        end_of_last := x +. w
+      end) t.labels
+
+let column t measure count i ~dim ~filtered =
+  let c = t.ctx and p = t.paint and group = bar t i in
+  let alpha = if dim then 0.28 else 1. in
+  let gap = Float.min (2. *. dpr t) (step t *. 0.12) in
+  let x = edge t i +. gap and w = step t -. 2. *. gap in
+  let h n = float n /. float count *. strip t in
+  if filtered then begin
+    let height = h (whole t i).#rows in
+    if height > 0. then begin
+      C.global_alpha c (0.4 *. alpha);
+      C.stroke_style c p.text;
+      C.begin_path c; C.rect c x (foot t -. height) w height; C.stroke c
+    end
+  end;
+  if group.#rows > 0 then begin
+    let height = h group.#rows in
+    C.global_alpha c (0.65 *. alpha);
+    C.fill_style c p.text;
+    C.fill_rect c x (foot t -. height) w height;
+    let value, error = values measure group in
+    let y v = if t.extent = 0. then zero t else zero t -. v /. t.extent *. (zero t -. top t) in
+    let pale = group.#rows < 2 || Float.abs value <= 2. *. error in
+    C.global_alpha c (alpha *. if pale then 0.34 else 0.94);
+    C.fill_style c (if value > 0. then p.up else p.down);
+    C.fill_rect c x (zero t) w (y value -. zero t);
+    if error > 0. then begin
+      let mid = centre t i and cap = Float.min (w *. 0.25) (3. *. dpr t) in
+      let a = y (value +. error) and b = y (value -. error) in
+      C.global_alpha c (0.85 *. alpha);
+      C.stroke_style c p.text_strong;
+      C.begin_path c;
+      C.vline c mid a b;
+      C.hline c (mid -. cap) (mid +. cap) a;
+      C.hline c (mid -. cap) (mid +. cap) b;
+      C.stroke c
+    end
+  end;
+  C.global_alpha c 1.
+
+let band t first last =
+  let c = t.ctx and d = dpr t in
+  let x = edge t first and right = edge t (last + 1) in
+  let y = top t -. 5. *. d and h = foot t -. top t +. 8. *. d in
+  C.fill_style c t.paint.line;
+  C.global_alpha c 0.13;
+  C.fill_rect c x y (right -. x) h;
+  C.global_alpha c 1.;
+  let handle at =
+    C.fill_rect c (at -. d) y (2. *. d) h;
+    C.round_rect c (at -. 2.5 *. d) (zero t -. 9. *. d) (5. *. d) (18. *. d) (2. *. d)
+  in
+  handle x; handle right
+
+let readout t i =
+  let c = t.ctx and p = t.paint and d = dpr t in
+  let a, b = describe t i in
+  C.font c p.fonts.(Paint.f_axis_bold);
+  let measure = C.measure t.cache c ~font:Paint.f_axis_bold in
+  let w = Float.min (width t) (Float.max (measure a) (measure b) +. 18. *. d) in
+  let x = if centre t i > width t *. 0.5 then 0. else width t -. w in
+  let y = top t -. 6. *. d in
+  C.fill_style c p.label_bg;
+  C.round_rect c x y w (44. *. d) (4. *. d);
+  C.fill_style c p.label_text;
+  C.fill_text c a (x +. 9. *. d) (y +. 13. *. d);
+  C.fill_text c b (x +. 9. *. d) (y +. 30. *. d)
+
+let draw t measure ~dragging ~filtered ~cursor ~first ~last =
+  let c = t.ctx in
+  C.fill_style c t.paint.bg;
+  C.fill_rect c 0. 0. (width t) (height t);
+  if bottom t > top t then begin
+    C.line_width c 1.;
+    let count = fit t measure dragging in
+    axes t;
+    if cursor >= 0 then begin
+      C.fill_style c t.paint.text;
+      C.global_alpha c 0.12;
+      C.fill_rect c (edge t cursor) (top t) (step t) (foot t -. top t);
+      C.global_alpha c 1.
+    end;
+    for i = 0 to bins t - 1 do
+      column t measure count i ~dim:(first >= 0 && (i < first || i > last)) ~filtered
+    done;
+    if first >= 0 then band t first last;
+    if cursor >= 0 && not dragging then readout t cursor
+  end
