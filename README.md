@@ -121,11 +121,12 @@ uses.
 ## Get started
 
 tradecaml is written in [OxCaml](https://oxcaml.org), a version of OCaml made by Jane
-Street. You need a Mac or Linux, Git and [opam](https://opam.ocaml.org/doc/Install.html), OCaml’s
-package manager. This gets everything else, compiler included, and takes about half an hour
-the first time. [More about installing](docs/building.md).
+Street. This gets everything, compiler included, and takes about half an hour the first
+time. It’s for a Mac with [Homebrew](https://brew.sh). [On Linux](docs/building.md#install), only
+the first line is different.
 
 ```sh
+brew install opam autoconf automake pkgconf
 git clone https://github.com/jackoregankenny/tradecaml.git
 cd tradecaml
 scripts/install.sh
