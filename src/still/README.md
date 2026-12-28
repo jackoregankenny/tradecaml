@@ -13,6 +13,9 @@ Try again every day and you get many more chances to fool yourself. With `still`
 `stdlib_upstream_compatible` to `libraries` in your `dune` file. The second comes with
 the compiler and turns the answers into ordinary numbers.
 
+To see the gap and the first alarm on a chart, use
+[`Still_view`](../web/README.md#is-it-still-working).
+
 ## Four ticks worse
 
 Here’s [an example you can run](../../examples/still_example.ml). We’ve made up two
