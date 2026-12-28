@@ -5,4 +5,4 @@
  (public_name tradecaml.cal)
  (flags (:standard -w +a-4-9-40-41-42-44-45-70))
  (private_modules frozen)
- (libraries stdlib_upstream_compatible))
+ (libraries pure stdlib_upstream_compatible))

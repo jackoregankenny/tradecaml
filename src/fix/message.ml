@@ -66,12 +66,11 @@ let[@zero_alloc] time (m @ local) k =
   let two i = 10 * digit buf k (a+i) + digit buf k (a+i+1) in
   let y = two 0 * 100 + two 2 and month = two 4 and d = two 6 in
   let h = two 9 and minute = two 12 and sec = two 15 in
-  if month < 1 || month > 12 || d < 1 || d > month_days y month ||
+  if month < 1 || month > 12 || d < 1 || d > Civil.days_in_month y month ||
      h > 23 || minute > 59 || sec > 60 then invalid k 6;
-  let day = ref (january y + d - 1) and ns = ref 0 in
-  for i = 1 to month-1 do day := !day + month_days y i done;
+  let day = Civil.days y month d and ns = ref 0 in
   for i = 18 to 26 do ns := !ns * 10 + (if i < n then digit buf k (a+i) else 0) done;
-  let s = !day * 86400 + h*3600 + minute*60 + sec in
+  let s = day * 86400 + h*3600 + minute*60 + sec in
   let billion = 1_000_000_000 in
   if s > max_int / billion || (s = max_int / billion && !ns > max_int mod billion)
      || s < min_int / billion - 1 ||

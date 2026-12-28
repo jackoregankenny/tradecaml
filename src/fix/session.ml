@@ -212,16 +212,18 @@ let farewell t m ~early =
 
 (* {1 Sending again} *)
 
-(* Set what a message says of itself. *)
+(* Set what a message says of itself, and return its PossDupFlag. *)
 let identify t m =
+  let dup = M.is m 43 "Y" in
   let start = m.fields.(7) in
   let rec word = function
     | s :: rest -> if M.is m 35 s then s else word rest
     | [] -> let s = M.string m 35 in t.words <- s :: t.words; s
   in
   m.kind <- (if m.fields.(8) - start = 1 then t.letters.(code (get m.buf start)) else word t.words);
-  m.again <- M.is m 43 "Y" || M.is m 97 "Y";
-  m.seq <- M.int m 34
+  m.again <- dup || M.is m 97 "Y";
+  m.seq <- (try M.int m 34 with M.Invalid _ -> -1);
+  dup
 
 (* Where the caller's fields start, in a message of ours. *)
 let body t m = m.fields.(find m 52 0 + 2) + 1 + length t.header
@@ -231,7 +233,7 @@ let original t n =
   c.m.buf <- t.out.bytes;
   restart c t.index.(n);
   match frame c t.used with
-  | Complete -> identify t c.m; c.m.sent <- M.time c.m 52; c.m
+  | Complete -> ignore (identify t c.m : bool); c.m.sent <- M.time c.m 52; c.m
   | More | Damaged -> failwith "Session: what was sent has changed"
 
 let wanted t (m @ local) =
@@ -341,10 +343,9 @@ let act t m ~dup ~early (f @ local) =
   | _ -> deliver t m f
 
 let handle t m (f @ local) =
-  (match identify t m with () -> () | exception M.Invalid _ -> m.seq <- -1);
+  let dup = identify t m in
   let seq = m.seq and opening = t.state = Logging_on in
   let named = M.is m 49 t.target && M.is m 56 t.sender in
-  let dup = M.is m 43 "Y" in
   (* A SequenceReset that isn't a gap fill counts whatever its number. *)
   let reset = m.kind = "4" && not (M.is m 123 "Y") in
   let early = seq > t.expected && not reset in
@@ -479,9 +480,10 @@ let rec load t c off =
   | Damaged -> invalid 0 0
   | Complete ->
       let m = c.m in
-      check_fields m; identify t m;
+      check_fields m;
+      let dup = identify t m in
       if not (M.is m 49 t.sender && M.is m 56 t.target) then invalid 0 0;
-      if not (M.is m 43 "Y") then begin
+      if not dup then begin
         let stop = body t m in
         let start = stop - length t.header in
         if m.seq <> t.next || stop > c.pos - 7 || not (matches bytes start t.header (stop - start))
