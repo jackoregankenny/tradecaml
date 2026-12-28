@@ -324,7 +324,8 @@ random schedules of drops, gaps and stalls. `blind` agrees with a separate
 replay on [every one of 1.18 million trades](src/blind/README.md#how-its-tested)
 in 18 stocks over a real Nasdaq day. `working` also trades against a pretend
 exchange that delays, refuses and disconnects, and never once passes its limit.
-`fix` has [a test for each rule](test/fix/rules.md) of a FIX session, from both ends.
+`fix` has [a test for each rule](test/fix/rules.md) of a FIX session, and
+[trades with QuickFIX](src/fix/README.md#how-its-tested), an engine it shares nothing with.
 
 ## Status
 
