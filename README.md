@@ -97,7 +97,7 @@ aside. What types can't catch is [listed too](src/blind/README.md#limits).
 
 The checks cost nothing at run time, so [540 market makers](examples/sweep.ml),
 half of them working three prices a side, get through a real morning in SPY, 1.35
-million events, in six seconds. In all six stocks we tried, the best of them made
+million events, in seven seconds. In all six stocks we tried, the best of them made
 money that morning, after fees. In five of the six it made none that afternoon.
 
 <p align="center">
@@ -211,7 +211,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 6 s | [`sweep`](examples/sweep.ml) |
+| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 7 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |

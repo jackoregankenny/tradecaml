@@ -26,6 +26,22 @@ let () =
   Live.see live ~time:0 4;
   assert (Working.wanted orders Buy = 1 && Working.wanted orders Sell = 7)
 
+(* The limit given to [start] holds for a single quote, and for a ladder that
+   never sets its own. Nothing asked for before it is left over. *)
+let () =
+  let quote = strategy ~start:(fun () -> ()) (fun () _ -> #{ bid = 9; bid_size = 20; ask = 10; ask_size = 20 }) in
+  let layers = ladder ~start:(fun () -> ()) (fun () _ q ->
+      Quotes.bid q ~price:9 ~lots:20;
+      Quotes.ask q ~price:10 ~lots:20)
+  in
+  List.iter (fun strategy ->
+      let orders = Working.create () in
+      Working.want orders Buy ~price:8 ~lots:2;
+      let live = Live.start strategy orders ~limit:5 in
+      Live.see live ~time:0 0;
+      assert (Working.wanted_at orders Buy ~price:9 = 5 && Working.could_buy orders = 5);
+      assert (Working.could_sell orders = 5)) [quote; layers]
+
 exception Stop
 
 let () =

@@ -76,10 +76,19 @@ assert (side = Buy && total = 1)
 
 Only one more lot can fit. A `stateless` strategy can't reach the connection
 or get round that limit. Send the messages in order and tell `Working` what
-the exchange says as you hear it. In a run, the strategy sees a resting order’s
-fill with the event that caused it. Live, the fill usually comes later on a separate
-connection. `Live.see` keeps every event and its time for `Past`, so memory
-grows with the length of the feed.
+the exchange says as you hear it, each order's fills before its end.
+`Live.see` keeps every event and its time for `Past`, so memory grows with the
+length of the feed.
+
+The code is the same. The exchange isn't, in three ways:
+
+- In a run the strategy sees a resting order's fill with the event that caused
+  it. Live, the fill usually comes later, on another connection.
+- In a run a post-only order that would trade is gone, even one that was only
+  moving. Yours may refuse the move and leave the order where it was, or reprice it.
+- A run never trades with itself. Live, when both your quotes move up, the bid can
+  reach your old ask before that has moved. Turn on the exchange's self-match
+  prevention, and report what it takes off with `Working.dropped`.
 
 ## What does not compile
 
@@ -198,7 +207,7 @@ rules above, not the rules against an exchange.
   orders in a queue with the recorded ones and moves them one at a time. It
   runs on [made-up markets](../../test/blind/market.ml) with halts, auctions
   and late reports. `scripts/build.sh @test/blind/runtest`
-- [A plain replay](../../test/itch/naive.ml) follows 114 runs over the whole of
+- [A plain replay](../../test/itch/naive.ml) follows 114 runs over
   30 December 2019 in 18 stocks, 12 of which had halts, working up to five
   prices a side: 1,180,567 trades. With
   [the data](../itch/README.md#tests-and-measurement),
