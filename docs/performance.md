@@ -134,7 +134,7 @@ At a million candles, a separate measurement of Lightweight Charts gave these ti
 Leaving a crosshair on the chart with the mouse or `setCrosshairPosition` took the
 `update()` call itself to about 360 ms.
 
-We used the visible Chromium pane in the Claude desktop app on an Apple M4 Pro.
+We used a visible Chromium window on an Apple M4 Pro.
 It measured 1042 × 1046 CSS pixels at twice that resolution on a 120 Hz display.
 tradecaml used a WebGPU release build. We alternated libraries for two rounds at one
 million candles and ran one round each at 100,000 and 10,000. The final memory reading,
