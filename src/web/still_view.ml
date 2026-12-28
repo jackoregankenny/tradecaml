@@ -7,6 +7,7 @@ type t = {
   mutable theme : Theme.t;
   mutable cursor : int;
   mutable keyboard : bool;
+  mutable focused : bool;
   mutable events : string list;
 }
 
@@ -14,8 +15,13 @@ let changed t =
   Plot.update t.plot;
   Frame.invalidate t.frame 1
 
+let outline t =
+  let colour = if t.focused then "2px solid " ^ Theme.css t.theme.line else "none" in
+  Jsx.style (Surface.root t.plot.surface) "outline" colour
+
 let set_theme t theme =
   t.theme <- theme;
+  outline t;
   Plot.restyle t.plot theme;
   Frame.invalidate t.frame 1
 
@@ -50,8 +56,8 @@ let listen t =
     on "onpointerleave" (fun e ->
         if not t.keyboard && not (Jsx.to_string (Jsx.get e "pointerType") = "touch") then clear e);
     on "onpointercancel" clear;
-    on "onfocus" (fun _ -> Jsx.style root "outline" ("2px solid " ^ Theme.css t.theme.line));
-    on "onblur" (fun e -> Jsx.style root "outline" "none"; clear e) ]
+    on "onfocus" (fun _ -> t.focused <- true; outline t);
+    on "onblur" (fun e -> t.focused <- false; outline t; clear e) ]
 
 let create ?(theme = Theme.dark) ?(format = Text.number ~decimals:2) ?(unit = "day") ?label ~parent history =
   let number i = unit ^ " " ^ Text.group (string_of_int (i + 1)) in
@@ -61,7 +67,7 @@ let create ?(theme = Theme.dark) ?(format = Text.number ~decimals:2) ?(unit = "d
   in
   let surface = Surface.create ~parent 2 in
   let plot = Plot.create surface theme history format unit label within in
-  let t = { plot; frame = Frame.create (); theme; cursor = -1; keyboard = false; events = [] } in
+  let t = { plot; frame = Frame.create (); theme; cursor = -1; keyboard = false; focused = false; events = [] } in
   Frame.set_draw t.frame (fun _ dirty ->
       if dirty land 1 <> 0 then Plot.draw plot;
       Plot.inspect plot t.cursor t.keyboard;

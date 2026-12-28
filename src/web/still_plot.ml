@@ -22,6 +22,9 @@ type t = {
   mutable said : string;
   mutable paint : Paint.t;
   mutable n : int;
+  mutable alarm : int; (* the first alarm, or n *)
+  mutable sum : float;  (* of the results times 2^-30 *)
+  mutable lost : float; (* what rounding took from it *)
   mutable averages : Float.Array.t;
   mutable extremes : Float.Array.t;
   mutable scale : float;
@@ -49,7 +52,7 @@ let create surface theme history format unit label within =
   styles lines.(2) ["whiteSpace","normal"; "maxHeight","34px"];
   { surface; ctx = C.get (Surface.layer surface 0); overlay = C.get (Surface.layer surface 1);
     cache = C.measure_cache (); history; format; unit; label; within; headline; detail; reading; lines; status;
-    meaning = ""; said = ""; paint = Paint.make theme 1.; n = 0; averages = Float.Array.create 0;
+    meaning = ""; said = ""; paint = Paint.make theme 1.; n = 0; alarm = 0; sum = 0.; lost = 0.; averages = Float.Array.create 0;
     extremes = Float.Array.create 0; scale = 1.; low = 0.; high = 0.; decades = 2. }
 
 (* Six numbers per complete block save scanning old rows at each
@@ -57,6 +60,8 @@ let create surface theme history format unit label within =
 let block = 32
 let low t i = box (Still.gap_at t.history i).#low
 let high t i = box (Still.gap_at t.history i).#high
+(* Rows where no gap fits hold nan and drop out. If that's all of them,
+   the lowest is above the highest. *)
 let range t offset get a b =
   let lo = ref infinity and hi = ref neg_infinity and i = ref a in
   let visit v = if v < !lo then lo := v; if v > !hi then hi := v in
@@ -80,13 +85,13 @@ let update t =
     t.extremes <- extremes;
     t.averages <- a
   end;
-  let mean = ref (if t.n = 0 then 0. else Float.Array.get t.averages (t.n - 1)) in
   for i = t.n to n - 1 do
-    let v = box (Still.result t.history i) and count = float (i + 1) in
-    let delta = v -. !mean in
-    mean := (if Float.is_finite delta then !mean +. delta /. count
-             else !mean *. (float i /. count) +. v /. count);
-    Float.Array.set t.averages i !mean;
+    (* Neumaier's sum, as in Still.expected. *)
+    let v = box (Still.result t.history i) *. 0x1p-30 in
+    let sum = t.sum +. v in
+    t.lost <- t.lost +. (if Float.abs t.sum >= Float.abs v then t.sum -. sum +. v else v -. sum +. t.sum);
+    t.sum <- sum;
+    Float.Array.set t.averages i ((sum +. t.lost) /. (float (i + 1) *. 0x1p-30));
     if (i + 1) mod block = 0 then begin
       let cache offset get =
         let lo, hi = range t (-1) get (i + 1 - block) (i + 1) in
@@ -114,6 +119,8 @@ let bottom t = height t -. (if short t then 24. else 34.) *. dpr t
 let space t = (if short t then 32. else 58.) *. dpr t
 let middle t = top t +. (bottom t -. top t -. space t) *. 0.6
 let lower t = middle t +. space t
+(* Too small a box only gets the headline. *)
+let roomy t = bottom t -. top t -. space t >= 40. *. dpr t && right t -. left t >= 60. *. dpr t
 let x t i = left t +. span t *. (if t.n = 1 then 0.5 else float i /. float (t.n - 1))
 let y t v = top t +. (middle t -. top t) *. ((t.high -. v /. t.scale) /. (t.high -. t.low))
 let level t power = bottom t -. (bottom t -. lower t) *. (power /. t.decades)
@@ -134,45 +141,54 @@ let restyle t (theme : Theme.t) =
     "color",Theme.css theme.text; "display",(if tiny then "none" else "block")];
   styles t.reading ["background",Theme.css theme.label_bg; "color",Theme.css theme.label_text]
 
-let article unit =
-  (match String.lowercase_ascii unit with
-   | "hour" -> "an "
-   | s when String.length s > 0 && String.contains "aeio" s.[0] -> "an "
-   | _ -> "a ") ^ unit
+let same t lo hi =
+  let zero = t.format 0. in
+  String.equal (t.format (Float.abs lo)) zero && String.equal (t.format (Float.abs hi)) zero
 
 let gap t lo hi =
   let amount v = t.format (Float.abs v) in
   let end_at v = amount v ^ (if v < 0. then " less" else " more") in
-  if not (Float.is_finite lo) then
+  if Float.is_nan lo then "No single gap fits"
+  else if same t lo hi then "About the same"
+  else if not (Float.is_finite lo) then
     if not (Float.is_finite hi) then "Too early to tell"
     else if hi < 0. then "At least " ^ end_at hi else if hi = 0. then "No more" else "At most " ^ end_at hi
   else if not (Float.is_finite hi) then
     if lo < 0. then "At most " ^ end_at lo else if lo = 0. then "No less" else "At least " ^ end_at lo
+  else if (lo >= 0. || hi <= 0.) && String.equal (amount lo) (amount hi) then end_at (lo +. hi)
   else if hi <= 0. then amount hi ^ " to " ^ end_at lo
   else if lo >= 0. then amount lo ^ " to " ^ end_at hi
   else end_at lo ^ " to " ^ end_at hi
 
+(* Speak up when the gap changes sides, not each time it narrows. *)
+let side lo hi =
+  if Float.is_nan lo then " none" else if hi < 0. then " less" else if lo > 0. then " more" else " either"
+
 let summary t alarm =
+  let alarmed = alarm < t.n in
   let #{ low; high } : Still.gap = Still.gap t.history in
   let a = box low and b = box high in
   let #{ from; worse } : Still.change = Still.change t.history in
-  let state = if t.n = 0 then "No live results yet." else if not alarm then "No sign of a change."
-    else "It has changed for the " ^ (if worse then "worse" else "better") in
-  let title = if alarm then state ^ ", probably around " ^ t.within from ^ "." else state in
+  let state = if t.n = 0 then "No live results yet." else if not alarmed then "No alarm yet."
+    else "It looks like it changed for the " ^ (if worse then "worse" else "better") in
+  let title = if alarmed then state ^ ", probably around " ^ t.within from ^ "." else state in
   let early = "Too early to say how much it might have changed." in
   let detail =
+    let days = Text.group (string_of_int t.n) ^ " " ^ t.unit ^ "s" in
     if t.n = 0 then ""
-    else if Float.is_finite a && Float.is_finite b || alarm && (Float.is_finite a || Float.is_finite b) then
-      "Over all " ^ Text.group (string_of_int t.n) ^ " " ^ t.unit ^ "s, it looks like " ^
-      String.uncapitalize_ascii (gap t a b) ^ " " ^ article t.unit ^ " than the backtest."
+    else if Float.is_nan a then "No single gap fits all " ^ days ^ "."
+    else if same t a b then "Over all " ^ days ^ ", it looks about the same as the backtest."
+    else if Float.is_finite a && Float.is_finite b || alarmed && (Float.is_finite a || Float.is_finite b) then
+      "Over all " ^ days ^ ", it looks like " ^ String.uncapitalize_ascii (gap t a b)
+      ^ " per " ^ t.unit ^ " than the backtest."
     else early
   in
   content t.headline title; content t.detail detail;
   attr t.headline "title" title; attr t.detail "title" detail;
-  let meaning = state ^ (if String.equal detail early then early else "") in
+  let meaning = state ^ (if String.equal detail early then "" else side a b) in
   if not (String.equal meaning t.meaning) then begin
     t.meaning <- meaning;
-    content t.status (title ^ " " ^ detail)
+    content t.status (title ^ " " ^ detail ^ (if alarmed then " First alarm: " ^ t.within alarm ^ "." else ""))
   end
 
 (* Keep the scale while there is headroom. Normalise first so a span
@@ -180,10 +196,15 @@ let summary t alarm =
 let fit t =
   let #{ low; high } : Still.gap = Still.gap t.history in
   let zero = Float.min 0. (-.box (Still.expected t.history)) in
-  let finite v = if Float.is_finite v then v else 0. in
-  let first = if t.n = 0 then 0. else finite (Float.Array.get t.averages 0 -. box (Still.expected t.history)) in
-  let bound v = if Float.is_finite v then v else first in
-  let lo = bound (box low) and hi = bound (box high) in
+  let average i =
+    let v = if t.n = 0 then 0. else Float.Array.get t.averages i -. box (Still.expected t.history) in
+    if Float.is_finite v then v else 0.
+  in
+  let low = box low and high = box high and first = average 0 in
+  (* With no range to show, make room for the average. *)
+  let now = if Float.is_finite low || Float.is_finite high then first else average (t.n - 1) in
+  let lo = if Float.is_finite low then low else Float.min first now in
+  let hi = if Float.is_finite high then high else Float.max first now in
   let a = Float.min zero (Float.min lo hi) and b = Float.max 0. (Float.max lo hi) in
   let size = Float.max (-.a) b in
   let size = if size = 0. then 1. else size in
@@ -215,9 +236,7 @@ let count v =
     let exponent = Float.floor (log10 v) in
     let mantissa = v /. (10. ** exponent) in
     (if mantissa < 1.005 then "" else Text.fixed 2 mantissa ^ " × ") ^ power (int_of_float exponent)
-  else if v >= 999.5 && v < 9999.5 then
-    let s = Text.fixed 0 v in String.sub s 0 1 ^ "," ^ String.sub s 1 3
-  else Text.number ~decimals:0 v
+  else Text.number ~decimals:0 (Float.floor v) (* 19.9 isn't an alarm, so don't call it 20 *)
 
 (* In one pixel the order of the extremes is invisible. The joins
    between pixels still need the true first and last observations. *)
@@ -225,8 +244,9 @@ let series t alarm colour =
   let c = t.ctx and p = t.paint and d = dpr t in
   let ink =
     if alarm = t.n then p.line else
-    let at = Jsx.num (x t alarm) and zero = Jsx.num 0. in
-    let g = Jsx.meth (Jsx.inj c) "createLinearGradient" [| at; zero; Jsx.num (x t alarm +. 1.); zero |] in
+    (* Stronger evidence since the alarm may point the other way. *)
+    let turn = x t (Int.max alarm (Still.change t.history).#from) and zero = Jsx.num 0. in
+    let g = Jsx.meth (Jsx.inj c) "createLinearGradient" [| Jsx.num turn; zero; Jsx.num (turn +. 1.); zero |] in
     let stop pos col = ignore (Jsx.meth g "addColorStop" [| Jsx.num pos; col |]) in
     stop 0. p.line; stop 1. colour; g
   in
@@ -235,36 +255,48 @@ let series t alarm colour =
     if k = columns then t.n else if columns = t.n || k = 0 then k
     else int_of_float (Float.ceil ((float k -. 0.5) *. float (t.n - 1) /. span t))
   in
-  let trace reverse offset base get =
-    for j = 0 to columns - 1 do
-      let k = if reverse then columns - 1 - j else j in
+  let trace ?(reverse = false) offset base get start stop =
+    for j = start to stop - 1 do
+      let k = if reverse then stop - 1 - (j - start) else j in
       let a = first k and b = first (k + 1) - 1 in
       let at = if columns = t.n then x t k else left t +. float k in
       let point v =
         let pad = if offset = 4 then 1e5 else 4. *. d in
-        C.line_to c at (Float.max (top t -. pad) (Float.min (middle t +. pad) (y t (v -. base))))
+        if not (Float.is_nan v) then
+          C.line_to c at (Float.max (top t -. pad) (Float.min (middle t +. pad) (y t (v -. base))))
       in
       point (get (if reverse then b else a));
       if b > a then begin
         if b > a + 1 then begin
           let lo, hi = range t offset get (a + 1) b in
-          point lo; point hi
+          if lo <= hi then (point lo; point hi)
         end;
         point (get (if reverse then a else b))
       end
     done
   in
+  (* The band breaks where no gap fits. *)
+  let rec band start =
+    let fits k = let lo, hi = range t 0 (low t) (first k) (first (k + 1)) in lo <= hi in
+    let rec until found k = if k = columns || fits k = found then k else until found (k + 1) in
+    let start = until true start in
+    if start < columns then begin
+      let stop = until false start in
+      C.begin_path c;
+      if t.n = 1 then C.rect c (left t) (top t) (span t) (middle t -. top t)
+      else (trace 2 0. (high t) start stop; trace ~reverse:true 0 0. (low t) start stop);
+      C.global_alpha c 0.16; C.fill_style c ink; C.fill c; C.global_alpha c 1.;
+      C.stroke_style c ink; C.line_width c (1.35 *. d);
+      if t.n > 1 then C.stroke c;
+      band stop
+    end
+  in
   let expected = box (Still.expected t.history) in
   let clip = { View.left = left t; top = top t; width = span t; height = middle t -. top t } in
   C.clipped c clip (fun () ->
       Jsx.set (Jsx.inj c) "lineJoin" (Jsx.str "round");
-      C.begin_path c;
-      if t.n = 1 then C.rect c (left t) (top t) (span t) (middle t -. top t)
-      else (trace false 2 0. (high t); trace true 0 0. (low t));
-      C.global_alpha c 0.16; C.fill_style c ink; C.fill c; C.global_alpha c 1.;
-      C.stroke_style c ink; C.line_width c (1.35 *. d);
-      if t.n > 1 then C.stroke c;
-      C.begin_path c; trace false 4 expected (Float.Array.get t.averages);
+      band 0;
+      C.begin_path c; trace 4 expected (Float.Array.get t.averages) 0 columns;
       C.stroke_style c p.text_strong; C.line_width c (1.2 *. d); C.stroke c);
   C.clipped c { clip with top = lower t -. d; height = bottom t -. lower t +. 2. *. d } (fun () ->
       C.begin_path c; C.move_to c (x t 0) (odds t 0);
@@ -365,10 +397,11 @@ let axes t alarm =
 
 let draw t =
   let c = t.ctx and p = t.paint and alarm = crossing t in
-  summary t (alarm < t.n);
+  t.alarm <- alarm;
+  summary t alarm;
   C.fill_style c p.bg; C.fill_rect c 0. 0. (width t) (height t);
   C.text_baseline c p.middle;
-  if bottom t > top t +. space t then begin
+  if roomy t then begin
     fit t;
     let colour = if alarm = t.n then p.line else if (Still.change t.history).#worse then p.down else p.up in
     if t.n > 0 then series t alarm colour;
@@ -376,6 +409,7 @@ let draw t =
   end
 
 let inspect t i keyboard =
+  let i = if roomy t then i else -1 in
   let c = t.overlay and p = t.paint and d = dpr t in
   C.clear c (width t) (height t);
   Jsx.set t.reading "hidden" (Jsx.bool (i < 0));
@@ -398,7 +432,9 @@ let inspect t i keyboard =
       "right",(if left_side then "auto" else pos); "maxWidth",px (Surface.width t.surface *. 0.5 -. margin t -. 32.)];
     Array.iter2 content t.lines lines;
     if keyboard then begin
-      let words = "Row " ^ string_of_int (i + 1) ^ ". " ^ String.concat ". " (Array.to_list lines) in
+      let words = "Row " ^ string_of_int (i + 1) ^ ". " ^ lines.(0) ^ ". " ^ lines.(1)
+        ^ ". Against the backtest: " ^ String.uncapitalize_ascii lines.(2) ^ ". " ^ lines.(3)
+        ^ " if nothing changed" ^ (if i = t.alarm then ". First alarm" else "") in
       if not (String.equal words t.said) then (t.said <- words; content t.status words)
     end
   end

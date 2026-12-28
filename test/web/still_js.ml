@@ -10,8 +10,11 @@ let write name s =
   if String.equal !broken name then failwith name;
   if !long then String.make 200 'x' else s
 
-let mount ?(offset = 0.) ?(rows = 275) ?(dates = false) unit =
-  let history = Still.create (Float.Array.init rows (fun i -> float (i mod 11 - 4) +. offset)) in
+let mount ?(offset = 0.) ?(rows = 275) ?(dates = false) ?past unit =
+  let past = match past with
+    | Some a -> a
+    | None -> Float.Array.init rows (fun i -> float (i mod 11 - 4) +. offset) in
+  let history = Still.create past in
   let format v = write "format" (Text.number ~decimals:2 v) in
   let label = if dates then Some (fun i -> write "label" ("May " ^ string_of_int (i + 1))) else None in
   let view = View.create ~parent ~theme:!theme ~format ~unit ?label history in
@@ -29,7 +32,10 @@ let mount ?(offset = 0.) ?(rows = 275) ?(dates = false) unit =
       let i = ref 0 in
       while !i < n && Float_u.to_float (Still.chance_at history !i) > 0.05 do incr i done;
       answer "alarmDay" (Jsx.int (!i + 1));
-      answer "firstOdds" (Jsx.str (Text.fixed 0 (1. /. Float_u.to_float (Still.chance_at history 0)))));
+      answer "firstOdds" (Jsx.str (Text.fixed 0 (Float.floor (1. /. Float_u.to_float (Still.chance_at history 0))))));
+  Jsx.set Jsx.global "live" (Jsx.fn1 (fun a ->
+      for i = 0 to Jsx.to_int (Jsx.get a "length") - 1 do Still.add history (Jsx.fl a (string_of_int i)) done;
+      View.changed view));
   export "rise" (fun () -> for i = 1 to 15 do Still.add history (float i +. 10.) done; View.changed view);
   export "fall" (fun () -> for i = 1 to 15 do Still.add history (-.float i -. 10.) done; View.changed view);
   export "one" (fun () -> add 1 0.);
@@ -49,6 +55,9 @@ let mount ?(offset = 0.) ?(rows = 275) ?(dates = false) unit =
 
 let () =
   export "shortPast" (fun () -> mount ~rows:5 "day");
+  export "zeros" (fun () -> mount ~past:(Float.Array.make 1000 0.) "day");
+  export "threeZeros" (fun () -> mount ~past:(Float.Array.make 3 0.) "day");
+  export "ones" (fun () -> mount ~past:(Float.Array.make 1000 1.) "day");
   export "noProfit" (fun () -> mount ~offset:(-2.) "day");
   export "mountDay" (fun () -> mount "day");
   export "mountHour" (fun () -> mount "hour");
