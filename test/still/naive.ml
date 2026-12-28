@@ -43,7 +43,7 @@ let monitor z n =
         if run.(j) <= 1. then start.(j) <- i;
         run.(j) <- Float.max run.(j) 1. *. factor) stakes;
     let money = (!total /. 16. +. held (i + 1)) /. 2. in
-    if money > !peak then begin
+    if x <> 0. && money > !peak then begin
       let winner = ref 0 in
       Array.iteri (fun j v -> if v > run.(!winner) then winner := j) run;
       peak := money; from := start.(!winner); worse := stakes.(!winner) > 0.
