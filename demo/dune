@@ -9,7 +9,7 @@
 (rule
  (alias demo)
  (deps index.html main.bc.js gallery.html gallery.bc.js terminal.html terminal.bc.js hindsight.html hindsight.bc.js
-       blind.html blind.bc.js)
+       blind.html blind.bc.js slice.html slice.bc.js)
  (action (progn)))
 
 (library
@@ -55,3 +55,15 @@
  (modes js)
  (js_of_ocaml (flags (:standard --opt 3)))
  (libraries tradecaml tradecaml_web blind_market))
+
+(library
+ (name slice_market)
+ (modules slice_market)
+ (libraries tradecaml))
+
+(executable
+ (name slice)
+ (modules slice)
+ (modes js)
+ (js_of_ocaml (flags (:standard --opt 3)))
+ (libraries tradecaml tradecaml_web slice_market))
