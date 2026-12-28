@@ -50,7 +50,8 @@ let range t first last =
 
 let describe t i =
   let (#{ rows; mean; error; total } : Charts.group) = bar t i in
-  let name = t.labels.(i) ^ " · " ^ Text.group (string_of_int rows) ^ (if rows = 1 then " row" else " rows") in
+  let count = Text.group (string_of_int rows) ^ (if rows = 1 then " row" else " rows") in
+  let name = t.labels.(i) ^ " · " ^ count in
   if rows = 0 then name, "No trades here"
   else
     let fmt x = t.format (Float_u.to_float x) in

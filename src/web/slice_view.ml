@@ -14,6 +14,8 @@ type panel = {
   mutable anchor : int;
   mutable keyboard : bool;
   mutable said : string;
+  mutable first : int;
+  mutable last : int;
   mutable shown : string;
   mutable detach : (unit -> unit) list;
 }
@@ -60,19 +62,21 @@ let draw t _ _ =
       let first = Charts.first t.charts ~chart and last = Charts.last t.charts ~chart in
       let filtered = !selections > (if first < 0 then 0 else 1) in
       Plot.draw plot t.measure ~dragging:t.dragging ~filtered ~cursor:p.cursor ~first ~last;
-      let range = Plot.range plot first last in
-      if range <> p.shown then begin
+      if first <> p.first || last <> p.last then begin
+        p.first <- first;
+        p.last <- last;
+        let range = Plot.range plot first last in
         p.shown <- range;
         content p.range range;
         attr p.range "title" range;
         Jsx.set p.clear "hidden" (Jsx.bool (first < 0))
       end;
       let words =
+        let selected = if first < 0 then "No selection" else "Selected " ^ p.shown in
         if p.keyboard && p.cursor >= 0 then begin
           let label, stats = Plot.describe plot p.cursor in
-          let selected = if first < 0 then "No selection" else "Selected " ^ range in
           label ^ ". " ^ stats ^ ". " ^ selected ^ ". " ^ string_of_int (Charts.kept t.charts).#rows ^ " rows kept."
-        end else ""
+        end else if t.dragging then p.said else selected
       in
       if words <> p.said then (p.said <- words; content p.status words)) t.panels;
   false
@@ -163,7 +167,7 @@ let listen t p =
   in
   let click e =
     let x, y = pos e in
-    if not !moved && inside x y then (cursor (bin x) false; select (bin x) (bin x))
+    if not t.dragging && not !moved && inside x y then (cursor (bin x) false; select (bin x) (bin x))
   in
   let clear () = select (-1) (-1) in
   let key e =
@@ -171,10 +175,19 @@ let listen t p =
     let current = if p.cursor < 0 then Int.max 0 (first ()) else p.cursor in
     let arrow delta =
       prevent ();
-      let i = clamp (current + delta) in
-      if not p.keyboard then p.anchor <- current;
+      let extend = Jsx.to_bool (Jsx.get e "shiftKey") in
+      let start =
+        if extend && not p.keyboard && first () >= 0 then begin
+          p.anchor <- (if delta > 0 then first () else last ());
+          if delta > 0 then last () else first ()
+        end else begin
+          if not p.keyboard then p.anchor <- current;
+          current
+        end
+      in
+      let i = clamp (start + delta) in
       cursor i true;
-      if Jsx.to_bool (Jsx.get e "shiftKey") then select p.anchor i else p.anchor <- i
+      if extend then select p.anchor i else p.anchor <- i
     in
     match Jsx.to_string (Jsx.get e "key") with
     | "ArrowLeft" -> arrow (-1)
@@ -201,7 +214,11 @@ let listen t p =
     on root "focus" (fun _ -> Jsx.style root "outline" ("2px solid " ^ Theme.css t.theme.line));
     on root "blur" (fun _ -> Jsx.style root "outline" "none"; cursor (-1) false);
     on root "keydown" key;
-    on p.clear "keydown" stop;
+    on p.clear "keydown" (fun e ->
+        if Jsx.to_string (Jsx.get e "key") = "Escape" then begin
+          clear (); ignore (Jsx.meth root "focus" [||])
+        end;
+        stop e);
     on p.clear "click" (fun e -> stop e; clear (); ignore (Jsx.meth root "focus" [||])) ]
 
 let mount t ~parent ~title ~chart axis =
@@ -238,7 +255,7 @@ let mount t ~parent ~title ~chart axis =
   styles status ["position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)"];
   let plot = Plot.create surface t.theme t.charts chart axis t.format in
   let p = { plot; header; range; clear; status; cursor = -1; anchor = 0; keyboard = false;
-            said = ""; shown = ""; detach = [] } in
+            said = "No selection"; first = -1; last = -1; shown = ""; detach = [] } in
   t.panels <- p :: t.panels;
   p.detach <- listen t p;
   let layout () =
