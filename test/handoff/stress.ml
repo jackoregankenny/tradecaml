@@ -40,19 +40,26 @@ let latest () =
   let open Latest in
   let keys = 4 in
   let t = create ~keys ~width:2 in
-  let ready = Atomic.make false and done_ = Atomic.make false in
+  let holding = Atomic.make false and passed = Atomic.make false and done_ = Atomic.make false in
   let write wait =
     let w = writer t in
-    wait (fun () -> Atomic.get ready);
     for i = 1 to n do
       set w 0 i; set w 1 (-i);
-      publish w (i mod keys)
+      publish w (i mod keys);
+      if i = 1 then wait (fun () -> Atomic.get holding);
+      if i = 100 then Atomic.set passed true
     done;
     Atomic.set done_ true
   in
   let read wait =
     let r = reader t and seen = Array.make keys 0 in
-    Atomic.set ready true;
+    (* Hold the first row while the writer reuses the other slots. *)
+    wait (fun () -> next r = 1);
+    assert (get r 0 = 1);
+    Atomic.set holding true;
+    wait (fun () -> Atomic.get passed);
+    assert (get r 0 = 1 && get r 1 = -1);
+    seen.(1) <- 1;
     wait (fun () ->
       let finished = Atomic.get done_ in
       let k = next r in
@@ -69,6 +76,8 @@ let latest () =
 
 let () =
   if Cores.count () > 1 then begin
+    let start = Unix.gettimeofday () in
     ring ();
-    latest ()
+    latest ();
+    Printf.printf "Two domains  %.4fs wall\n%!" (Unix.gettimeofday () -. start)
   end
