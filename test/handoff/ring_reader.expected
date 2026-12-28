@@ -1,0 +1,7 @@
+File "./ring_reader.ml", line 5, characters 42-46:
+5 |   Cores.map ~cores:2 (fun () -> Ring.next side) [|(); ()|]
+                                              ^^^^
+Error: This value is "contended"
+         because it is used inside the function at file "./ring_reader.ml", line 5, characters 21-47
+         which is expected to be "portable".
+       However, the highlighted expression is expected to be "uncontended".
