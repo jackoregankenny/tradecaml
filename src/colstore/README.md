@@ -1,23 +1,36 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `colstore` · `tradecaml.colstore`
+# `colstore`: long lists of numbers that keep growing
 
-Columnar storage: the bottom layer everything else is built on.
+Everything else is built on this. It holds millions of numbers, adds more to either end
+without copying the old ones, and finds the lowest and highest in any stretch almost at once.
 
-| Module | What it is |
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.colstore` to
+`libraries` in your `dune` file.
+
+From [an example you can run](../../examples/bars_example.ml):
+
+```ocaml
+let prices = Series.create () in
+for second = 0 to 999_999 do
+  Series.append prices (Float.of_int second) (100. +. Float.sin (Float.of_int second /. 1000.))
+done;
+let range = Series.range () in
+Series.minmax prices 400_000 500_000 range;
+assert (range.lo < 99.001 && range.hi > 100.999)
+```
+
+| Name | What it is |
 |---|---|
-| [`Column`](column.mli) | A chunked float column (4,096-value chunks). Growing at either end never copies, and a value's physical position never changes. |
-| [`Series`](series.mli) | x/y line data on columns, with a ring of recent edits so caches can recompute only what changed. |
-| [`Pyramid`](pyramid.mli) | Min/max summaries at power-of-two levels: O(log n) range extrema and O(log n) updates, pinned to physical positions. |
-| [`Grow`](grow.mli) | The only buffer growth allowed in `[@zero_alloc]` code, as a few assumed slow paths. |
-| `Float_u` | `float#` (unboxed floats), re-exported for the libraries above. |
+| [`Column`](column.mli) | A list of numbers, kept in blocks of 4,096. Adding to the front or back never moves what is there |
+| [`Series`](series.mli) | Points with an x and a y, such as times and prices. It remembers recent changes, so that whatever draws it only redoes those |
+| [`Pyramid`](pyramid.mli) | The lowest and highest of each block, then of each pair of blocks, and so on. This is why finding them in a million points takes a few steps |
+| [`Grow`](grow.mli) | The one place that asks for more memory. The rest is checked never to |
+| `Float_u` | Numbers passed around without making garbage for the memory cleaner |
 
-## OxCaml here
+Good to know:
 
-- `[@zero_alloc]` on `Series.append`, `minmax` and the binary searches; `[@zero_alloc assume]` on the growth paths (`Grow`, `Column.extend`, `Pyramid.add_level`), so `grep "zero_alloc assume"` lists every exception.
-- `float#` arguments (`Series.lower_bound : t -> float# -> …`), so floats cross non-inlined calls without boxing.
-- `type t : mutable_data` in the interfaces: a kind annotation telling the checker an abstract type is never a float, so arrays of it need no float-array checks.
-
-## Interview topics it exercises
-
-Cache-friendly columnar layout; amortised growth without copying; range-min/max trees (a segment tree by another name); stable positions under prepends.
+- **`Column` doesn’t check that a position exists.** Reserve the space first, as its page
+  says. `Series` does check, except in functions called `unsafe_`, which are for tight loops.
+- **A place never changes.** A number keeps its position when older ones are added in front,
+  so anything you worked out about it stays right.
