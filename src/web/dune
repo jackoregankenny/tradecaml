@@ -1,6 +1,6 @@
 (library
  (name tradecaml_web)
  (public_name tradecaml-web)
- (private_modules c2d gpu shaders ramp chart_paint footprint_view bricks_view slice_plot profit_plot)
+ (private_modules c2d gpu shaders ramp chart_paint footprint_view bricks_view slice_plot profit_plot plot_dom still_plot)
  (flags (:standard -w +a-4-9-40-41-42-44-45-70))
  (libraries tradecaml))
