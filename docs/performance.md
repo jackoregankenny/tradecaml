@@ -285,6 +285,8 @@ running. A nanosecond (ns) is a billionth of a second and a microsecond (µs) a 
 | Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](../examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Moving a selection in one of six linked charts, 1M trades | 7.5 µs | `slice_bench` |
+| Adding a row to a profit curve with four parts | 39 ns | `profit_bench` |
+| The worst fall in any stretch of a 10M-row profit curve | 1.0 µs | `profit_bench` |
 | Ladder update after one price change | 60 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.4 µs | `ui_bench` |
 | Preparing a frame of a line chart with all 1M points in view | 0.05 ms | `bench` |
