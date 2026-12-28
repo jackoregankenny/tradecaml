@@ -121,6 +121,8 @@ let () =
 let () =
   let backtest = Float.Array.init 275 (fun i -> float (i mod 11 - 4)) in
   let t = Still.create backtest and shifted = Still.create backtest in
+  assert (close (f (Still.expected t)) 1.);
+  assert (close (f (Still.expected (Still.create (Float.Array.make 20 max_float)))) max_float);
   for i = 0 to 109 do
     Still.add t (float (i mod 11 - 8));
     Still.add shifted (float (i mod 11));

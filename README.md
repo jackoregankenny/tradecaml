@@ -85,7 +85,8 @@ your project.
   did after each one, who was pushing the market, and the day’s average price.
 - **A record of your profit**, called [`profit`](src/profit/README.md). It splits what you
   made into good prices, what happened just after, holding on and fees.
-- **A check that it still works**, called [`still`](src/still/README.md). Check live results against the backtest every day.
+- **A check that your strategy still works**, called [`still`](src/still/README.md).
+  Compare live days with the backtest as often as you like, with few false alarms.
 - **A check on your luck**, called [`slice`](src/slice/README.md). Find the trades that lose
   money, then see how often luck alone would look as bad.
 - **Indicators**, called [`ta`](src/ta/README.md). Moving averages, RSI, MACD, Bollinger
