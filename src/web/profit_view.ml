@@ -293,8 +293,8 @@ let create ?(theme = Theme.dark) ?(format = money) ?names ~parent curve =
   in
   let surface = Surface.create ~parent 2 in
   let root = Surface.root surface in
-  Plot.attr root "role" "application";
-  Plot.attr root "aria-label"
+  Plot_dom.attr root "role" "application";
+  Plot_dom.attr root "aria-label"
     "Profit over time. Left and right inspect. Shift extends. Plus and minus zoom. Home and End jump. Escape clears.";
   let plot = Plot.create surface theme curve format names in
   let t = { plot; frame = Frame.create (); theme; length = Curve.length curve; origin = 0.; span = float plot.hi;

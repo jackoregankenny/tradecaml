@@ -64,7 +64,7 @@ graph LR
   hindsight --> blind
   colstore --> slice --> web
   scale --> slice
-  colstore --> still
+  colstore --> still --> web
   colstore --> profit --> web
   colstore --> working --> blind
   hindsight --> itch
