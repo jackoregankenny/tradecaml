@@ -24,6 +24,7 @@ type t = {
   charts : Charts.t;
   frame : Frame.t;
   format : float -> string;
+  noun : string;
   mutable theme : Theme.t;
   mutable measure : measure;
   mutable panels : panel list;
@@ -75,14 +76,14 @@ let draw t _ _ =
         let selected = if first < 0 then "No selection" else "Selected " ^ p.shown in
         if p.keyboard && p.cursor >= 0 then begin
           let label, stats = Plot.describe plot p.cursor in
-          label ^ ". " ^ stats ^ ". " ^ selected ^ ". " ^ string_of_int (Charts.kept t.charts).#rows ^ " rows kept."
+          label ^ ". " ^ stats ^ ". " ^ selected ^ ". " ^ Text.group (string_of_int (Charts.kept t.charts).#rows) ^ " " ^ t.noun ^ " kept."
         end else if t.dragging then p.said else selected
       in
       if words <> p.said then (p.said <- words; content p.status words)) t.panels;
   false
 
-let create ?(theme = Theme.dark) ?(measure = Average) ?(format = Text.fixed 2) charts =
-  let t = { charts; theme; measure; format; frame = Frame.create (); panels = []; dragging = false;
+let create ?(theme = Theme.dark) ?(measure = Average) ?(format = Text.number ~decimals:2) ?(noun = "trades") charts =
+  let t = { charts; theme; measure; format; noun; frame = Frame.create (); panels = []; dragging = false;
             on_select = ignore; destroyed = false } in
   Frame.set_draw t.frame (draw t);
   t
@@ -253,7 +254,7 @@ let mount t ~parent ~title ~chart axis =
                 "background", "transparent"];
   attr status "role" "status";
   styles status ["position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)"];
-  let plot = Plot.create surface t.theme t.charts chart axis t.format in
+  let plot = Plot.create surface t.theme t.charts chart axis t.format t.noun in
   let p = { plot; header; range; clear; status; cursor = -1; anchor = 0; keyboard = false;
             said = "No selection"; first = -1; last = -1; shown = ""; detach = [] } in
   t.panels <- p :: t.panels;
