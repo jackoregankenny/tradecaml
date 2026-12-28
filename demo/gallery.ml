@@ -28,7 +28,7 @@ let candles ?(feed = Binance.feed ()) ?visible_bars ~interval id =
   Chart.connect c feed ~symbol ~interval;
   c
 
-let work c = (Stats.summary (Chart.stats c).work).p50
+let work c = (Frame_stats.summary (Chart.stats c).work).p50
 
 (* colstore, downsample, engine: candles from paged history plus live
    trades; zoomed out, bars merge into groups that are cached per level. *)

@@ -11,12 +11,13 @@
    leaves these tables and F.shown intact. Adds extend them in place.
    Changing focus rebuilds the tables but leaves all visible counts alone.
 
-   Outcomes are kept as their distance from the first one, [origin]. Spread
-   is the sum of the squares less the square of the sum, and the difference of
-   two big numbers would lose it: think of prices near 50,000,000 that differ
-   by 1. Measured from one of themselves, they are small. *)
+   Outcomes are kept as their distance from the first one, [origin], which
+   keeps totals small when they are all alike: think of prices near
+   50,000,000. A tally's [spread] is the sum of squared distances from its own
+   average. The usual shortcut, the sum of the squares less the square of the sum,
+   would lose it wherever outcomes are alike but far from the first. *)
 
-type tally = { rows : int array; total : Float.Array.t; squares : Float.Array.t }
+type tally = { rows : int array; total : Float.Array.t; spread : Float.Array.t }
 type group = #{ rows : int; total : float#; mean : float#; error : float# }
 
 type chart = {
@@ -45,7 +46,7 @@ let bits = 12
 let size = 1 lsl bits
 let offset row = row land (size - 1)
 
-let tally n = { rows = Array.make n 0; total = Float.Array.make n 0.; squares = Float.Array.make n 0. }
+let tally n = { rows = Array.make n 0; total = Float.Array.make n 0.; spread = Float.Array.make n 0. }
 
 (* Only on growth to a wider focus. Allocate the record along with its arrays. *)
 let[@zero_alloc assume] [@inline never] grow_table c n = c.table <- tally n
@@ -54,15 +55,22 @@ let zero (a : tally) n =
   for i = 0 to n - 1 do
     a.rows.(i) <- 0;
     Float.Array.set a.total i 0.;
-    Float.Array.set a.squares i 0.
+    Float.Array.set a.spread i 0.
   done
 
-let[@inline] accumulate (a : tally) i rows total squares =
-  a.rows.(i) <- a.rows.(i) + rows;
-  Float.Array.set a.total i (Float.Array.get a.total i +. Float_u.to_float total);
-  Float.Array.set a.squares i (Float.Array.get a.squares i +. Float_u.to_float squares)
+(* Add [rows] more outcomes to place [i]. Two averages that differ widen the
+   spread, by the square of the gap times rows * n / (rows + n). *)
+let[@inline] add_to (a : tally) i rows total spread =
+  let n = a.rows.(i) and sum = Float.Array.get a.total i in
+  let total = Float_u.to_float total and spread = Float_u.to_float spread in
+  let x = Float.of_int rows and y = Float.of_int n in
+  let gap = (y *. total) -. (x *. sum) in
+  let between = if n = 0 then 0. else gap *. gap /. (x *. y *. (x +. y)) in
+  a.rows.(i) <- n + rows;
+  Float.Array.set a.total i (sum +. total);
+  Float.Array.set a.spread i (Float.Array.get a.spread i +. spread +. between)
 
-let[@inline] count a i v = accumulate a i 1 v (Float_u.mul v v)
+let[@inline] count a i v = add_to a i 1 v #0.
 
 let create ~bins =
   if Array.length bins = 0 then invalid_arg "Charts.create: no charts";
@@ -173,8 +181,9 @@ let sum_rows (src : tally) (dst : tally) width first last =
     let base = x * width in
     for y = 0 to width - 1 do
       let i = base + y in
-      accumulate dst y src.rows.(i) (Float_u.of_float (Float.Array.get src.total i))
-        (Float_u.of_float (Float.Array.get src.squares i))
+      if src.rows.(i) > 0 then
+        add_to dst y src.rows.(i) (Float_u.of_float (Float.Array.get src.total i))
+          (Float_u.of_float (Float.Array.get src.spread i))
     done
   done
 
@@ -200,9 +209,8 @@ let clear t ~chart:j = move t j (chart t j) (-1) (-1)
 
 let[@inline] group origin (y : tally) i =
   let rows = y.rows.(i) and origin = Float_u.to_float origin in
-  let sum = Float.Array.get y.total i and squares = Float.Array.get y.squares i and n = Float.of_int rows in
+  let sum = Float.Array.get y.total i and spread = Float.Array.get y.spread i and n = Float.of_int rows in
   let mean = if rows = 0 then Float.nan else sum /. n in
-  let spread = Float.max 0. (squares -. (sum *. mean)) in
   let error = if rows < 2 then Float.nan else Float.sqrt (spread /. (n -. 1.) /. n) in
   #{ rows; total = Float_u.of_float ((n *. origin) +. sum); mean = Float_u.of_float (origin +. mean);
      error = Float_u.of_float error }

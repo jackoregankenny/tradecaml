@@ -76,7 +76,9 @@ val connect : t -> Feed.t -> symbol:string -> interval:Interval.t -> unit
 val disconnect : t -> unit
 (** Stop following the feed (also done by {!set_bars}). *)
 
-val set_symbol : t -> string -> unit
+val set_symbol : ?interval:Interval.t -> t -> string -> unit
+(** Give [interval] to change both with one request. *)
+
 val set_interval : t -> Interval.t -> unit
 (** @raise Invalid_argument when no feed is connected. *)
 
@@ -210,12 +212,12 @@ val request : t -> unit
 (** {2 Instrumentation} *)
 
 type stats = {
-  work : Stats.t;  (** main-thread ms per frame *)
-  geom : Stats.t;  (** autoscale, ticks, label layout, LOD *)
-  series : Stats.t;  (** issuing the series draw (CPU side only) *)
-  axes : Stats.t;
-  overlay : Stats.t;
-  interval : Stats.t;  (** ms between consecutive animated frames *)
+  work : Frame_stats.t;  (** main-thread ms per frame *)
+  geom : Frame_stats.t;  (** autoscale, ticks, label layout, LOD *)
+  series : Frame_stats.t;  (** issuing the series draw (CPU side only) *)
+  axes : Frame_stats.t;
+  overlay : Frame_stats.t;
+  interval : Frame_stats.t;  (** ms between consecutive animated frames *)
 }
 
 val set_on_hover : t -> (int -> unit) -> unit

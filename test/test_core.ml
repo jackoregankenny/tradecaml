@@ -892,9 +892,7 @@ let drawings_roundtrip =
       && List.for_all2
            (fun (a : Drawing.t) (b : Drawing.t) ->
              a.kind = b.kind
-             && Float.abs (a.a.time -. b.a.time) < 1e-3 && Float.abs (a.b.time -. b.b.time) < 1e-3
-             && Float.abs (a.a.price -. b.a.price) <= 1e-8 *. Float.max 1. a.a.price
-             && Float.abs (a.b.price -. b.b.price) <= 1e-8 *. Float.max 1. a.b.price)
+             && a.a.time = b.a.time && a.b.time = b.b.time && a.a.price = b.a.price && a.b.price = b.b.price)
            ds back)
 
 let drawing_hits =

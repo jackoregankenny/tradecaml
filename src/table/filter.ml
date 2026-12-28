@@ -18,14 +18,21 @@ let create cols =
   { cols; preds = Array.make n None; needles = Array.make n ""; active = [||];
     text_cols = Array.of_list (List.filter text (List.init n Fun.id)); words = [||]; search_ = "" }
 
-let get t c = t.preds.(c)
+(* The arrays in a predicate are the caller's. Copy them on the way in and out. *)
+let own (p : Schema.pred) =
+  match p with
+  | One_of a -> Schema.One_of (Array.copy a)
+  | Any_of a -> Any_of (Array.copy a)
+  | Eq _ | Lt _ | Gt _ | Between _ | Is _ | Contains _ -> p
+
+let get t c = Option.map own t.preds.(c)
 let search t = t.search_
 
 let set t c p =
   (match p with
   | Some p when not (Schema.pred_fits t.cols.(c) p) -> invalid_arg ("Filter.set: " ^ t.cols.(c).name)
   | _ -> ());
-  t.preds.(c) <- p;
+  t.preds.(c) <- Option.map own p;
   t.needles.(c) <- (match p with Some (Contains s) -> String.lowercase_ascii s | _ -> "");
   t.active <- Array.of_list (List.filter (fun c -> Option.is_some t.preds.(c)) (List.init (Array.length t.cols) Fun.id))
 

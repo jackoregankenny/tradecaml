@@ -240,6 +240,11 @@ let () =
     invalid (fun () -> Interval.resample i (Bars.create ()))) Interval.[ Minutes 0; Hours min_int ];
   List.iter (fun t -> invalid (fun () -> Interval.bar_start Day t)) [nan; infinity; neg_infinity];
   assert (Interval.seconds (Hours max_int) = float_of_int max_int *. 3600.);
+  (* Equal intervals start their bars at the same moments. *)
+  let all = Interval.[ Minutes 60; Minutes 1440; Minutes 10080; Hours 1; Hours 24; Hours 168; Day; Week ] in
+  List.iter (fun a -> List.iter (fun b ->
+    let agree = List.for_all (fun t -> Interval.bar_start a t = Interval.bar_start b t) [0.; 1e5; 3e5; 1e9] in
+    assert (Interval.equal a b = agree)) all) all;
   List.iter (fun time ->
     let start = Interval.bar_start Week time in
     assert (start <= time && time < start +. 604800.);

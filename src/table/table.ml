@@ -1,5 +1,5 @@
 (* The public modules. The rest (Entries, Groups, Aggs, Filter, Order,
-   Value, Exact) are the table's internals. *)
+   Value) are the table's internals. *)
 
 module Source = Source.Checked
 module Schema = Schema

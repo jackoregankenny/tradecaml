@@ -96,3 +96,26 @@ let compact v =
   else if a >= 1e6 then scaled 1e6 "M"
   else if a >= 1e3 then scaled 1e3 "K"
   else fixed (if a >= 100. || Float.round a = a then 0 else 2) v
+
+(* ---- Text that reads back exactly ---- *)
+
+(* Hex digits of a non-negative integral float. Floats, not ints, because
+   js_of_ocaml ints are 32 bits and a mantissa is 53. *)
+let rec hex_digits m =
+  if m = 0. then ""
+  else
+    let d = Float.rem m 16. in
+    hex_digits ((m -. d) /. 16.) ^ String.make 1 "0123456789abcdef".[Float.to_int d]
+
+let hex_literal v =
+  let m, e = Float.frexp (Float.abs v) in
+  (if v < 0. then "-0x" else "0x") ^ hex_digits (Float.ldexp m 53) ^ "p" ^ string_of_int (e - 53)
+
+let exact v =
+  let rec shortest d =
+    if d > 9 then hex_literal v
+    else
+      let s = fixed d v in
+      if Float.equal (float_of_string s) v then s else shortest (d + 1)
+  in
+  if Float.is_nan v then "nan" else if v = 0. && Float.sign_bit v then "-0" else shortest 0

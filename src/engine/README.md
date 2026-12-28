@@ -37,7 +37,7 @@ assert (first = 0 && last = 500)
 | [`Drawing`](drawing.mli) | Trend lines, boxes and Fibonacci levels: where they are, what you clicked, saving them |
 | [`Track`](track.mli) | Your own points on the chart, such as your trades, your position or your profit |
 | [`Feed`](feed.mli) | Loading older bars as you scroll back, live trades, changing symbol |
-| [`Theme`](theme.ml), [`Stats`](stats.mli) | Colours, and how long frames take |
+| [`Theme`](theme.ml), [`Frame_stats`](frame_stats.mli) | Colours, and how long frames take |
 
 The parts that run for every price or every frame are checked by the compiler never to make
 garbage, so there are no pauses to clean it up.

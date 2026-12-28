@@ -124,8 +124,9 @@ newest bars, 2,000 unless you say otherwise. Call `Feed.backfill` whenever the v
 It asks for older bars when you’re within one screen of the left edge and keeps the same
 bars in view. The web chart makes both calls for you.
 
-It ignores late replies after a change of symbol or interval. Once there’s at least one bar,
-live trades update the current bar or start a later one. Trades from earlier bars are ignored.
+It ignores late replies after a change of symbol or interval. Live
+trades update the current bar or start a later one, and the first trade in a new listing
+starts its first bar. Trades from earlier bars are ignored.
 
 Loading older bars updates indicators and the stored groups of candles. Drawings stay
 with their times. For repeatable made-up prices use `Feed.synthetic` with `Feed.samples`
