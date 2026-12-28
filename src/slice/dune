@@ -1,0 +1,7 @@
+; Linked histograms of trades: select on one chart and the rest follow, with
+; a check on how often luck looks as good.
+(library
+ (name slice)
+ (public_name tradecaml.slice)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
+ (libraries colstore scale))

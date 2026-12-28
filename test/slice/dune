@@ -1,0 +1,29 @@
+(executable
+ (name test_slice)
+ (modules test_slice naive_charts naive_luck)
+ (modes exe byte js)
+ (flags (:standard -open Colstore))
+ (libraries slice colstore))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:test_slice.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:test_slice.bc.js})))
+
+(executable
+ (name test_luck)
+ (modes exe byte js)
+ (modules test_luck)
+ (ocamlopt_flags (:standard -O3))
+ (libraries slice stdlib_upstream_compatible unix))
+
+(rule
+ (alias runtest)
+ (action (run %{exe:test_luck.exe})))
+
+(rule
+ (alias js)
+ (action (run node %{dep:test_luck.bc.js} --smoke)))

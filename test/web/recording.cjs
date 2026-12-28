@@ -99,6 +99,215 @@ if (process.argv[2]) {
     console.log("hindsight: a map with no offers shows its bids, an empty one takes input");
     return;
   }
+  if (process.argv[3] === "slice_view") {
+    let capture, outlines = 0;
+    Element.prototype.setPointerCapture = function (id) { capture = id };
+    Recording.prototype.stroke = function () { if (this.path) outlines++ };
+    Recording.prototype.beginPath = function () { this.path = null };
+    require("./slice_js.bc.js");
+    assert.equal(document.body.children.length, 2);
+    const [stock, side] = document.body.children;
+    stock.clientHeight = side.clientHeight = 210; stock.resize(); side.resize();
+    const [canvas, header, status] = stock.children;
+    const [title, range, clear] = header.children;
+    const ctx = canvas.ctx, other = side.children[0].ctx;
+    assert.equal(stock.tabIndex, 0);
+    assert.equal(title.textContent, "Stock");
+    assert.equal(status.attrs.role, "status");
+    assert(clear.hidden);
+    frame(0);
+    assert(!next);
+    assert(ctx.texts().includes("E"));
+    ctx.reset();
+    populate();
+    frame(1);
+    assert(!next);
+    assert(ctx.texts().includes("11.00"));
+    assert.equal(outlines, 0);
+    // At 350 CSS px the five bars span [49, 340).
+    const point = clientX => ({clientX, clientY:60});
+    stock.fire("pointerenter");
+    stock.fire("pointermove", point(80));
+    frame(2);
+    assert.match(ctx.texts().join(" "), /A · 2 trades Average 10.00 ± 1.00 · Total 20.00/);
+    stock.fire("pointermove", point(81));
+    assert(!next);
+    stock.fire("pointerdown", point(130));
+    assert.equal(capture, 1);
+    stock.fire("pointerdown", {...point(280), pointerId:2});
+    stock.fire("pointermove", {...point(330), pointerId:2});
+    stock.fire("pointerup", {...point(330), pointerId:2});
+    other.reset();
+    stock.fire("pointermove", point(200));
+    frame(3);
+    assert.equal(range.textContent, "B to C");
+    assert.equal(kept, 4);
+    assert.equal(updates, 1);
+    assert(!clear.hidden && outlines > 0);
+    assert(other.texts().includes("5.97"), "scale shrank during drag");
+    other.reset();
+    stock.fire("pointerup", point(200));
+    stock.fire("click", point(200));
+    frame(4);
+    assert.equal(updates, 1);
+    assert.equal(status.textContent, "Selected B to C");
+    assert(other.texts().includes("3.00"), "scale did not shrink");
+    function drag(x, to) {
+      stock.fire("pointerdown", point(x));
+      stock.fire("pointermove", point(to));
+      stock.fire("pointerup", point(to));
+      stock.fire("click", point(to));
+      frame(5);
+      assert(!next);
+      return range.textContent;
+    }
+    assert.equal(drag(224, 250), "B to D");
+    assert.equal(drag(107, 78), "A to D");
+    assert.equal(drag(135, 250), "B to E");
+    assert.equal(drag(135, 135), "B");
+    assert.equal(kept, 2);
+    stock.fire("dblclick", point(135));
+    frame(6);
+    assert(clear.hidden && kept === 8);
+    stock.fire("pointerleave");
+    stock.focus();
+    stock.key("ArrowRight"); stock.key("Enter");
+    frame(7);
+    assert.match(status.textContent, /B · 2 trades.*Selected B\. 2 trades kept/);
+    stock.key("ArrowRight", {shiftKey:true});
+    frame(8);
+    assert.equal(range.textContent, "B to C");
+    stock.key("Escape"); frame(9);
+    assert.match(status.textContent, /No selection.*8 trades kept/);
+    stock.key("ArrowRight"); stock.key("ArrowRight"); stock.key("Enter");
+    frame(10);
+    assert.equal(kept, 0);
+    assert.match(status.textContent, /E · 0 trades/);
+    // A key carries on from what the program selected, not from the last key.
+    stock.key("Escape"); stock.key("ArrowLeft"); stock.key("ArrowLeft"); stock.key("ArrowLeft"); stock.key("Enter");
+    frame(10); assert.equal(range.textContent, "B");
+    choose(); frame(10); assert.equal(range.textContent, "C to D");
+    stock.key("ArrowRight", {shiftKey:true}); frame(10); assert.equal(range.textContent, "C to E");
+    stock.key("Enter"); choose(); stock.key("ArrowLeft"); stock.key("ArrowLeft", {shiftKey:true}); frame(10);
+    assert.equal(range.textContent, "C to D");
+    // A chart resized in the middle of a drag keeps the bar it started from.
+    stock.key("Escape"); stock.fire("pointerdown", point(130)); stock.fire("pointermove", point(140));
+    stock.clientWidth = 650; stock.resize(); stock.fire("pointermove", point(320)); frame(10);
+    assert.equal(range.textContent, "B to C");
+    devicePixelRatio = 1; stock.resize(); stock.fire("pointermove", point(321)); frame(10);
+    assert.equal(range.textContent, "B to C");
+    stock.fire("pointerup", point(321)); stock.fire("click", point(321));
+    // Narrow charts put the total on a line of its own, inside the picture.
+    stock.clientWidth = 175; stock.resize(); ctx.reset();
+    stock.fire("pointermove", point(160)); stock.fire("pointermove", point(50)); frame(10);
+    assert(ctx.texts().includes("Average 10.00 ± 1.00") && ctx.texts().includes("Total 20.00"));
+    devicePixelRatio = 2; stock.clientWidth = 350; stock.resize();
+    clear.fire("click", {stopPropagation() {}});
+    frame(11);
+    assert(clear.hidden && kept === 8);
+    const bg = ctx.calls[0].at(-1);
+    ctx.reset();
+    light(); total(); frame(12);
+    assert.notEqual(ctx.calls[0].at(-1), bg);
+    assert(ctx.texts().includes("22.00"));
+    devicePixelRatio = 1.25;
+    stock.clientWidth = 390; stock.resize(); frame(13);
+    assert.equal(canvas.width, 488);
+    assert(!next);
+    ctx.reset(); other.reset();
+    stock.resize(); destroy(); frame(14);
+    assert.equal(document.body.children.length, 0);
+    assert.equal(observers, 0);
+    assert(!next && !ctx.calls.length && !other.calls.length && !stock.onpointerdown && !clear.onclick);
+    console.log("slice: linked selections, input, scales, idle frames and teardown passed");
+    return;
+  }
+  if (process.argv[3] === "slice") {
+    const html = require("node:fs").readFileSync("../../demo/slice.html", "utf8");
+    assert.match(html, /defer src="slice\.bc\.js"/);
+    document.getElementById = id => {
+      assert(html.includes('id="' + id + '"'), "missing #" + id);
+      return nodes[id] ??= new Element("div");
+    };
+    // Exercise idle callbacks and the animation-frame fallback. Give
+    // each panel the available width at 390px or 1440px respectively.
+    let idle, frames = 0;
+    if (theme === "light") globalThis.requestIdleCallback = f => { assert(!idle); idle = f };
+    function finish() {
+      const initial = frames;
+      while ((next || idle) && frames - initial < 3000) {
+        frames++;
+        if (next) frame(frames * 16);
+        if (idle) { const f = idle; idle = null; f({timeRemaining: () => 20}) }
+      }
+      assert(!next && !idle, "still drawing or counting");
+      return frames - initial;
+    }
+    const start = performance.now();
+    require("../../demo/slice.bc.js");
+    const plots = ["queue", "spread", "time", "move", "wait", "held"];
+    for (const id of plots) {
+      const root = nodes[id].children[0];
+      root.clientWidth = theme === "light" ? 372 : 460;
+      root.clientHeight = 215;
+      root.resize();
+    }
+    frame(++frames * 16);
+    const first = nodes.all.textContent;
+    finish();
+    console.log("slice:", theme, "loaded", nodes.all.textContent, "trades in",
+                Math.round(performance.now() - start), "ms across", frames, "frames in Node");
+    assert.equal(document.documentElement.dataset.theme, theme);
+    assert.equal(observers, 6);
+    assert.notEqual(first, nodes.all.textContent);
+    assert.equal(nodes.all.textContent, "60,605");
+    assert.equal(nodes.average.textContent, "+0.03");
+    assert.equal(nodes.scramble.disabled, false);
+    for (const id of plots) {
+      const ctx = nodes[id].children[0].children[0].ctx;
+      const lastDraw = ctx.calls.findLastIndex(c => c[0] === "rect" && c[1] === 0 && c[2] === 0);
+      const labels = ctx.calls.slice(lastDraw).filter(c => c[0] === "text" && c[3] === 406);
+      assert(labels.length >= 2);
+      let end = 0;
+      for (const [, label, x] of labels) {
+        assert(x >= end, "labels overlap in " + id);
+        end = x + ctx.measureText(label).width;
+      }
+    }
+    nodes.thin.fire("click");
+    assert.equal(nodes.kept.textContent, "12,173");
+    assert.equal(nodes.average.textContent, "-2.27");
+    assert.match(nodes.luck.textContent, /counting/);
+    const began = performance.now();
+    const turns = finish();
+    console.log("slice:", theme, "199 rounds in", Math.round(performance.now() - began), "ms across", turns, "frames");
+    assert.match(nodes.luck.textContent, /^Never in 199 tries$/);
+    nodes.narrow.fire("click");
+    finish();
+    assert.equal(nodes.average.textContent, "-0.14");
+    nodes.reset.fire("click");
+    finish();
+    assert.equal(nodes.kept.textContent, nodes.all.textContent);
+    nodes.scramble.fire("click");
+    finish();
+    assert.equal(observers, 6);
+    assert.equal(nodes.challenge.hidden, false);
+    assert.equal(nodes.average.textContent, "+0.03");
+    nodes.late.fire("click");
+    finish();
+    assert.equal(nodes.average.textContent, "-0.06");
+    assert.match(nodes.luck.textContent, /every time|1 time in [12]$/);
+    nodes.scramble.fire("click");
+    finish();
+    assert.equal(nodes.challenge.hidden, true);
+    assert.equal(observers, 6);
+    nodes.thin.fire("click");
+    assert.equal(nodes.average.textContent, "-2.27");
+    nodes.reset.fire("click");
+    finish();
+    assert.match(nodes.luck.textContent, /Pick/);
+    return;
+  }
   if (process.argv[3] === "blind") {
     const html = require("node:fs").readFileSync("../../demo/blind.html", "utf8");
     assert.match(html, /defer src="blind\.bc\.js"/);
