@@ -4,7 +4,8 @@ open Md
    both partial ends. Physical group numbers survive prepends. A slot
    belongs to [key] and covers prices [0, rows); [left] identifies a
    partial group whose oldest bars may have expired. Missing slots read
-   as a shared blank column. A write invalidates only its ancestors. *)
+   as a shared blank column, and a column shares its bytes until it holds
+   an order. A write invalidates only its ancestors. *)
 let cap = 50_000
 
 type slot = {
@@ -12,7 +13,7 @@ type slot = {
   mutable left : int;
   mutable version : int;
   mutable bright : int;  (* -1 until asked for *)
-  data : Bytes.t;
+  mutable data : Bytes.t;
 }
 
 type t = {
@@ -51,14 +52,22 @@ let entries t k =
   if k < 0 || k >= Array.length t.levels then invalid_arg "Book: invalid level";
   (left t asr k, (right t asr k) + 1)
 
-(* The only allocations are growing a level directory or adding a column
-   to its ring for the first time. Expired slots reuse their buffers. *)
+let visible t ~k ~x0 ~x1 =
+  let lo = Float.max (float_of_int (first t)) (Float.floor (x0 -. 0.5) +. 1.) in
+  let hi = Float.min (float_of_int (length t - 1)) (Float.ceil (x1 +. 0.5) -. 1.) in
+  if lo > hi then 0, -1 else (int_of_float lo + origin t) asr k, (int_of_float hi + origin t) asr k
+
+(* The only allocations are growing a level directory, adding a slot to its
+   ring and giving it bytes, each once. Expired slots reuse their buffers. *)
 let[@zero_alloc assume] [@inline never] grow t k j =
   if Array.length t.levels.(k) = 0 then t.levels.(k) <- Array.make ((cap lsr k) + 2) Null;
   let a = t.levels.(k) in
-  let s = { t.blank with data = Bytes.copy t.blank.data } in
+  let s = { t.blank with key = min_int } in
   a.(index a j) <- This s;
   s
+
+let[@inline] empty t s = s.data == t.blank.data
+let[@zero_alloc assume] [@inline never] own t s = s.data <- Bytes.make t.rows '\000'
 
 let[@inline] lookup t k j =
   let a = t.levels.(k) in
@@ -69,7 +78,7 @@ let[@zero_alloc] writable t k j =
   if s.key <> j then begin
     s.key <- j;
     s.bright <- -1;
-    if k = 0 then Bytes.fill s.data 0 t.rows '\000'
+    if k = 0 && not (empty t s) then Bytes.fill s.data 0 t.rows '\000'
   end;
   s
 
@@ -93,6 +102,7 @@ let[@inline always] snapshot t i source lots =
     if live then t.latest.(r) <- n;
     let b = encode (abs n) in
     if b > Char.code (Bytes.get s.data r) then begin
+      if empty t s then own t s;
       Bytes.set s.data r (Char.chr b);
       changed := true
     end
@@ -150,10 +160,14 @@ let rec read t k j =
         let s = writable t k j in
         touch t s;
         s.left <- lo;
-        for r = 0 to t.rows - 1 do
-          let x = Bytes.get a.data r and y = Bytes.get b.data r in
-          Bytes.set s.data r (if Char.code x >= Char.code y then x else y)
-        done;
+        if not (empty t a && empty t b) then begin
+          if empty t s then own t s;
+          for r = 0 to t.rows - 1 do
+            let x = Bytes.get a.data r and y = Bytes.get b.data r in
+            Bytes.set s.data r (if Char.code x >= Char.code y then x else y)
+          done
+        end
+        else if not (empty t s) then Bytes.fill s.data 0 t.rows '\000';
         s
 
 let prepare t k =
@@ -180,7 +194,8 @@ let largest counts n =
 (* Real books hold a few huge orders far from the price. Scaled to the
    largest, everything else goes dark. Twelve steps are three doublings. *)
 let bright t (s : slot) =
-  if s.bright < 0 then begin
+  if empty t s then s.bright <- 0
+  else if s.bright < 0 then begin
     Array.fill t.counts 0 256 0;
     for r = 0 to t.rows - 1 do
       let b = Char.code (Bytes.get s.data r) in

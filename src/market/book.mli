@@ -47,12 +47,19 @@ val entries : t -> int -> int * int
 (** Group numbers [\[a,b)] at level [k], O(1). Bar [i] belongs to group
     [(i + origin) asr k]. Invalid_argument unless [0 <= k < Sys.int_size - 1]. *)
 
+val visible : t -> k:int -> x0:float -> x1:float -> int * int
+(** The first and last groups with a retained bar strictly inside [x0..x1],
+    where bar [i] covers [i ± 0.5]. [(0, -1)] if there are none. O(1). *)
+
 val prepare : t -> int -> unit
-(** Warm all columns at a level. Reads also build missing groups on demand. *)
+(** Build every missing group at a level, each in O(rows) after the two
+    under it. Reads also build what they need. A group takes [rows] bytes
+    once any of its bars has had orders. *)
 
 val column : t -> k:int -> j:int -> Bytes.t
 val version : t -> k:int -> j:int -> int
-(** Borrow the [rows] bytes of group [j] until the next mutation, or
+(** Each row of group [j] holds the largest byte its bars had there.
+    Borrow the [rows] bytes, for reading only, until the next mutation, or
     read its change counter (may wrap). Invalid_argument outside [entries].
     O(1) cached, plus O(rows) per missing group down to the bars. *)
 

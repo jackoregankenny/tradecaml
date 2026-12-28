@@ -507,27 +507,28 @@ let heat_upload t book ~k ~j0 ~j1 =
     end
   done
 
-(* Shaders.heat's uniform block, field by field. *)
-let heat_uniforms u f book (v : View.t) (plot : View.rect) ~k ~log ~stops ~bright =
+(* Shaders.heat's uniform block, field by field. Shaders have 24-bit floats,
+   too coarse for bar or row numbers in the millions. So bars count from the
+   first group on screen, and rows are measured from the plot's top edge. *)
+let heat_uniforms u f book (v : View.t) (plot : View.rect) ~k ~j0 ~log ~stops ~bright =
   let set n x = fset u n x and int n x = fset u n (float_of_int x) in
-  set 0 f.w; set 1 f.h; set 2 v.x0; set 3 (plot.width /. (v.x1 -. v.x0));
+  let bar0 = (j0 lsl k) - Book.origin book and tick = Book.tick book in
+  let high = (if log then exp v.y1 else v.y1) /. tick and px = (v.y1 -. v.y0) /. plot.height in
+  set 0 f.w; set 1 f.h; set 2 (v.x0 -. float_of_int bar0); set 3 (plot.width /. (v.x1 -. v.x0));
   set 4 plot.left; set 5 plot.top; set 6 (plot.left +. plot.width); set 7 (plot.top +. plot.height);
-  set 8 v.y1; set 9 (plot.height /. (v.y1 -. v.y0)); int 10 (Book.length book);
-  int 11 (Book.origin book); int 12 (1 lsl k); int 13 (Book.first book);
-  set 14 (Book.tick book); int 15 (Book.row0 book); int 16 (Book.rows book);
-  set 17 (if log then 1. else 0.); int 18 heat_slots; int 19 bright;
+  set 8 (high -. float_of_int (Book.row0 book)); set 9 (if log then px else px /. tick);
+  int 10 (Book.length book - bar0); int 11 (pmod j0 heat_slots); int 12 (1 lsl k);
+  int 13 (Book.first book - bar0); set 14 high; int 15 (Book.rows book);
+  set 16 (if log then 1. else 0.); int 17 heat_slots; int 18 bright;
   Array.iteri (fun m c -> set_color u (20 + (4 * m)) c) stops
 
 let heatmap t book (v : View.t) (plot : View.rect) ~k ~log ~stops =
   let f = t.f in
-  let n = Book.length book and org = Book.origin book in
-  let i0 = Int.max (Book.first book) (int_of_float (Float.floor v.x0)) in
-  let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
-  if n > Book.first book && Book.rows book > 0 && i0 <= i1 then begin
-    let j0 = (i0 + org) asr k and j1 = (i1 + org) asr k in
+  let j0, j1 = Book.visible book ~k ~x0:v.x0 ~x1:v.x1 in
+  if j0 <= j1 then begin
     let bright = Book.brightest book ~k ~j0 ~j1 in
     heat_upload t book ~k ~j0 ~j1;
-    heat_uniforms t.heat.huni f book v plot ~k ~log ~stops ~bright;
+    heat_uniforms t.heat.huni f book v plot ~k ~j0 ~log ~stops ~bright;
     ignore (Jsx.call t.d.queue "writeBuffer" [| t.heat.hbuf; i 0; t.heat.huni |]);
     if scissor f plot then begin
       use f t.heat.hbind t.d.heat_pipe;

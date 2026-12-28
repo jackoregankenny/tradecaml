@@ -126,10 +126,15 @@ candles.tick(price, volume, "buy");
 candles.recordDepth(0.25, 19800, [12, 4, 0, -6]);
 ```
 
-Each JavaScript snapshot replaces the whole book for the current bar. Here there
-are bids for 12 lots at 4,950 and 4 at 4,950.25, then an empty price and an offer
-of 6 at 4,950.75. Keep the same tick, first price in ticks and number of rows
-(1 to 8,192). Use whole lots up to 2,147,483,647 per price.
+Each JavaScript snapshot lists every price in the book. Here there are bids for 12
+lots at 4,950 and 4 at 4,950.25, then an empty price and an offer of 6 at 4,950.75.
+The bars beside the price axis always show the last snapshot. The shaded column keeps
+the most seen at each price since its bar began. Keep the same tick, first price in
+ticks and number of rows (1 to 8,192). Use whole lots up to 2,147,483,647 per price.
+
+Many exchanges send numbers as text, like `"0.35"`. Turn them into numbers first, with
+`Number(...)`. The chart refuses text, because JavaScript would join two sizes, `"2"`
+and `"3"`, into `"23"`. When it refuses something, nothing changes.
 
 The 0.25 after the trades is the footprint’s tick, the price step each row covers. Give
 your market’s own to see every price. If you leave it out, the chart picks a step from

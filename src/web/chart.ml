@@ -1788,10 +1788,9 @@ let append_bar t ~time ~open_ ~high ~low ~close ~volume =
 
 (* Venues can report a trade a moment late. It counts from the last one's time. *)
 let[@zero_alloc] on_trade t ~side ~time ~price ~volume =
-  let b = source_bars t and n = Trades.length t.trades in
+  let n = Trades.length t.trades in
   let time = if n = 0 then time else Float.max time (Trades.time t.trades (n - 1)) in
-  if n = 0 then Footprint.record t.footprint b t.trades;
-  Footprint.check_trade t.footprint b ~price ~size:volume;
+  Footprint.check_trade t.footprint ~price ~size:volume;
   Trades.append t.trades ~time ~price ~size:volume ~side
 
 let tick ?(side = Trades.Unknown) t ~price ~volume =

@@ -140,9 +140,7 @@ let heatmap c ~image book (v : Tradecaml.View.t) (pr : Tradecaml.View.rect) ~k ~
   let n = Book.length book and rows = Book.rows book in
   if n > Book.first book && rows > 0 then begin
     let org = Book.origin book and tick = Book.tick book and r0 = Book.row0 book in
-    let a, b = Book.entries book k in
-    let j0 = Int.max a ((Int.max (Book.first book) (int_of_float (Float.floor v.x0)) + org) asr k) in
-    let j1 = Int.min (b - 1) ((Int.min (n - 1) (int_of_float (Float.ceil v.x1)) + org) asr k) in
+    let j0, j1 = Book.visible book ~k ~x0:v.x0 ~x1:v.x1 in
     let price y = if log then exp y else y in
     let ra = Int.max 0 (int_of_float (Float.floor (price v.y0 /. tick)) - r0) in
     let rb = Int.min (rows - 1) (int_of_float (Float.floor (price v.y1 /. tick)) - r0) in
@@ -151,8 +149,12 @@ let heatmap c ~image book (v : Tradecaml.View.t) (pr : Tradecaml.View.rect) ~k ~
         (heat_lut stops (Book.brightest book ~k ~j0 ~j1));
       let sx = pr.width /. (v.x1 -. v.x0) and g = float_of_int (1 lsl k) in
       let py p = pr.top +. ((v.y1 -. (if log then Tradecaml.View.log_y p else p)) *. (pr.height /. (v.y1 -. v.y0))) in
-      blit c image ~clip:pr
-        ~x:(pr.left +. (((float_of_int j0 *. g) -. float_of_int org -. 0.5 -. v.x0) *. sx))
+      let px i = pr.left +. ((float_of_int i -. 0.5 -. v.x0) *. sx) in
+      (* The end groups may reach past the bars we have. *)
+      let left = Float.max pr.left (px (Book.first book)) in
+      let right = Float.min (pr.left +. pr.width) (px n) in
+      blit c image ~clip:{ pr with left; width = right -. left }
+        ~x:(px ((j0 lsl k) - org))
         ~w:(float_of_int (j1 - j0 + 1) *. g *. sx)
         ~top:(py (float_of_int (r0 + rb + 1) *. tick)) ~bottom:(py (float_of_int (r0 + ra) *. tick))
     end

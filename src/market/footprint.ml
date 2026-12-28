@@ -1,27 +1,32 @@
 open Md
 
-(* Cells are indexed from the first traded bar. Each holds two buffers
-   covering the same rows and the signed, one-based indices of its two
-   largest prints (positive for a buy). Zero means no print. *)
+(* Bars are counted by physical position, [i + Bars.origin], so older ones
+   can load without moving anything. [cells] starts at the first traded bar.
+   A cell's buffers hold rows of 2^[shift] ticks from row [base], and cover
+   ticks [lo..hi]. The shift grows when a bar would pass [cap] rows. Its two
+   largest prints have negative sizes for sells, zero for none. *)
 type cell = {
+  mutable shift : int;
   mutable base : int;
   mutable lo : int;
   mutable hi : int;
   mutable sells : Float.Array.t;
   mutable buys : Float.Array.t;
-  mutable first : int;
-  mutable second : int;
+  mutable price0 : float#;
+  mutable size0 : float#;
+  mutable price1 : float#;
+  mutable size1 : float#;
 }
 
 type t = {
   given : bool;  (* the caller chose the tick *)
   mutable owner : Bars.t or_null;
   mutable tape : Trades.t;
-  mutable org : int;
-  mutable origin : int;
-  mutable seen : int;
-  mutable bar : int;
-  mutable bars : int;
+  mutable origin : int;  (* the tape's *)
+  mutable seen : int;  (* its trades counted *)
+  mutable left : int;  (* the bars counted, by position: [left, right) *)
+  mutable right : int;
+  mutable bar : int;  (* the last trade's *)
   mutable up : bool;
   mutable start : int;
   mutable cells : cell or_null array;
@@ -33,11 +38,16 @@ type t = {
   mutable tick : float#;
 }
 
+let cap = 65_536
+
+(* Rows stay within ±2^29, so differences fit a browser's int. *)
+let limit = 536_870_912.
+
 let create ?tick () =
   let given = Option.is_some tick and tick = Option.value tick ~default:1. in
   if not (tick > 0. && Float.is_finite tick) then invalid_arg "Footprint.create";
-  { given; owner = Null; tape = Trades.create (); tick = Float_u.of_float tick; org = 0; origin = 0; seen = 0; bar = -1; bars = 0;
-    up = true; start = 0; cells = [||]; recorded = 0; r0 = 0; rows = 0;
+  { given; owner = Null; tape = Trades.create (); tick = Float_u.of_float tick; origin = 0; seen = 0;
+    left = 0; right = 0; bar = 0; up = true; start = 0; cells = [||]; recorded = 0; r0 = 0; rows = 0;
     bid = Grow.floats 0; ask = Grow.floats 0 }
 
 let[@inline] tick t = Float_u.to_float t.tick
@@ -60,17 +70,17 @@ let[@inline] step b =
   let raw = if n = 0 then raw else Float.max raw (Float.abs (Bars.close b (n - 1)) *. 1e-5) in
   if Float.is_finite raw then Ticks.nice_step raw else 1.
 
-let[@inline] row tick x =
-  let q = Float.floor (x /. tick +. 1e-7) in
-  if not (Float.abs q < float_of_int (max_int / 4)) then invalid_arg "Footprint: price outside grid";
-  int_of_float q
+(* 0.29 / 0.01 is just under 29. Forgive such rounding and no more. *)
+let[@inline] row tick price =
+  let q = price /. tick in
+  int_of_float (Float.floor (q +. (Float.abs q *. 1e-12)))
 
-let[@inline] validate tick price size =
-  ignore (row tick price);
+let[@inline always] accept t ~price ~size =
+  if not (Float.is_finite price && ((not t.given) || Float.abs price < limit *. tick t)) then
+    invalid_arg "Footprint: price outside grid";
   if not (Float.is_finite size && size >= 0.) then invalid_arg "Footprint: invalid size"
 
-let[@zero_alloc] check_trade t b ~price ~size =
-  validate (if t.given || (t.owner == This b && t.bars > 0) then tick t else step b) price size
+let[@zero_alloc] check_trade t ~price ~size = accept t ~price ~size
 
 (* Only growth of the directory and the first buffers of a traded bar
    allocate. Grow handles subsequent changes of price range. *)
@@ -80,23 +90,41 @@ let[@zero_alloc assume] [@inline never] new_cell t k r =
     Array.blit t.cells 0 a 0 (Array.length t.cells);
     t.cells <- a
   end;
-  let c = { base = r; lo = r; hi = r; sells = Grow.floats 1; buys = Grow.floats 1; first = 0; second = 0 } in
+  let c = { shift = 0; base = r; lo = r; hi = r; sells = Grow.floats 1; buys = Grow.floats 1;
+            price0 = #0.; size0 = #0.; price1 = #0.; size1 = #0. } in
   t.cells.(k) <- This c;
   t.recorded <- t.recorded + 1;
   c
 
-let[@inline] find t i =
-  let k = i - t.start in
+let[@inline] find t p =
+  let k = p - t.start in
   if k < 0 || k >= Array.length t.cells then Null else t.cells.(k)
+
+(* Join rows in pairs, in place: none moves up, and each lands on a slot
+   already read. *)
+let[@zero_alloc] halve c =
+  let base = c.base asr 1 in
+  for k = 0 to Float.Array.length c.buys - 1 do
+    let j = ((c.base + k) asr 1) - base in
+    let buys = Float.Array.get c.buys k and sells = Float.Array.get c.sells k in
+    Float.Array.set c.buys k 0.;
+    Float.Array.set c.sells k 0.;
+    Float.Array.set c.buys j (Float.Array.get c.buys j +. buys);
+    Float.Array.set c.sells j (Float.Array.get c.sells j +. sells)
+  done;
+  c.base <- base;
+  c.shift <- c.shift + 1
 
 let[@zero_alloc] extend c r =
   c.lo <- Int.min c.lo r;
   c.hi <- Int.max c.hi r;
+  while (c.hi asr c.shift) - (c.lo asr c.shift) >= cap do halve c done;
+  let lo = c.lo asr c.shift and hi = c.hi asr c.shift in
   let n = Float.Array.length c.buys in
-  if r < c.base || r - c.base >= n then begin
-    let span = c.hi - c.lo + 1 in
+  if lo < c.base || hi - c.base >= n then begin
+    let span = hi - lo + 1 in
     let len = Grow.next ~have:n ~need:span in
-    let base = c.lo - ((len - span) / 2) in
+    let base = lo - ((len - span) / 2) in
     let grow a =
       let b = Grow.floats len in
       for i = 0 to n - 1 do
@@ -110,62 +138,86 @@ let[@zero_alloc] extend c r =
     c.base <- base
   end
 
-let[@inline] size tape p = if p = 0 then 0. else Trades.size tape (abs p - 1)
-
-let[@zero_alloc] put t i j =
-  let p = Trades.price t.tape j and v = Trades.size t.tape j in
-  let r = row (tick t) p in
-  if t.recorded = 0 then t.start <- i;
-  let c = match find t i with This c -> c | Null -> new_cell t (i - t.start) r in
+let[@inline always] put t p ~price ~size =
+  let r = row (tick t) price in
+  if t.recorded = 0 then t.start <- p;
+  let c = match find t p with This c -> c | Null -> new_cell t (p - t.start) r in
   extend c r;
-  let a = if t.up then c.buys else c.sells and k = r - c.base in
-  Float.Array.set a k (Float.Array.get a k +. v);
-  let print = if t.up then j + 1 else -(j + 1) in
-  if v > size t.tape c.first then (c.second <- c.first; c.first <- print)
-  else if v > size t.tape c.second then c.second <- print
+  let a = if t.up then c.buys else c.sells and k = (r asr c.shift) - c.base in
+  Float.Array.set a k (Float.Array.get a k +. size);
+  let signed = Float_u.of_float (if t.up then size else -.size) in
+  if size > Float.abs (Float_u.to_float c.size0) then begin
+    c.price1 <- c.price0;
+    c.size1 <- c.size0;
+    c.price0 <- Float_u.of_float price;
+    c.size0 <- signed
+  end
+  else if size > Float.abs (Float_u.to_float c.size1) then begin
+    c.price1 <- Float_u.of_float price;
+    c.size1 <- signed
+  end
+
+(* Can the bars added since the last call change where a counted trade went?
+   A new boundary may split the open last bar, and an older bar may take
+   trades that came before the first. *)
+let[@inline] rebinned t b ~left ~right =
+  t.seen > 0
+  && ((right > t.right && Trades.time t.tape (t.seen - 1) >= Bars.time b (t.right - left))
+     || (left < t.left && Trades.time t.tape 0 < Bars.time b (t.left - left)))
 
 let[@zero_alloc] record t b tape =
   let n = Bars.length b and m = Trades.length tape in
-  let fresh = t.owner != This b || (t.bars = 0 && n > 0) in
-  (* An appended boundary can split the old open-ended bar. A prepend
-     can change even the first unknown side, so replay in time order. *)
-  let replay = fresh || t.tape != tape || t.org <> Bars.origin b || t.origin <> Trades.origin tape
-    || (n > t.bars && t.seen > 0 && Trades.time tape (t.seen - 1) >= Bars.time b t.bars) in
-  let tick = if fresh && not t.given then step b else tick t and from = if replay then 0 else t.seen in
+  let left = Bars.origin b in
+  let right = left + n in
+  let fresh = t.owner != This b || (t.right = t.left && n > 0) in
+  let replay = fresh || t.tape != tape || t.origin <> Trades.origin tape || rebinned t b ~left ~right in
+  let from = if replay then 0 else t.seen in
+  (* Times never go backwards, so the ends vouch for the rest. *)
+  if from < m && not (Float.is_finite (Trades.time tape from) && Float.is_finite (Trades.time tape (m - 1)))
+  then invalid_arg "Footprint: invalid time";
+  let top = ref 0. in
   for j = from to m - 1 do
-    validate tick (Trades.price tape j) (Trades.size tape j)
+    let price = Trades.price tape j in
+    accept t ~price ~size:(Trades.size tape j);
+    top := Float.max !top (Float.abs price)
   done;
+  (* A price too far out for rows we chose calls for coarser ones. *)
+  let tick = if fresh && not t.given then step b else tick t in
+  let fits = !top < limit *. tick in
+  let tick = if fits then tick else Ticks.nice_step (!top /. (limit /. 2.)) in
+  let replay = replay || not fits in
+  let from = if replay then 0 else from in
   if replay then begin
     t.cells <- [||];
     t.recorded <- 0;
     t.up <- true;
     t.owner <- This b;
     t.tape <- tape;
-    t.org <- Bars.origin b;
     t.origin <- Trades.origin tape;
     t.tick <- Float_u.of_float tick
   end;
   t.seen <- m;
-  t.bars <- n;
-  let i = ref (if from = 0 then n - 1 else t.bar) in
+  t.left <- left;
+  t.right <- right;
+  let i = ref (if from = 0 then n - 1 else t.bar - left) in
   for j = from to m - 1 do
-    let time = Trades.time tape j in
+    let time = Trades.time tape j and price = Trades.price tape j and size = Trades.size tape j in
     if !i >= 0 && Bars.time b !i > time then i := Bars.index_at_or_after b time - 1;
     while !i + 1 < n && Bars.time b (!i + 1) <= time do incr i done;
     t.up <- (match Trades.side tape j with
       | Buy -> true | Sell -> false
       | Unknown ->
-          let p = Trades.price tape j and prev = if j = 0 then nan else Trades.price tape (j - 1) in
-          if p > prev then true else if p < prev then false else t.up);
-    if !i >= 0 && Trades.size tape j > 0. then put t !i j
+          let prev = if j = 0 then nan else Trades.price tape (j - 1) in
+          if price > prev then true else if price < prev then false else t.up);
+    if !i >= 0 && size > 0. then put t (!i + left) ~price ~size
   done;
-  t.bar <- !i
+  t.bar <- !i + left
 
 let cell t b i =
   if i < 0 || i >= Bars.length b then invalid_arg "Footprint: invalid bar";
-  if t.owner != This b then Null else find t (i + Bars.origin b - t.org)
+  if t.owner != This b then Null else find t (i + Bars.origin b)
 
-let has_trades t b i = match cell t b i with Null -> false | This _ -> true
+let span t b i = match cell t b i with Null -> 0 | This c -> c.hi - c.lo + 1
 
 let[@inline] group r m = if r >= 0 then r / m else ((r + 1) / m) - 1
 
@@ -174,26 +226,32 @@ let[@zero_alloc] fill t b i ~merge =
   match cell t b i with
   | Null -> t.rows <- 0; t.r0 <- 0
   | This c ->
-      t.r0 <- group c.lo merge;
-      let n = group c.hi merge - t.r0 + 1 in
+      let r0 = group c.lo merge in
+      let n = group c.hi merge - r0 + 1 in
       if n > Float.Array.length t.bid then begin
-        t.bid <- Grow.floats (2 * n);
-        t.ask <- Grow.floats (2 * n)
+        if n > 1 lsl 24 then invalid_arg "Footprint.fill: too many rows";
+        t.bid <- Grow.floats (n + (n / 2));
+        t.ask <- Grow.floats (n + (n / 2))
       end;
+      t.r0 <- r0;
       t.rows <- n;
       for k = 0 to n - 1 do Float.Array.set t.bid k 0.; Float.Array.set t.ask k 0. done;
-      for r = c.lo to c.hi do
-        let k = group r merge - t.r0 and j = r - c.base in
+      for r = c.lo asr c.shift to c.hi asr c.shift do
+        let k = group (Int.max c.lo (r lsl c.shift)) merge - r0 and j = r - c.base in
         Float.Array.set t.bid k (Float.Array.get t.bid k +. Float.Array.get c.sells j);
         Float.Array.set t.ask k (Float.Array.get t.ask k +. Float.Array.get c.buys j)
       done
 
 let print t i m =
-  if i < 0 || i >= t.bars || m < 0 || m > 1 then invalid_arg "Footprint: invalid print";
-  match find t i with Null -> 0 | This c -> if m = 0 then c.first else c.second
+  if i < 0 || i >= t.right - t.left || m < 0 || m > 1 then invalid_arg "Footprint: invalid print";
+  find t (i + t.left)
 
-let trade_size t i m = size t.tape (print t i m)
-let trade_buy t i m = print t i m > 0
+let[@inline] signed t i m =
+  match print t i m with Null -> 0. | This c -> Float_u.to_float (if m = 0 then c.size0 else c.size1)
+
+let trade_size t i m = Float.abs (signed t i m)
+let trade_buy t i m = signed t i m > 0.
 let trade_price t i m =
-  let p = print t i m in
-  if p = 0 then nan else Trades.price t.tape (abs p - 1)
+  match print t i m with
+  | This c when signed t i m <> 0. -> Float_u.to_float (if m = 0 then c.price0 else c.price1)
+  | _ -> nan

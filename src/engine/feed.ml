@@ -169,20 +169,22 @@ let bar s ~time ~open_ ~high ~low ~close ~volume =
       end
   | Model.Line _ -> ()
 
-(* A trade: into the forming bar, or opening the next one. *)
+(* A trade: into the forming bar, or opening the next one. [on_trade] may
+   load something else, and this trade must not reach its bars. *)
 let trade s ~side ~time ~price ~volume =
   match Model.data s.model with
   | Model.Bars b ->
       let start = Interval.bar_start s.interval time in
       let last = last_time b in
-      if start >= last then s.on_trade ~time ~price ~volume ~side;
-      if start > last then begin
-        Model.append_bar s.model ~time:start ~open_:price ~high:price ~low:price ~close:price ~volume;
-        s.on_event Live
-      end
-      else if start = last then begin
-        Model.tick s.model ~price ~volume;
-        s.on_event Live
+      if start >= last then begin
+        let gen = s.gen in
+        s.on_trade ~time ~price ~volume ~side;
+        if s.gen = gen then begin
+          if start > last then
+            Model.append_bar s.model ~time:start ~open_:price ~high:price ~low:price ~close:price ~volume
+          else Model.tick s.model ~price ~volume;
+          s.on_event Live
+        end
       end
   | Model.Line _ -> ()
 
