@@ -14,6 +14,8 @@ val seconds : t -> float
 val label : t -> string
 val of_label : string -> t option
 val equal : t -> t -> bool
+(** Their bars start at the same moments: [Minutes 60] and [Hours 1] do, [Week] and
+    [Hours 168] don't. *)
 
 val bar_start : t -> float -> float
 (** Start of the bar holding a finite time.

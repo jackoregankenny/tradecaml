@@ -19,7 +19,7 @@ let unescape s =
 (* ---- Writing ---- *)
 
 let pin_word = function Schema.Unpinned -> "-" | Left -> "left" | Right -> "right"
-let nums a = List.map Exact.to_string (Array.to_list a)
+let nums a = List.map Scale.Text.exact (Array.to_list a)
 
 let agg_name = function
   | Schema.Sum -> "sum"
@@ -33,10 +33,10 @@ let agg_name = function
 let agg_words name a = agg_name a :: (match a with Wmean w -> [ name w ] | _ -> [])
 
 let pred_words = function
-  | Schema.Eq x -> [ "eq"; Exact.to_string x ]
-  | Lt x -> [ "lt"; Exact.to_string x ]
-  | Gt x -> [ "gt"; Exact.to_string x ]
-  | Between (x, y) -> [ "between"; Exact.to_string x; Exact.to_string y ]
+  | Schema.Eq x -> [ "eq"; Scale.Text.exact x ]
+  | Lt x -> [ "lt"; Scale.Text.exact x ]
+  | Gt x -> [ "gt"; Scale.Text.exact x ]
+  | Between (x, y) -> [ "between"; Scale.Text.exact x; Scale.Text.exact y ]
   | One_of a -> "oneof" :: nums a
   | Is s -> [ "is"; s ]
   | Any_of a -> "anyof" :: Array.to_list a
@@ -156,4 +156,4 @@ let restore ?layout dt s =
     { filters = Array.init (Array.length cols) (assoc p.filters); search = p.search; sort = List.rev p.sort;
       groups = List.rev p.groups; aggs = Array.init (Array.length cols) (assoc p.aggs) }
 
-let exact = Exact.to_string
+let exact = Scale.Text.exact

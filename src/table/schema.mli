@@ -12,7 +12,7 @@ type field =
 type kind =
   | Text
   | Number of { decimals : int }  (** thousands separators on screen *)
-  | Price of { tick : float }  (** rounded to the tick, with its decimals *)
+  | Price of { tick : float }  (** rounded to the tick, with its decimals, nine at most *)
   | Change of { decimals : int }  (** signed: [+1.25], [-0.50] *)
   | Bar  (** an inline magnitude bar, drawn by the renderer *)
   | Spark  (** a sparkline, drawn by the renderer; the field is its sort value *)

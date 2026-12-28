@@ -14,5 +14,10 @@ val group : string -> string
 val pad2 : int -> string
 val zero_pad : int -> int -> string
 
+val exact : float -> string
+(** The shortest {!fixed} text that [float_of_string] reads back as the same float.
+    If nine decimals aren't enough, a hex literal ([0x…p…]), which always is.
+    [nan], [inf] and [-inf] as such. *)
+
 val compact : float -> string
 (** Short magnitude for volumes: ["950"], ["12.3K"], ["4.56M"], ["1.20B"]. *)

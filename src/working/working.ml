@@ -80,7 +80,7 @@ let[@zero_alloc] sold t = t.sold
    up to 2^31. After more than that [cash] is nan, which fails here. *)
 let[@zero_alloc] cash t =
   let cash = Float_u.to_float t.cash in
-  if Float.(abs cash <= of_int max_int) then int_of_float cash
+  if Float.(cash >= of_int min_int && cash <= of_int max_int) then int_of_float cash
   else invalid_arg "Working.cash: exceeds int range"
 
 let[@zero_alloc] could_buy t = t.bids.exposure
