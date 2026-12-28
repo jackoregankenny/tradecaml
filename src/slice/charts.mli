@@ -1,0 +1,93 @@
+@@ portable
+
+(** Linked charts over one table of trades.
+
+    Every row has an outcome, such as its profit in ticks, and a place in
+    each chart: the bar for its time of day, the bar for the spread it paid.
+    Select a range of bars in some charts, and every other chart shows only
+    the rows inside.
+
+    {[
+      (* Two charts: time of day in 3 bars, and side in 2. *)
+      let t = Charts.create ~bins:[| 3; 2 |] in
+      Charts.add t ~outcome:4. [| 0; 0 |];
+      Charts.add t ~outcome:(-6.) [| 2; 0 |];
+      Charts.add t ~outcome:2. [| 2; 1 |];
+      Charts.select t ~chart:1 ~first:0 ~last:0;
+      let #{ rows; total; _ } = Charts.kept t in
+      assert (rows = 2 && Float_u.to_float total = -2.)
+    ]}
+
+    Outcomes are finite. Sums are exact for whole numbers while they and the
+    sums of their squares stay under 2{^53}, so count money in ticks or
+    cents. *)
+
+type t : mutable_data
+
+val create : bins:int array -> t
+(** [create ~bins] has a chart for each entry, [bins.(c)] bars wide, 1 to
+    255. No rows yet and nothing selected.
+    @raise Invalid_argument for no charts, or a width out of range. *)
+
+val charts : t -> int
+val bins : t -> chart:int -> int
+
+val add : t -> outcome:float -> int array -> unit
+(** [add t ~outcome bars] adds a row in bar [bars.(c)] of chart [c], or [-1]
+    if that is unknown: the row is then left out of that chart, and of the
+    others while that chart has a selection. The array can be used again.
+    Add rows in time order if you use {!Luck}. O(charts) amortised.
+    @raise Invalid_argument, changing nothing, for an outcome that isn't
+    finite, the wrong number of bars or one out of range. *)
+
+val length : t -> int
+(** Rows added. *)
+
+(** {2 Selecting} *)
+
+val select : t -> chart:int -> first:int -> last:int -> unit
+(** Keep only the rows in bars [first] to [last] of this chart, both
+    included. This replaces the chart's last selection and leaves the others
+    alone. Moving a selection in one chart costs O(all bars), however many
+    rows there are, once {!focus} has prepared it.
+    @raise Invalid_argument unless [0 <= first <= last < bins]. *)
+
+val clear : t -> chart:int -> unit
+val first : t -> chart:int -> int
+val last : t -> chart:int -> int
+(** The chart's selection. [-1] and [-1] if it has none. *)
+
+val focus : t -> chart:int -> unit
+(** Get ready for the selection in this chart to move: O(rows * charts),
+    unless it is ready already. {!select} and {!clear} do it for you, so call
+    this when the pointer arrives and the first drag has nothing to wait
+    for. *)
+
+(** {2 Reading} *)
+
+type group = #{ rows : int; total : float#; mean : float#; error : float# }
+(** Some rows: how many, the sum of their outcomes, the average, and the
+    standard error of that average. The average of no rows is NaN, and so is
+    the error of fewer than two. The error treats rows as independent, so it
+    is too small for trades that overlap in time. {!Luck} doesn't. *)
+
+val bar : t -> chart:int -> int -> group
+(** The rows in one bar that are inside every {e other} chart's selection.
+    A chart's own selection doesn't empty its other bars, so you can see
+    where to move it. O(1). *)
+
+val whole : t -> chart:int -> int -> group
+(** Every row in that bar, whatever is selected. O(1). *)
+
+val kept : t -> group
+(** The rows inside every selection. O(1). *)
+
+val all : t -> group
+(** Every row. O(1). *)
+
+(**/**)
+
+(* For [Luck]. Unchecked rows and charts, [missing] for an unknown bar. *)
+val missing : int
+val outcome : t -> int -> float
+val place : t -> chart:int -> int -> int

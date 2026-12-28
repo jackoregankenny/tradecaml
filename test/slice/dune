@@ -1,0 +1,4 @@
+(test
+ (name test_luck)
+ (ocamlopt_flags (:standard -O3))
+ (libraries slice stdlib_upstream_compatible unix))
