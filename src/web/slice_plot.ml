@@ -13,21 +13,29 @@ type t = {
   mutable paint : Paint.t;
   charts : Charts.t;
   chart : int;
-  labels : string array;
+  axis : Slice.Axis.t;
+  marks : (float * string) array;  (* under the chart: how many bars along, and what it says *)
   format : float -> string;
   mutable up : float;  (* how far the bars and their errors reach above zero *)
   mutable down : float;  (* and below it *)
 }
 
+(* Names go under the middle of their bars. Numbers mark the edges. *)
+let marks axis =
+  let n = Slice.Axis.bins axis in
+  let edges = Array.init (n + 1) (fun i -> Float.of_int i, Slice.Axis.edge axis i) in
+  if Array.exists (fun (_, s) -> String.length s > 0) edges then edges
+  else Array.init n (fun i -> Float.of_int i +. 0.5, Slice.Axis.label axis i)
+
 let create surface theme charts chart axis format =
   { surface; ctx = C.get (Surface.layer surface 0); cache = C.measure_cache ();
     paint = Paint.make theme (Surface.dpr surface); charts; chart; format;
-    labels = Array.init (Slice.Axis.bins axis) (Slice.Axis.label axis); up = 0.; down = 0. }
+    axis; marks = marks axis; up = 0.; down = 0. }
 
 let dpr t = Surface.dpr t.surface
 let width t = Surface.px_width t.surface
 let height t = Surface.px_height t.surface
-let bins t = Array.length t.labels
+let bins t = Slice.Axis.bins t.axis
 let left t = Float.min (49. *. dpr t) (width t *. 0.23)
 let step t = Float.max 1. (width t -. left t -. 10. *. dpr t) /. float (bins t)
 let edge t i = left t +. float i *. step t
@@ -48,14 +56,12 @@ let restyle t theme =
   C.clear_measures t.cache
 
 let range t first last =
-  if first < 0 then ""
-  else if first = last then t.labels.(first)
-  else t.labels.(first) ^ " to " ^ t.labels.(last)
+  if first < 0 then "" else Slice.Axis.span t.axis ~first ~last
 
 let describe t i =
   let (#{ rows; mean; error; total } : Charts.group) = bar t i in
   let count = Text.group (string_of_int rows) ^ (if rows = 1 then " row" else " rows") in
-  let name = t.labels.(i) ^ " · " ^ count in
+  let name = Slice.Axis.label t.axis i ^ " · " ^ count in
   if rows = 0 then name, "No trades here"
   else
     let fmt x = t.format (Float_u.to_float x) in
@@ -107,13 +113,14 @@ let axes t =
   end;
   C.text_align c p.left;
   let end_of_last = ref (left t -. 8. *. d) in
-  Array.iteri (fun i s ->
+  Array.iter (fun (along, s) ->
       let w = measure s in
-      let x = Float.max (left t) (Float.min (width t -. w -. 3. *. d) (centre t i -. 0.5 *. w)) in
-      if x >= !end_of_last +. 8. *. d && x +. w <= width t then begin
+      let middle = left t +. (along *. step t) in
+      let x = Float.max (left t) (Float.min (width t -. w -. 3. *. d) (middle -. 0.5 *. w)) in
+      if w > 0. && x >= !end_of_last +. 8. *. d && x +. w <= width t then begin
         C.fill_text c s x (height t -. 12. *. d);
         end_of_last := x +. w
-      end) t.labels
+      end) t.marks
 
 let column t measure count i ~dim ~filtered =
   let c = t.ctx and p = t.paint and group = bar t i in

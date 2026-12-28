@@ -15,8 +15,7 @@ let names n f = Axis.names (Array.init n f)
 let axes = [|
   "time", "Time of day", names 12 (fun i -> Text.pad2 (9 + i / 2) ^ (if i mod 2 = 0 then ":00" else ":30"));
   "spread", "Gap between prices · ticks", names 4 (fun i -> string_of_int (i + 1));
-  "queue", "Queue on our side · % of both",
-    names 10 (fun i -> string_of_int (10 * i) ^ "–" ^ string_of_int (10 * (i + 1)) ^ "%");
+  "queue", "Our side’s share of the queue", Axis.with_unit "%" (Axis.linear ~lo:0. ~hi:100. ~bins:10);
   "move", "Price move in last 5 seconds · ticks", Axis.cuts [| -5.; -3.; -2.; -1.; 0.; 1.; 2.; 3.; 5. |];
   "wait", "Order wait · seconds", names 7 (fun i -> if i = 6 then "6+" else string_of_int i);
   "held", "Lots held before trade", names (2 * limit + 1) (fun i -> string_of_int (i - limit))

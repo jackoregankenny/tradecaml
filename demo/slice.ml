@@ -21,16 +21,18 @@ let theme =
   let name = Jsx.meth params "get" [| Jsx.str "theme" |] in
   if not (Jsx.is_nullish name) && Jsx.to_string name = "light" then Theme.light else Theme.dark
 
-(* Use spare time in a frame on browsers without requestIdleCallback.
-   Only one job may be pending. Each turn reads the current selection. *)
+(* Run [f] when the page has nothing better to do, for as many milliseconds
+   as the browser says it can spare: up to 50 if nobody is touching the page.
+   Without requestIdleCallback, take part of a frame. Only one job may be
+   pending. Each turn reads the current selection. *)
 let idle f =
   if Jsx.is_nullish (Jsx.get Jsx.window "requestIdleCallback") then begin
     let frame = Frame.create () in
-    Frame.set_draw frame (fun _ _ -> f (); false);
+    Frame.set_draw frame (fun _ _ -> f 4.; false);
     Frame.request frame
   end else
     ignore (Jsx.meth Jsx.window "requestIdleCallback"
-              [| Jsx.fn1 (fun _ -> f ()); Jsx.obj [| "timeout", Jsx.int 100 |] |])
+              [| Jsx.fn1 (fun spare -> f (Float.max 4. (Jsx.to_float (Jsx.meth spare "timeRemaining" [||])))); Jsx.obj [| "timeout", Jsx.int 100 |] |])
 
 let rounds = 199
 
@@ -56,13 +58,13 @@ let rec report run =
     show "Still counting…" (string_of_int (Luck.rounds luck) ^ " of 199 rounds done");
     if not run.queued then begin
       run.queued <- true;
-      idle (fun () ->
+      idle (fun spare ->
           run.queued <- false;
           if run.ready then begin
-            let until = Jsx.now () +. 4. in
+            let until = Jsx.now () +. spare in
             if selected charts && (Charts.kept charts).#rows >= 30 then
               while Luck.rounds luck < rounds && Jsx.now () < until do
-                Luck.run luck ~rows:12000
+                Luck.run luck ~rows:4000
               done;
             report run
           end)

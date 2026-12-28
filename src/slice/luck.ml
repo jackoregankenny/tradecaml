@@ -160,6 +160,7 @@ let run t ~rows =
   end
 
 let rounds t = sync t; t.rounds
+let found t round = Float.Array.get t.best round
 
 let score t =
   let #{ rows; total; _ } : Charts.group = Charts.kept t.charts in

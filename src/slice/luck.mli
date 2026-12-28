@@ -54,3 +54,8 @@ val chance : t -> float# [@@zero_alloc]
     yours as one of them: with 199 rounds the smallest answer is 0.005. NaN
     when {!score} is, or before the first round. O(charts + rounds),
     plus O(total bars) on reset. *)
+
+(**/**)
+
+(* For tests. The best score of a finished round, unchecked. *)
+val found : t -> int -> float
