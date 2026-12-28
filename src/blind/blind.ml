@@ -651,6 +651,7 @@ module Live = struct
 
   let start strategy orders ~limit =
     if limit < Working.no_limit then invalid_arg "Blind.Live.start: negative limit";
+    Working.discard orders;
     let past = { Past.orders; times = [||]; seen = [||]; at = -1 } in
     { past; step = steps past ~limit strategy }
 

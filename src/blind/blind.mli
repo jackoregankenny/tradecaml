@@ -233,14 +233,16 @@ module Live : sig
   type ('e : immutable_data) t
 
   val start : ('e : immutable_data). 'e strategy -> Working.t -> limit:int -> 'e t
-  (** Start with the position and orders already in the {!Working.t}. Leave
-      the quoting to this strategy. It is [stateless], so the only way it
-      can send an order is by saying what it wants.
+  (** Start with the position and orders already in the {!Working.t}. From here
+      on only report to it and take its messages: orders you {!Working.place}
+      there yourself are not held to the limit. The strategy is [stateless], so
+      the only way it can send an order is by saying what it wants.
 
-      The position cannot pass [limit] either way, whatever it asks for.
-      Use {!Working.no_limit} for none. If a ladder sets {!Quotes.limit},
-      the tighter one counts. Any orders already sent can still trade, so
-      the starting position and those orders must fit the limit too.
+      The position cannot pass [limit] either way, whatever it asks for, as long
+      as each order's fills are reported before its end. Use {!Working.no_limit}
+      for none. If a ladder sets {!Quotes.limit}, the tighter one counts. Any
+      orders already sent can still trade, so the starting position and those
+      orders must fit the limit too.
       @raise Invalid_argument for any other negative limit. *)
 
   val see : 'e t -> time:int -> 'e -> unit
@@ -430,16 +432,18 @@ val run : ?log:Log.t -> 'e Day.t -> delay:int -> post_only:bool -> 'e strategy -
     lots reach any order on a side, or its messages arrive, about O(log n) for
     each price the side has orders at, plus the number of those orders, of the
     prices where somebody is remembered, and of the prices between an arriving
-    order and the best ones. A ladder adds O(k) to every event for its [k] prices
-    a side, and up to O(k{^2}) when they change.
+    order and the best ones, and for each message, of those behind it about the
+    same order. A ladder adds O(k) to every event for its [k] prices a side, and
+    up to O(k{^2}) when they change.
 
     Clears [log], then adds each trade as it happens, so if the strategy raises
     it holds those until then.
     Beyond what the strategy allocates, a run allocates a fixed amount and
     buffer growth.
     @raise Invalid_argument if [delay < 0], before clearing [log], or if the
-    strategy wants a bid at or above its ask, or if lots, or the cash in the end,
-    don't fit an [int], which in JavaScript is at 2{^31}.
+    strategy wants a bid at or above its ask, or if what it wants on a side and
+    what could already trade there, or the cash in the end, don't fit an [int],
+    which in JavaScript is at 2{^31}.
 
     It can be called from any domain, so to compare many strategies, give
     each core some of them:
