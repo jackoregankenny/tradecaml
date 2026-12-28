@@ -8,14 +8,16 @@ type shape =
   | Cuts of float iarray
   | Names of string iarray
 
-type t = { bins : int; unit : string; shape : shape }
+(* [gap] is the least distance between two edges, to know how many decimals
+   tell them apart. *)
+type t = { bins : int; unit : string; gap : float; shape : shape }
 
 let check_bins bins =
   if bins < 1 || bins > 255 then invalid_arg "Axis: need 1 to 255 bars"
 
-let make bins shape =
+let make ?(gap = Float.infinity) bins shape =
   check_bins bins;
-  { bins; unit = ""; shape }
+  { bins; unit = ""; gap; shape }
 
 let linear ~lo ~hi ~bins =
   check_bins bins;
@@ -31,14 +33,16 @@ let linear ~lo ~hi ~bins =
     else (lo *. ((n -. i) /. n)) +. (hi *. (i /. n))
   in
   let edges = freeze (Array.init (bins - 1) edge) in
-  make bins (Linear { lo; hi; edges })
+  make bins (Linear { lo; hi; edges }) ~gap:((hi /. n) -. (lo /. n))
 
 let cuts edges =
   Array.iteri (fun i edge ->
       if not (Float.is_finite edge && (i = 0 || edges.(i - 1) < edge)) then
         invalid_arg "Axis.cuts: edges must be finite and increasing")
     edges;
-  make (Array.length edges + 1) (Cuts (freeze (Array.copy edges)))
+  let gap = ref Float.infinity in
+  for i = 1 to Array.length edges - 1 do gap := Float.min !gap (edges.(i) -. edges.(i - 1)) done;
+  make (Array.length edges + 1) (Cuts (freeze (Array.copy edges))) ~gap:!gap
 
 let names names = make (Array.length names) (Names (freeze (Array.copy names)))
 let with_unit unit t = { t with unit }
@@ -90,15 +94,19 @@ let high t i =
   | Cuts edges -> if i = t.bins - 1 then Float.infinity else get edges i
   | Names _ -> Float.of_int (i + 1)
 
-(* The fewest decimals that still tell [v] apart, to nine figures or so. *)
-let number v =
-  let rec go decimals =
-    let scale = 10. ** Float.of_int decimals in
-    if decimals = 6 || Float.abs ((Float.round (v *. scale) /. scale) -. v) <= 1e-9 *. Float.abs v then
-      Scale.Text.fixed decimals v
-    else go (decimals + 1)
+(* The fewest decimals that give [v] to nine figures or so, and closely
+   enough to tell it from the next edge. Without such a number, one third
+   say, six decimals will do if the edges are further apart than that.
+   Past what [Text.fixed] can write, 1e-12 is easier to read anyway. *)
+let number t v =
+  let slack = Float.min (1e-9 *. Float.abs v) (0.001 *. t.gap) in
+  let rec go decimals scale =
+    if Float.abs ((Float.round (v *. scale) /. scale) -. v) <= slack
+       || (decimals >= 6 && 1. <= 0.01 *. t.gap *. scale) then Scale.Text.fixed decimals v
+    else if decimals = 9 then string_of_float v
+    else go (decimals + 1) (scale *. 10.)
   in
-  go 0
+  if Float.abs v < 1e15 then go 0 1. else string_of_float v
 
 let span t ~first ~last =
   if last < first then invalid_arg "Axis.span: bad range";
@@ -109,9 +117,9 @@ let span t ~first ~last =
   | Linear _ | Cuts _ ->
     let low = low t first and high = high t last in
     if low = Float.neg_infinity && high = Float.infinity then "any"
-    else if low = Float.neg_infinity then "under " ^ number high ^ t.unit
-    else if high = Float.infinity then number low ^ t.unit ^ " or more"
-    else number low ^ " to " ^ number high ^ t.unit
+    else if low = Float.neg_infinity then "under " ^ number t high ^ t.unit
+    else if high = Float.infinity then number t low ^ t.unit ^ " or more"
+    else number t low ^ " to " ^ number t high ^ t.unit
 
 let label t i = span t ~first:i ~last:i
 
@@ -121,4 +129,4 @@ let edge t i =
   | Names _ -> ""
   | Linear _ | Cuts _ ->
     let v = if i = t.bins then high t (i - 1) else low t i in
-    if Float.is_finite v then number v ^ t.unit else ""
+    if Float.is_finite v then number t v ^ t.unit else ""

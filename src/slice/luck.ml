@@ -35,6 +35,9 @@ let in_use t =
   done;
   !n
 
+(* Scores closer than this are the same score, added up in another order. *)
+let tie = 1e-9
+
 (* How far the average of [rows] of the [n] outcomes is from all of theirs,
    in standard errors of a sample drawn without replacement. *)
 let[@inline] unusual (all : Charts.group) ~rows ~total =
@@ -60,12 +63,13 @@ let start_round t =
   t.at <- 0;
   t.found <- #0.
 
-(* Multiples of the golden ratio fill the circle evenly. Integer shifts
-   can repeat. Stay away from its ends, where outcomes are nearly in place. *)
+(* Multiples of the golden ratio fill the circle evenly. Stay away from its
+   ends, where outcomes are nearly in place, and never leave them there: 1 to
+   [length - 1]. There are only so many, so in a small table they repeat. *)
 let shift t =
   let turn = Float.of_int (t.rounds + 1) *. 0.6180339887498949 in
-  let n = Float.of_int t.length in
-  Float.to_int (n *. (0.02 +. (0.96 *. (turn -. Float.floor turn))))
+  let n = Float.of_int (t.length - 1) in
+  1 + Float.to_int (n *. (0.02 +. (0.96 *. (turn -. Float.floor turn))))
 
 let rec inside t row chart =
   chart < 0
@@ -75,7 +79,7 @@ let rec inside t row chart =
 
 (* The best range of the charts not yet used, chosen if it beats what we have. *)
 let[@zero_alloc] choose t =
-  let all = Charts.all t.charts in
+  let all = Charts.all_from_first t.charts in
   let pick = ref (-1) and lo = ref 0 and hi = ref 0 in
   for chart = 0 to Array.length t.rows - 1 do
     let counts = t.rows.(chart) in
@@ -87,7 +91,7 @@ let[@zero_alloc] choose t =
           total := !total +. Float.Array.get t.total.(chart) last;
           if !rows >= t.least then begin
             let score = Float_u.to_float (unusual all ~rows:!rows ~total:(Float_u.of_float !total)) in
-            if score > Float_u.to_float t.found then begin
+            if score > Float_u.to_float t.found +. tie then begin
               t.found <- Float_u.of_float score;
               pick := chart;
               lo := first;
@@ -163,9 +167,9 @@ let rounds t = sync t; t.rounds
 let found t round = Float.Array.get t.best round
 
 let score t =
-  let #{ rows; total; _ } : Charts.group = Charts.kept t.charts in
+  let #{ rows; total; _ } : Charts.group = Charts.kept_from_first t.charts in
   if in_use t = 0 || rows < t.least then Float_u.of_float Float.nan
-  else unusual (Charts.all t.charts) ~rows ~total
+  else unusual (Charts.all_from_first t.charts) ~rows ~total
 
 let chance t =
   sync t;
@@ -174,7 +178,7 @@ let chance t =
   else begin
     let as_good = ref 0 in
     for round = 0 to t.rounds - 1 do
-      if Float.Array.get t.best round >= score then incr as_good
+      if Float.Array.get t.best round >= score -. tie then incr as_good
     done;
     Float_u.of_float ((1. +. Float.of_int !as_good) /. (1. +. Float.of_int t.rounds))
   end
