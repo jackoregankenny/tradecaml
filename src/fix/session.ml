@@ -56,6 +56,7 @@ let[@zero_alloc] state t = t.state
 let[@zero_alloc] next t = t.next
 let[@zero_alloc] expected t = t.expected
 let[@zero_alloc] unsent t = t.used - t.flushed
+let[@zero_alloc] unsaved t = t.used - t.saved
 let reason t = t.reason
 
 let version = function Fix42 -> "FIX.4.2" | Fix44 -> "FIX.4.4" | Fixt _ -> "FIXT.1.1"
@@ -73,13 +74,10 @@ let interval t = if t.interval > max_int / second then max_int else t.interval *
 (* No kind of message is longer than this. *)
 let long_kind = 32
 
-(* The first whole millisecond, so that every time we write can be read. *)
-let earliest = min_int / 1_000_000 * 1_000_000
-
 (* If the clock is put back, so are the times we count from: what matters to them
    is how long has passed. *)
 let advance t now =
-  let now = Int.max now earliest in
+  let now = Int.max now 0 in
   if now < t.now then begin
     let back = t.now - now in
     let earlier time = if time = max_int then max_int else time - back in
@@ -125,7 +123,7 @@ let create ?(heartbeat=30) ?(header="") ?(logon=nothing) v ~sender ~target ~rese
     used = 0; saved = 0; flushed = 0; saving = false;
     index = Grow.ints 128; next = 1; replay = cursor (Bytes.create 0);
     expected = 1; highest = 0; asked = 0; last = max_int; owed = false;
-    now = earliest; interval = heartbeat; spoke = 0; heard = 0; testing = false;
+    now = 0; interval = heartbeat; spoke = 0; heard = 0; testing = false;
     retry = max_int; deadline = max_int }
 
 (* {1 Writing messages} *)
@@ -141,8 +139,9 @@ let copy_fields w (m : message @ local) start stop =
 let spare = 31
 
 (* Add message [seq] to [out]. It is a new one if [seq] is next. Otherwise it was
-   first sent at [original], and its time can't be before that. Nothing counts
-   until [used] moves, so if [f] raises what it wrote is overwritten. *)
+   first sent at [original], or so we say: if the clock has been put back since, they
+   would refuse a message first sent after now. Nothing counts until [used] moves, so
+   if [f] raises what it wrote is overwritten. *)
 let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
   outside t;
   let w = t.out and is_new = seq = t.next in
@@ -154,8 +153,8 @@ let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
   let body = length_at + 7 in
   reserve w 7; w.pos <- body;
   field w 35 kind; field w 49 t.sender; field w 56 t.target; integer w 34 seq;
-  if is_new then timestamp w 52 t.now
-  else (field w 43 "Y"; timestamp w 122 original; timestamp w 52 (Int.max t.now original));
+  if not is_new then (field w 43 "Y"; timestamp w 122 (Int.min original t.now));
+  timestamp w 52 t.now;
   text w t.header;
   call t (fun () -> f w);
   let n = w.pos - body in
@@ -177,6 +176,7 @@ let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
 let emit t kind (f @ local) = write t t.next kind 0 f
 
 let send t ~now kind (f @ local) =
+  outside t;
   if t.state <> Ready then invalid_arg "Session.send: not Ready";
   if own kind then invalid_arg "Session.send: the session sends this kind itself";
   check_text kind;
@@ -387,7 +387,7 @@ let act t m ~dup ~early (f @ local) =
       let n = M.int m 36 in
       if n < t.expected then invalid 36 5;
       progress t n
-  | "3" -> deliver t m f
+  | "3" -> (try f m with M.Invalid _ -> ())  (* Two sides could do this for ever. *)
   | kind when dup && own kind -> ()
   | "0" -> ()
   | "1" ->
@@ -553,7 +553,6 @@ let rec load t c off =
   | Damaged | Lost -> invalid 0 0
   | Complete ->
       let m = c.m in
-      check_fields m;
       let dup = identify t m in
       if not (M.is m 49 t.sender && M.is m 56 t.target) then invalid 0 0;
       if not dup then begin

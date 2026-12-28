@@ -45,7 +45,8 @@ at once, without waiting for theirs.
 
 In 2 f, k and o FIX counts the message. We don't, because the caller never saw it: if
 our clock was wrong, that would lose a fill for good. This way the next connection
-starts by asking for it.
+starts by asking for it. If nothing has been put right by then the same happens again,
+until someone does or both sides start from 1.
 
 Which fields a kind of message may or must have is up to the exchange, and so up
 to you: 2 q, 2 r and the rest of 14 are what `Message.Invalid` is for. Header fields
@@ -81,10 +82,10 @@ no reasons above 11, so there a higher one from the caller is left out.
 |---|---|---|
 | 4 a | We have sent nothing for the heartbeat interval | `Heartbeat` (0). |
 | 4 b | A `TestRequest` (1) | `Heartbeat` with its 112. `Reject`, reason 5, if that is longer than half a million bytes. |
-| 5, 7 | A `Heartbeat`, a `Reject` | Counts. A `Reject` goes to the caller. |
+| 5, 7 | A `Heartbeat`, a `Reject` | Counts. A `Reject` goes to the caller. If the caller can't read it, that is all: answered with another, it might go on for ever. |
 | 6 | No whole message has come for the interval and a fifth | `TestRequest`. |
 | | Then none for as long again | Hang up. Any whole message will do, not only a `Heartbeat` with our 112: it shows that they are there, and if they can't hear us they will hang up themselves. |
-| | The clock is put back | Everything due stays as far off as it was. A message sent again has the later of now and its first 52. |
+| | The clock is put back | Everything due stays as far off as it was. If a message is then sent again from before that, now is its 122 as well as its 52: 122 mustn't be later. |
 
 ## Sending again
 

@@ -167,6 +167,8 @@ let write ((version,_) as pair) accepted =
       reject (fun w -> string w 11 "a\001b");
       reject (fun w -> char w 11 '\001');
       reject (fun w -> data w ~length:95 96 "");
+      reject (fun w -> data w ~length:95 97 "x");
+      reject (fun w -> data w ~length:5001 5002 "x");
       List.iter (fun places -> reject (fun w -> scaled w 44 1 ~places)) [-1;19];
       List.iter (fun kind -> invalid (fun () -> S.send s ~now:0 kind (fun _ -> ())))
         ["0";"1";"2";"3";"4";"5";"A"];

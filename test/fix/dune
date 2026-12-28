@@ -17,6 +17,14 @@
  (modes native)
  (libraries tradecaml.fix unix))
 
+(copy_files# ../../examples/fix_orders.ml)
+
+(test
+ (name test_orders)
+ (modules test_orders fix_orders)
+ (modes native)
+ (libraries tradecaml.fix tradecaml.working))
+
 (test
  (name test_fix)
  (modules test_fix check cases fields connection noise allocation)

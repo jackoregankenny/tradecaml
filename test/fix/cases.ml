@@ -357,8 +357,8 @@ let timers ((_,v) as version) accepted =
       feed s (message v 2 "D" []) (fun m -> equal "sent" 0 (M.sent m));
       feed s (message v 3 "2" (request 2 2)) unexpected;
       let order = one s in
-      text "original" "19700101-01:00:00.000" (get order 122);
-      text "not before that" "19700101-01:00:00.000" (get order 52);
+      text "not after now" "19700101-00:00:00.000" (get order 122);
+      text "now" "19700101-00:00:00.000" (get order 52);
       S.logout s ~now:hour "";
       S.tick s ~now:0;
       equal "logout due" (10 * second) (S.tick_at s))
@@ -393,6 +393,10 @@ let answers ((version,v) as pair) accepted =
     connect true s;
     broken "logon fails" s (message v 1 "A" (logon v 30))
   end;
+  test "a Reject isn't answered with another" (fun () ->
+      let s = ready pair accepted and seen = ref 0 in
+      feed s (message v 2 "3" [45,"1"]) (fun m -> incr seen; ignore (M.int m 373));
+      assert (!seen = 1 && S.expected s = 3 && S.unsent s = 0));
   test "logout text" (fun () ->
       let s = ready pair accepted in
       invalid (fun () -> S.logout s ~now:0 "a\001b");
@@ -493,7 +497,7 @@ let interface ((version,v) as pair) accepted =
       (* None of these may happen while the session is halfway through something. *)
       let calls (s : S.t) =
         List.iter invalid
-          [(fun () -> ignore (S.send s ~now:0 "D" (fun _ -> ())));
+          [(fun () -> ignore (S.send s ~now:(100 * second) "D" (fun _ -> ())));
            (fun () -> S.logout s ~now:0 "");
            (fun () -> S.connected s ~now:0); (fun () -> S.accepted s ~now:0);
            (fun () -> S.disconnected s); (fun () -> S.tick s ~now:0);
@@ -512,8 +516,10 @@ let interface ((version,v) as pair) accepted =
       let kinds = List.map (fun m -> get m 35) (messages s) in
       assert (kinds = ["A";"D"]);
       let request = message v 2 "2" (request 2 2) in
+      let due = S.tick_at s in
       S.receive s ~now:0 (fun b off _ ->
           inside ();
+          equal "due" due (S.tick_at s);
           Bytes.blit_string request 0 b off (String.length request);
           String.length request) unexpected;
       S.save s (fun _ _ n -> n);
@@ -583,8 +589,9 @@ let interface ((version,v) as pair) accepted =
       let n = S.unsent s in
       S.save s (fun _ _ _ -> 0);
       S.flush s nothing;
+      equal "unsaved" n (S.unsaved s);
       let saved = collect ~chunk:1 (S.save s) in
-      equal "size" n (String.length saved);
+      assert (String.length saved = n && S.unsaved s = 0);
       text "saved" saved (drain ~chunk:1 s);
       assert (collect (S.save s) = "");
       invalid (fun () -> S.restore s ~sent:"" ~expected:1);
