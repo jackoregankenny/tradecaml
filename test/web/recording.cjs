@@ -85,6 +85,56 @@ if (process.argv[2]) {
   Element.prototype.getContext = function () {
     return this.ctx ??= new Proxy(new Recording(), {get: (o, k) => k in o ? o[k] : () => ({addColorStop() {}})})
   };
+  if (process.argv[3] === "starter") {
+    const html = require("node:fs").readFileSync("../../starter/index.html", "utf8");
+    assert.match(html, /defer src="screen\.bc\.js"/);
+    for (const [,tag,id] of html.matchAll(/<(\w+) id="(\w+)"/g)) nodes[id] = new Element(tag);
+    document.getElementById = id => nodes[id];
+    let tick;
+    globalThis.setInterval = (f, ms) => { assert.equal(ms, 1000); tick = f };
+    require("../../starter/screen.bc.js");
+    // Inside a 390px page, allowing for the margins, borders and headings.
+    for (const [id, height] of [["chart",224], ["ladder",276], ["profit",424]]) {
+      const root = nodes[id].children[0];
+      root.clientWidth = 372; root.clientHeight = height; root.resize();
+    }
+    frame(0);
+    const [, , header, footer] = nodes.profit.children[0].children;
+    const profit = () => Number(header.children[0].children[1].textContent);
+    const mid = () => Number(nodes.mid.textContent);
+    const ladder = nodes.ladder.children[0].children[0].ctx;
+    const chart = nodes.chart.children[0].children.filter(c => c.ctx);
+    function checkPrices() {
+      assert(chart.some(c => c.ctx.texts().some(s => Number(s.replaceAll(",", "")) === mid())));
+      assert(ladder.texts().includes(String(mid() + 1)));
+      assert(ladder.texts().includes(String(mid() - 1)));
+      assert.equal(nodes.buy.textContent, "Buy at " + (mid() + 1));
+      assert.equal(nodes.sell.textContent, "Sell at " + (mid() - 1));
+    }
+    checkPrices();
+    assert.equal(profit(), 0);
+    const start = mid();
+    nodes.buy.fire("click"); frame(16);
+    assert.equal(nodes.position.textContent, "1");
+    assert.equal(profit(), -1);
+    for (let second = 1; second <= 6; second++) {
+      const before = mid();
+      chart.forEach(c => c.ctx.reset()); ladder.reset();
+      tick(); frame(second * 1000);
+      assert.equal(Math.abs(mid() - before), 1);
+      checkPrices();
+      assert.equal(profit(), mid() - start - 1);
+    }
+    nodes.sell.fire("click"); frame(6016);
+    assert.equal(nodes.position.textContent, "0");
+    const closed = mid() - start - 2;
+    assert.equal(profit(), closed);
+    assert.equal(footer.children[0].children[2].textContent, "-2");
+    tick(); frame(7000);
+    assert.equal(profit(), closed);
+    console.log("starter: live prices, buy, hold and sell passed");
+    return;
+  }
   if (process.argv[3] === "bids") {
     Recording.prototype.createImageData = (w, h) => ({data:new Uint8ClampedArray(4 * w * h)});
     require("./bids_js.bc.js");
