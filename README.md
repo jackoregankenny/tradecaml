@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jackoregankenny.github.io/tradecaml/terminal.html"><b>See it live</b></a> ·
+  <a href="https://jackoregankenny.github.io/tradecaml/"><b>Try the demos</b></a> ·
   <a href="#libraries"><b>What’s inside</b></a> ·
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#how-fast-is-it">How fast is it?</a>
@@ -31,7 +31,7 @@
 
 ---
 
-The screen above is [one file of code](demo/terminal.ml). It runs in your browser,
+The screen above is [about 200 lines of code](demo/terminal.ml). It runs in your browser,
 with a made-up market behind it. [Try it](https://jackoregankenny.github.io/tradecaml/terminal.html).
 
 <a id="libraries"></a><a id="the-kit"></a>
@@ -121,10 +121,23 @@ uses.
 ## Get started
 
 tradecaml is written in [OxCaml](https://oxcaml.org), a version of OCaml made by Jane
-Street. You need its compiler, which takes about half an hour to build the first time.
-[Set it up here](docs/building.md).
+Street. This gets everything, compiler included, and takes about half an hour the first
+time. [More about installing](docs/building.md).
 
-Then name the piece you want in your `dune` file:
+```sh
+git clone https://github.com/jackoregankenny/tradecaml.git
+cd tradecaml
+scripts/install.sh
+```
+
+Then pick a guide.
+
+- **[Build your first trading screen](docs/guides/first-screen.md).** A live price, a ladder
+  and your profit, with buttons to buy and sell. It’s 74 lines, one step at a time.
+- **[Test a strategy without fooling yourself](docs/guides/honest-test.md).** Run a rule on
+  past days. Then find out if it was good or just lucky.
+
+To use a piece in your own project, name it in your `dune` file:
 
 ```lisp
 (executable
@@ -133,7 +146,7 @@ Then name the piece you want in your `dune` file:
  (libraries tradecaml tradecaml-web))
 ```
 
-And use it. This is a chart with 5,000 made-up bars, an average line and a live price:
+This is a chart with 5,000 made-up bars, an average line and a live price:
 
 ```ocaml
 open Tradecaml
@@ -268,16 +281,16 @@ A nanosecond (ns) is a billionth of a second. All of this was measured on an M4 
 
 <table>
   <tr>
-    <td width="50%"><a href="docs/chart-types.md#footprint"><img src="docs/img/footprint.png" alt="Footprint chart"></a><br><b>Footprint.</b> Bid × ask per price, delta shading, POC and diagonal imbalances.</td>
-    <td width="50%"><a href="docs/chart-types.md#liquidity-heatmap"><img src="docs/img/heatmap.png" alt="Liquidity heatmap"></a><br><b>Liquidity heatmap.</b> Order-book depth over time, with walls, prints and the live book.</td>
+    <td width="50%"><a href="docs/chart-types.md#footprint"><img src="docs/img/footprint.png" alt="Footprint chart"></a><br><b>Footprint.</b> How much was bought and sold at each price, inside each bar.</td>
+    <td width="50%"><a href="docs/chart-types.md#liquidity-heatmap"><img src="docs/img/heatmap.png" alt="Liquidity heatmap"></a><br><b>Liquidity heatmap.</b> How much was waiting at each price as the day went on. Brighter is more.</td>
   </tr>
   <tr>
-    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/tpo.png" alt="TPO"></a><br><b>TPO.</b> Time at price per session, coloured early to late.</td>
-    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/svp.png" alt="Session volume profile"></a><br><b>Session volume profile.</b> Value area and POC per day.</td>
+    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/tpo.png" alt="TPO"></a><br><b>TPO.</b> When the price was at each level in a day, coloured from early to late.</td>
+    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/svp.png" alt="Session volume profile"></a><br><b>Session volume profile.</b> How much traded at each price, each day.</td>
   </tr>
   <tr>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi</b> (compatibility). Yang and yin thickness from shoulders and waists.</td>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko</b> (compatibility). Bricks that form live from the tick stream.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi.</b> A line that turns only when the price has moved far enough.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko.</b> A new brick each time the price moves by a set amount.</td>
   </tr>
 </table>
 

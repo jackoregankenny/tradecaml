@@ -1,8 +1,8 @@
 # Your first trading screen
 
-[Install tradecaml](https://github.com/jackoregankenny/tradecaml/blob/main/docs/building.md#install)
-with the browser package, `tradecaml-web`. In the same terminal, from the top of
-the tradecaml folder, run these commands to make your own copy.
+[Install tradecaml](https://github.com/jackoregankenny/tradecaml/blob/main/docs/building.md#install).
+In the same terminal, from the top of the tradecaml folder, run these commands to
+make your own copy.
 
 ```sh
 cp -R starter ../my-screen
