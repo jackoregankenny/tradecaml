@@ -1,0 +1,6 @@
+; Your own orders at an exchange: what to send, and what could still trade.
+(library
+ (name working)
+ (public_name tradecaml.working)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70))
+ (libraries colstore pure))
