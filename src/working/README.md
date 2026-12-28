@@ -1,10 +1,17 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `working` · `tradecaml.working`
+# `working`: keep your orders where you want them
 
-Keep track of your own orders in one instrument on one exchange. Say how
-many lots you want at each price in ticks, then take the messages in order
-and send them on one connection. From [the tests](../../test/working/test_working.ml):
+Say how much you want to buy and sell at each price. It works out which orders to send,
+move and cancel on one exchange for one stock or other item. You send the messages and
+pass back the replies.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.working` to
+`libraries` in your `dune` file.
+
+In [this test](../../test/working/test_working.ml) you ask to buy ten lots, the units
+you trade in. Four trade and six could still trade. Prices count ticks, the smallest
+steps a price can move.
 
 ```ocaml
 open Working
@@ -21,59 +28,67 @@ let () =
   assert (Working.position w = 4 && Working.could_buy w = 6)
 ```
 
-## Orders and limits
+| Name | What it does |
+|---|---|
+| [`Working`](working.mli) | Tracks your orders and your position, the number of lots bought less the number sold |
 
-Each `update` replaces the whole ladder. Call `discard` to abandon a
-partly built one. Reductions come off the back. Orders at unwanted prices
-move whole where they can. New orders fill the gaps the limit allows.
-For individual orders use `place` and `change` on a separate `t` with
-your own limits.
+## Change all your orders together
 
-`wanted` assumes every message succeeds. For risk, `could_buy` and
-`could_sell` count the most each order could still trade, including
-changes on their way. Lowering a limit cannot recall a fill.
+1. Call `want` for each price, then `update` once. **Each update replaces the whole list.**
+   Leave out a price to cancel there. Call `discard` if you stop halfway through a list.
+2. While `unsent` is positive, call `take` and send each message in order on one connection.
+3. Report every fill (a trade on your order) and reply in arrival order. For each order,
+   replies must follow send order. If a broker refuses a change before answering the
+   previous one, hold that reply back until the earlier one comes.
 
-Report every fill and answer in arrival order. Answers for one order must
-follow send order: if your broker can turn down a change before answering
-the one ahead of it, hold that answer back. An order that has all traded
-still counts while a change already sent could give it more. Nasdaq
-ignores such a change, so there you call `closed`.
+Reductions start with the last order sent to that price. The others keep their place.
+It moves whole orders from unwanted prices where it can, then adds what your limit allows.
 
-After a disconnect, call `found` with what is left plus any fills you have
-yet to report, then report those. A fill counts even after the order
-finishes, but by then its lots may have been used for another. Call
-`adjust` for a position you started with or a trade the exchange cancels.
-See [the interface](working.mli) for all the rules.
+For one order at a time use `place` and `change` on a separate `Working.t`.
+**You must enforce your own limits there.**
 
-## How it works
+## How much could still trade
 
-Each side keeps a short array of prices, best first. Orders at each price
-keep their send order, even after a refused move. Repeating a side's
-requests in the same order is one pass over them. It looks at the orders
-again only if one isn't where it was expected, the limit has fallen below
-what could trade, or there is room for lots that are still missing.
+| Call | What it counts |
+|---|---|
+| `wanted` | What will be waiting if every message succeeds and nothing else trades |
+| `could_buy` and `could_sell` | The most that could still trade on each side, including changes on the way |
 
-The low bit of each id gives its side. The next bits index a table of
-live orders. New ids skip occupied entries. A ring holds slots in send
-order. When an order finishes or is found, the ring skips its remaining
-entries on the way out or compacts them away before growing. Pools grow
-with peak demand. Use one domain at a time.
+Use the last two to check risk. Lowering a limit can’t undo a trade. Even an order that
+has all traded still counts if a change on the way could add more. Nasdaq ignores such
+changes, so call `closed` there once nothing is left.
 
-Totals must fit an `int` (32 bits in JavaScript). Before sending anything,
-`update` allows for one message per live order and one new order per
-request, including room for skipped ids. Unless the limit bounds exposure
-within an `int`, current exposure plus requests must fit on each side.
-These conservative checks can raise `Invalid_argument` near the integer limit.
-Cash is counted in a float, exact to 2^53, so that in a browser a large trade
-still counts towards your position.
+**Report fills before closing an order.** A late fill still counts, but another order
+may have used the room and you could pass your limit. After a disconnect, call `found`
+with the amount left **plus** any fills still to report. Then report those fills.
+Use `adjust` for a starting position or to reverse a trade the exchange cancels.
 
-## Measurements
+## Limits
 
-Two runs of `scripts/bench.sh bench_working` on an Apple M4 Pro on mains power.
-Each run measures a million iterations after warming the pools. The
-[benchmark](../../bench/bench_working.ml) includes five calls to `want`
-for both ladder cases. Moving a tick keeps four orders in place. Moves
-and replacements include taking and acknowledging the message.
+Use one OCaml worker (a domain) at a time. Totals must fit an `int`, 32 bits in JavaScript.
+Before queuing anything, `update` checks for room for one message per live order, one
+new order per request and any ids it has to skip. Unless the limit keeps the amount
+that could trade within an `int`, that amount plus all requests must fit on each side.
+These checks can raise `Invalid_argument` near the maximum.
+
+It keeps cash as a floating-point number. [`cash`](working.mli) raises `Invalid_argument`
+if the absolute balance exceeds `max_int`. It also raises if the value of a trade or
+the balance ever reaches 2⁵³ in either direction. Large trades still count towards your
+position, even in a browser.
+
+## Tests and speed
+
+[The tests](../../test/working/test_working.ml) cover changes and replies. Each side
+keeps prices best first and orders in send order, even after a refused move. Repeating
+the same requests in order takes one pass. It checks orders again if one is out of place,
+the limit now allows less than could trade, or there’s room for missing lots. It reuses
+space up to the most it has needed.
+
+Run `scripts/bench.sh bench_working`. These two runs on an Apple M4 Pro on mains power
+each timed a million rounds after warming up. The [first two cases](../../bench/bench_working.ml)
+ask to buy at five prices with five `want` calls. Moving one tick leaves four orders in
+place. Moves and replacements include taking and acknowledging the message. Times are
+nanoseconds per operation. The last column counts new memory for small objects.
 
 | Operation | Run 1 (ns/op) | Run 2 (ns/op) | Minor words/op |
 |---|---:|---:|---:|

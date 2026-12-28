@@ -1,10 +1,35 @@
 [← README](../README.md) · [Chart types](chart-types.md) · [API](api.md) · [Performance](performance.md) · [Building](building.md) · [Known gaps](known-gaps.md) · [Scope](scope.md) · [Roadmap](roadmap.md)
 
-# API
+# Put a chart on a page
+
+Use a line for pairs of numbers, or candles for price bars. A bar gives the first,
+highest, lowest and last price in an interval and the volume, how much traded.
+Start with [OCaml](#ocaml), [JavaScript](#javascript) or an existing
+[TradingView data feed](#tradingview-compatibility).
+
+Give the chart a box with a width and height. For bars, pass arrays of equal length,
+oldest bar first. Times must increase and count seconds since 1970 in UTC.
+[TradingView bars use milliseconds](#tradingview-compatibility).
 
 ## OCaml
 
-OCaml (js_of_ocaml):
+[Set up the page](../src/web/README.md#a-chart) with `tradecaml` and `tradecaml-web`.
+Open `Tradecaml` and `Tradecaml_web`. Here `parent` is the box on the page.
+[See a complete program](../examples/page/page.ml) or [all the calls](../src/web/chart.mli).
+
+| To do this | Call |
+|---|---|
+| Start a candle chart | `Chart.create_candles` with `Bars.of_arrays` |
+| Add a trade to the current bar | `Chart.tick` with one price and amount |
+| Start the next bar | `Chart.append_bar` with one set of values |
+| Draw a calculation over the prices or below them | `Chart.add_indicator`. Keep the result to pass to `Chart.remove_indicator` |
+| Show your own trades or holdings | `Chart.add_track`, then `Track.add` for each point and `Chart.invalidate` to redraw |
+| Draw a line | `Chart.create` with `Series.of_arrays`, then `Chart.append` for new points |
+
+These are separate examples of the calls. The custom calculation, Stochastic %K, shows
+where the last price sits in the range of the last 14 bars. It gives 50 for a flat range.
+The tracks mark fills (your trades) on the chart and show how much you hold below it.
+Their times can repeat but can’t go backwards.
 
 ```ocaml
 let chart = Chart.create_candles ~parent ~name:"ZC1! · 1m" (Bars.of_arrays ~time ~open_ ~high ~low ~close ~volume) in
@@ -41,62 +66,17 @@ let chart = Chart.create ~parent ~theme:Theme.dark (Series.of_arrays xs ys) in
 Chart.append chart x y   (* the view follows the latest point *)
 ```
 
-## Data feeds
-
-A candle chart can take its bars from a feed, by symbol and
-interval (1m 5m 15m 30m 1H 4H D W), much like a TradingView datafeed.
-- **What a feed does:** it answers two callbacks. `history` returns the `count`
-  bars before a time (`Infinity` for the latest); fewer than `count` means there
-  is no more. `subscribe` delivers live trades and returns its unsubscribe
-  function.
-- **The session** (`Feed.session`, headless and tested):
-  - loads the latest 2,000 bars;
-  - pages in older history whenever the view comes within a screen of the left
-    edge, keeping the same bars on screen;
-  - drops answers that arrive after you've switched symbol or interval;
-  - folds live trades into the forming bar.
-- **What carries over when history is added:** indicators recompute and candle
-  caches rebuild. Drawings stay put because they are anchored in time.
-- **Synthetic feed:** `Feed.synthetic` (JS `tradecaml.syntheticFeed()`) is a
-  deterministic feed with fictional agrichem symbols for demos and tests. It is
-  not market data.
-
-```js
-const chart = tradecaml.candleChart(el, {
-  datafeed: {
-    history(symbol, interval, before, count, done) { fetchBars(...).then(done) },  // done({time, open, high, low, close, volume})
-    subscribe(symbol, interval, onTrade) { const ws = ...; return () => ws.close() },  // onTrade(time, price, volume)
-  },
-  symbol: "UREA", interval: "15m" });
-chart.setSymbol("DAP"); chart.setInterval("1H"); chart.onFeedEvent(e => ...);  // loading, loaded, prepended, live
-```
-
-## Drawing tools
-
-Trend line, ray, horizontal and vertical line, rectangle and
-Fibonacci retracement (0 to 1, with labelled levels).
-- **Placing:** arm a tool, then click once (horizontal/vertical) or twice on the
-  price pane. The tool disarms after one drawing.
-- **Editing:** click a drawing to select it, drag a handle to move one anchor, or
-  drag the body to move it whole bars at a time. Delete removes it and Escape
-  cancels.
-- **Magnet:** snaps prices to the bar's open, high, low or close.
-- **Anchors** are (time, price), as on TradingView. A drawing stays on its bars
-  when history is loaded on the left, and can extend past the last bar.
-- **Saving:** drawings serialise to a line-per-drawing text format
-  (`Drawing.to_string` / `of_string`, JS `getDrawings` / `setDrawings`). The demo
-  keeps them in localStorage.
-- **Where the code lives:** geometry, hit-testing, snapping and serialisation are
-  in core with property tests; the chart only routes input and paints. The
-  library has no toolbar of its own: the demo's left strip is plain HTML calling
-  `Chart.set_tool` (JS `setTool`).
-
-```ocaml
-Chart.set_tool chart (Some Drawing.Fib);
-Chart.set_on_drawings_change chart (fun () -> save (Drawing.to_string (Chart.drawings chart)))
-```
+[Build your own indicator](../src/ta/README.md#make-your-own) or
+[choose a chart style](chart-types.md).
 
 ## JavaScript
+
+Run `scripts/bundle.sh` to make `dist/tradecaml.js`. Load it with a script tag to get
+the global `tradecaml`, or use `import tradecaml from "tradecaml"` with a bundler.
+[TypeScript definitions](../dist/tradecaml.d.ts).
+
+Here `el` is your box. Choose either chart. Use arrays when you create a chart or call
+`setData` and single values when you add a trade, bar or point.
 
 ```html
 <script src="tradecaml.js"></script>
@@ -112,68 +92,72 @@ Chart.set_on_drawings_change chart (fun () -> save (Drawing.to_string (Chart.dra
 </script>
 ```
 
+`fit` shows everything. `reset` on a candle chart returns to the latest bars.
+An indicator is a calculation such as a moving average. `addIndicator` returns the id
+to remove it later. [What each indicator shows](chart-types.md#indicators-and-panes).
+
+## Data feeds
+
+To load bars as you scroll and follow live trades, give a candle chart a feed, a symbol
+(the code for what you’re trading) and an interval. Choose `1m`, `5m`, `15m`, `30m`,
+`1H`, `4H`, `D` or `W` for minutes, hours, days or weeks.
+
+| Function you supply | What to do |
+|---|---|
+| `history` | Give `done` the last `count` bars strictly before `before`, oldest first. `Infinity` asks for the latest. Fewer bars mean there are no more |
+| `subscribe` | Call `onTrade` with the time, price and volume of each trade. Return a function that stops the updates |
+
+Fill in the fetch and connection calls for your feed.
+
+```js
+const chart = tradecaml.candleChart(el, {
+  datafeed: {
+    history(symbol, interval, before, count, done) { fetchBars(...).then(done) },  // done({time, open, high, low, close, volume})
+    subscribe(symbol, interval, onTrade) { const ws = ...; return () => ws.close() },  // onTrade(time, price, volume)
+  },
+  symbol: "UREA", interval: "15m" });
+chart.setSymbol("DAP"); chart.setInterval("1H"); chart.onFeedEvent(e => ...);  // loading, loaded, prepended, live
+```
+
+[`Feed.session`](../src/engine/feed.mli) works without a screen. It loads the newest
+2,000 bars. When you get within one screen of the left edge it asks for older ones,
+keeping the same bars in view. It ignores late replies after a change of symbol or
+interval. Live trades update the current bar or start the next one.
+
+Loading older bars updates indicators and the stored groups of candles. Drawings stay
+with their times. For repeatable made-up prices use `Feed.synthetic` with `Feed.samples`
+or `tradecaml.syntheticFeed()`. The fertiliser and chemical symbols are fictional.
+
+## Drawing tools
+
+`Chart.set_tool` in OCaml or `setTool` in JavaScript chooses a tool for one drawing.
+The [demo](../demo/index.html) uses ordinary HTML buttons. Supply your own toolbar.
+
+```ocaml
+Chart.set_tool chart (Some Drawing.Fib);
+Chart.set_on_drawings_change chart (fun () -> save (Drawing.to_string (Chart.drawings chart)))
+```
+
+| To do this | On the price chart |
+|---|---|
+| Place a horizontal or vertical line | Click once |
+| Place a trend line, ray, rectangle or Fibonacci retracement (labelled levels from 0 to 1) | Click twice |
+| Select or move | Click to select. Drag a handle to move one end or the body to move the whole drawing in whole bars |
+| Remove or cancel | Delete removes the selection. Escape cancels |
+| Snap to a price | Turn on the magnet to use the first, highest, lowest or last price of a bar |
+
+Each point has a time and price. Drawings can extend past the last bar.
+Save one line of text per drawing with `Drawing.to_string` and restore with
+`Drawing.of_string`. JavaScript uses `getDrawings` and `setDrawings`. The demo saves
+them in `localStorage`. The [drawing code](../src/engine/drawing.mli) handles shapes,
+picking, snapping and saving. Tests check these separately from the browser.
+
 ## TradingView compatibility
 
-`tradecaml.widget(options)` (or `new tradecaml.widget(...)`) is a drop-in for
-`new TradingView.widget(...)` from the Charting Library, for the parts
-integrations use most. It runs on the same engine as `candleChart`.
-
-**Options:** `container` (an element or its id; `container_id` also works),
-`datafeed`, `symbol`, `interval` (a resolution: `"1"`, `"5"`, `"60"`,
-`"240"`, `"1D"`, `"1W"`…), `theme` (`"Dark"` / `"Light"`), and `renderer`
-(`"webgpu"` / `"canvas"`). Two options are tradecaml's own: `layout`, the
-first multi-chart layout, and `sync`, which charts to link (see below).
-Options it doesn't know are ignored.
-
-**Datafeed: the Charting Library's JS API, unchanged.**
-
-| Call | What tradecaml does |
-|---|---|
-| `onReady(cb)` | Called first. The chart connects once it answers. |
-| `resolveSymbol(name, ok, err)` | Once per symbol, cached. On error, the chart shows no bars. |
-| `getBars(info, res, {from, to, countBack, firstDataRequest}, ok, err)` | Pages of 2,000 bars back from the first one shown. If a page comes back short without `noData`, it asks again further back (up to 8 times) and stops at `noData`. Times are in ms; any `volume` field is optional. |
-| `subscribeBars(info, res, onTick, guid, reset)` | `onTick(bar)` with the forming bar's time replaces it, a later time appends a bar, and an older time is ignored. |
-| `unsubscribeBars(guid)` | Called on a symbol or interval change, and on `remove`. |
-| `searchSymbols` | Not called yet: there's no symbol search UI. |
-
-**Widget and chart API.**
-
-| Call | Notes |
-|---|---|
-| `onChartReady(cb)`, `headerReady()` | `cb` runs after the first bars load. `headerReady` resolves at once (there's no header). |
-| `activeChart()`, `chart(index)` | The chart API below. `chart()` without an index is the active chart. |
-| `setLayout(name)`, `layout()`, `chartsCount()` | Layouts by TradingView's names (see below). New charts open on the active chart's symbol and interval; charts past the new count are removed. |
-| `activeChartIndex()`, `setActiveChart(i)` | Clicking a chart also makes it active; it's outlined when there's more than one. |
-| `subscribe(event, cb)`, `unsubscribe(event, cb)` | `"layout_changed"` and `"activeChartChanged"` (with the new index). |
-| `sync()`, `setSync({symbol, interval, crosshair, time})` | tradecaml's own, for what TradingView's layout toolbar links. Give only the keys to change. |
-| `symbol()`, `resolution()`, `setSymbol(s, cb)`, `setResolution(r, cb)` | `cb` runs once the new bars are in. `widget.setSymbol(s, r, cb)` also works. |
-| `chartType()`, `setChartType(n)` | TradingView's numbers: 0 bars, 1 candles, 2 line, 3 area, 4 Renko, 5 Kagi, 6 point & figure, 7 line break, 8 Heikin Ashi, 9 hollow, 10 baseline, 12 high-low, 13 columns, 14 line with markers, 15 step, 16 HLC area, 19 volume candles. A tradecaml style name also works. |
-| `createStudy(name, overlay, lock, inputs)` | Returns a promise of an id. Supports "Moving Average", "Moving Average Exponential", "Bollinger Bands", "Relative Strength Index", "MACD", "VWAP", "Volume" and "Volume Profile Visible Range". Inputs can be an array or an object, read as numbers in order. Other names reject the promise. That's by design: the long tail of named studies isn't planned ([scope](scope.md)). |
-| `removeEntity(id)`, `removeAllStudies()`, `getAllStudies()` | |
-| `onSymbolChanged()`, `onIntervalChanged()` | `subscribe(context, cb)`, `unsubscribe`, `unsubscribeAll`. |
-| `resetData()` | Reloads the current symbol. |
-| `getVisibleRange()`, `setVisibleRange({from, to})` | In seconds, extrapolated past the data. `setVisibleRange` returns a promise. |
-| `changeTheme("Dark" \| "Light")` | Returns a promise. |
-| `save(cb)`, `load(state)` | Plain JSON: `{layout, charts: [chart…]}`, with the first chart's `{symbol, interval, chartType, studies: [{name, inputs}], drawings}` also at the top level, so a single-chart save loads as before. |
-| `remove()` | Destroys every chart. |
-| `chart(i).tradecaml`, `widget.tradecaml` | Everything else, on that chart (`widget.tradecaml` is the first): `setStyle("footprint")`, `setScale("log")`, `setTool("fib")`… |
-
-**Layouts.** One chart (`"s"`); two side by side (`"2h"`) or stacked
-(`"2v"`); three side by side (`"3h"`), stacked (`"3v"`), two over one
-(`"2-1"`), one over two (`"1-2"`), or one tall on the left with two on the
-right (`"3s"`); one over three (`"1-3"`); and grids of four (`"4"`), six
-(`"6"`) and eight (`"8"`).
-
-**Linking.** As on TradingView, the crosshair is linked by default and
-the rest is off:
-
-- `crosshair`: the time under the pointer in one chart is drawn in the
-  others, at the bar that holds it, and their legends show that bar.
-- `time`: pan or zoom one chart and the others show the same time range,
-  across intervals. Each loads older history as needed. A chart that loads
-  takes the active chart's range.
-- `symbol` and `interval`: changing one chart's symbol (or interval)
-  changes it in every chart. `onSymbolChanged` fires on each.
+If you use TradingView’s Charting Library, replace `new TradingView.widget(...)` with
+`new tradecaml.widget(...)` or `tradecaml.widget(options)` for the calls below.
+It uses the same chart as `candleChart`. It ignores options it doesn’t recognise.
+Serve `dist/` and open [tradingview.html](../dist/tradingview.html) to try it.
 
 ```js
 const widget = new tradecaml.widget({ container, datafeed, symbol: "ACME", interval: "5",
@@ -184,11 +168,95 @@ widget.onChartReady(() => {
 });
 ```
 
-**Not there yet:** study overrides and settings dialogs, `createShape` and
-drawing styles, symbol search, timezones, the toolbar/header (layouts and
-linking are API-only), alerts and translations.
+| Option | What to pass |
+|---|---|
+| `container` or `container_id` | A page element or its id |
+| `datafeed` | Your Charting Library JavaScript feed |
+| `symbol` | The starting code, such as `"ACME"` |
+| `interval` | Minutes such as `"1"`, `"5"`, `"60"` or `"240"`, or `"1D"` or `"1W"` |
+| `theme` | `"Dark"` or `"Light"` |
+| `renderer` | `"webgpu"` or `"canvas"` |
+| `layout` and `sync` | tradecaml’s own options for arranging and linking charts |
 
-**Using the package.** In the page, `<script src="tradecaml.js">` defines
-the global `tradecaml`. With a bundler, `import tradecaml from "tradecaml"`
-gives the same object. Types are in `tradecaml.d.ts`. The demo is
-`dist/tradingview.html`: serve `dist/` and open it.
+### Calls to your feed
+
+| Call | What happens |
+|---|---|
+| `onReady(cb)` | Runs first. The chart connects when you answer |
+| `resolveSymbol(name, ok, err)` | Saves the details for each symbol. On error the chart shows no bars |
+| `getBars(info, res, {from, to, countBack, firstDataRequest}, ok, err)` | Requests 2,000 bars at a time going backwards. A short page without `noData` leads to up to eight more requests. `noData` stops the search |
+| `subscribeBars(info, res, onTick, guid, reset)` | `onTick(bar)` replaces the current bar at the same time, adds a later one and ignores older ones |
+| `unsubscribeBars(guid)` | Runs when the symbol or interval changes and on `remove` |
+| `searchSymbols` | Never called. There’s no search box yet |
+
+**Use seconds for `from` and `to`, milliseconds for each bar’s `time`.** Volume is optional.
+
+### Control the widget
+
+| Call | What happens |
+|---|---|
+| `onChartReady(cb)`, `headerReady()` | Calls `cb` after the first bars load. The header promise resolves immediately because there’s no header |
+| `activeChart()`, `chart(index)` | Get one chart. `chart()` gives the active one |
+| `setLayout(name)`, `layout()`, `chartsCount()` | Change or read the layout and count charts. New charts copy the active symbol and interval. Extra ones are removed |
+| `activeChartIndex()`, `setActiveChart(i)` | Read or change the active chart. Clicking also selects it. An outline marks it among several charts |
+| `subscribe(event, cb)`, `unsubscribe(event, cb)` | Listen for `"layout_changed"` or `"activeChartChanged"` (with the new index) |
+| `sync()`, `setSync({symbol, interval, crosshair, time})` | Read the links or pass just the ones to change |
+| `setSymbol(s, r, cb)` | Set the active symbol and interval and call `cb` once the bars arrive |
+| `changeTheme("Dark")` or `changeTheme("Light")` | Changes the theme and returns a promise |
+| `save(cb)`, `load(state)` | Save or restore plain JSON |
+| `remove()` | Destroy every chart |
+
+A save holds `{layout, charts: [chart…]}`. Each chart has
+`{symbol, interval, chartType, studies: [{name, inputs}], drawings}`. The first chart’s fields also appear at the top
+level so earlier single-chart saves still work.
+
+### Control one chart
+
+| Call | What happens |
+|---|---|
+| `symbol()`, `resolution()`, `setSymbol(s, cb)`, `setResolution(r, cb)` | Read or change the code and interval. `cb` runs after loading |
+| `chartType()`, `setChartType(n)` | Read or change the style by number. For a style name use `chart(i).tradecaml.setStyle("footprint")` |
+| `createStudy(name, overlay, lock, inputs)` | Add a calculation. Returns a promise for an id. It reads numeric inputs in order from an array or object. It ignores `overlay` and `lock` |
+| `removeEntity(id)`, `removeAllStudies()`, `getAllStudies()` | Remove one, clear or list calculations |
+| `onSymbolChanged()`, `onIntervalChanged()` | Use `subscribe(context, cb)`, `unsubscribe` and `unsubscribeAll` on the result |
+| `resetData()` | Reload the current symbol |
+| `getVisibleRange()`, `setVisibleRange({from, to})` | Read or set the times in seconds, estimating beyond the data. Setting returns a promise |
+| `chart(i).tradecaml`, `widget.tradecaml` | Use calls such as `setStyle("footprint")`, `setScale("log")` and `setTool("fib")`. The widget shortcut uses the first chart |
+
+| Number | Style | Number | Style | Number | Style |
+|---|---|---|---|---|---|
+| 0 | Bars | 1 | Candles | 2 | Line |
+| 3 | Area | 4 | Renko | 5 | Kagi |
+| 6 | Point & figure | 7 | Line break | 8 | Heikin Ashi |
+| 9 | Hollow | 10 | Baseline | 12 | High-low |
+| 13 | Columns | 14 | Line with markers | 15 | Step |
+| 16 | HLC area | 19 | Volume candles | | |
+
+Use `Moving Average`, `Moving Average Exponential`, `Bollinger Bands`,
+`Relative Strength Index`, `MACD`, `VWAP`, `Volume` or `Volume Profile Visible Range`.
+Unsupported names reject the promise. [Why the list is short](scope.md).
+
+### Arrange and link charts
+
+| Layout | Arrangement |
+|---|---|
+| `s` | One chart |
+| `2h`, `3h` | Two or three side by side |
+| `2v`, `3v` | Two or three stacked |
+| `2-1`, `1-2`, `1-3` | Two over one, one over two or one over three |
+| `3s` | One tall chart on the left and two on the right |
+| `4`, `6`, `8` | A grid of four, six or eight |
+
+Only `crosshair` starts on. It shows the time under the pointer in the other charts.
+Each legend shows the bar containing that time. Turn on `time` to share the visible
+range as you drag or zoom, even across intervals. Charts load older bars as needed.
+A chart joining the group takes the active chart’s range.
+
+Link `symbol` or `interval` to change it everywhere. On a chart, `setSymbol` fires
+`onSymbolChanged` and `setResolution` fires `onIntervalChanged` on each affected chart.
+
+### Limits
+
+Set layouts and links in code. There’s no toolbar, header, symbol search, time zone
+choice, alerts or translations. There are no study overrides, settings windows,
+`createShape` or drawing styles.
