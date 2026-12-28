@@ -56,6 +56,7 @@ graph LR
   colstore --> market --> ta --> engine
   scale --> market
   colstore --> md --> micro --> ui
+  md --> market
   colstore --> table
   scale --> table
   colstore --> lob

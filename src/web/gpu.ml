@@ -51,7 +51,8 @@ type heat = {
   mutable rows : int;  (* texture width; 0 before the first use *)
   slot : int array;  (* group held by each slot, or min_int *)
   mutable level : int;
-  mutable epoch : int;
+  mutable book : Book.t option;
+  versions : int array;
   mutable hstage : Jsx.t;  (* Uint8Array staging for uploads *)
 }
 
@@ -219,7 +220,7 @@ let new_stream d =
 
 let new_heat d =
   { hbuf = uniform_buffer d 176; huni = Jsx.float32_array 44; tex = Jsx.null; hbind = Jsx.null; rows = 0;
-    slot = Array.make heat_slots min_int; level = -1; epoch = -1; hstage = Jsx.uint8_array 0 }
+    slot = Array.make heat_slots min_int; level = -1; book = None; versions = Array.make heat_slots 0; hstage = Jsx.uint8_array 0 }
 
 (* Room for [floats], at least doubling. *)
 let grow d (st : stream) floats =
@@ -433,6 +434,8 @@ let bubbles t ~colors bs ~count ~clip =
 
 (* ---- Liquidity heatmap ---- *)
 
+let forget_book t = t.heat.book <- None
+
 let pmod a b = ((a mod b) + b) mod b
 
 (* [rows] texels wide, one row per slot; a new width empties the ring. *)
@@ -449,27 +452,17 @@ let heat_texture t rows =
     Array.fill h.slot 0 heat_slots min_int
   end
 
-let drop h pred = Array.iteri (fun sl j -> if pred j then h.slot.(sl) <- min_int) h.slot
-
-(* Slots stale for level [k]: all of them after a change of level or a
-   rebuild, else the groups the last sync touched. *)
-let forget_stale h book ~k =
-  if k <> h.level || Book.epoch book <> h.epoch then begin
-    Array.fill h.slot 0 heat_slots min_int;
-    h.level <- k;
-    h.epoch <- Book.epoch book
-  end;
-  let fr = Book.front book and ch = Book.changed book in
-  if fr < max_int then drop h (fun j -> j = fr asr k);
-  if ch < max_int then drop h (fun j -> j >= (ch + Book.origin book) asr k)
-
-let resident h j = h.slot.(pmod j heat_slots) = j
+(* Each slot remembers the revision it actually uploaded. This also
+   handles multiple snapshots between frames and charts sharing a book. *)
+let resident h book j =
+  let sl = pmod j heat_slots in
+  h.slot.(sl) = j && h.versions.(sl) = Book.version book ~k:h.level ~j
 
 (* The end of the run of missing groups from [start], not past [j1] and
    not wrapping around the ring. *)
-let run_end h ~start ~j1 =
+let run_end h book ~start ~j1 =
   let slot0 = pmod start heat_slots and j = ref start in
-  while !j <= j1 && (not (resident h !j)) && pmod !j heat_slots >= slot0 && !j - start < heat_slots do
+  while !j <= j1 && (not (resident h book !j)) && pmod !j heat_slots >= slot0 && !j - start < heat_slots do
     incr j
   done;
   !j
@@ -480,11 +473,13 @@ let write_columns t book ~k ~start ~count =
   let need = count * rows in
   if Jsx.fl h.hstage "length" < float_of_int need then h.hstage <- Jsx.uint8_array (need + (need / 2));
   for c = 0 to count - 1 do
-    let bytes, off = Book.column book ~k ~j:(start + c) in
+    let bytes = Book.column book ~k ~j:(start + c) in
     for r = 0 to rows - 1 do
-      fset h.hstage ((c * rows) + r) (float_of_int (Char.code (Bytes.unsafe_get bytes (off + r))))
+      fset h.hstage ((c * rows) + r) (float_of_int (Char.code (Bytes.get bytes r)))
     done;
-    h.slot.(pmod (start + c) heat_slots) <- start + c
+    let sl = pmod (start + c) heat_slots in
+    h.slot.(sl) <- start + c;
+    h.versions.(sl) <- Book.version book ~k ~j:(start + c)
   done;
   ignore
     (Jsx.call t.d.queue "writeTexture"
@@ -495,28 +490,32 @@ let write_columns t book ~k ~start ~count =
    changed ones in runs of consecutive slots. *)
 let heat_upload t book ~k ~j0 ~j1 =
   heat_texture t (Book.rows book);
-  forget_stale t.heat book ~k;
-  Book.prepare book k;
+  let h = t.heat in
+  if k <> h.level || (match h.book with Some b -> b != book | None -> true) then begin
+    Array.fill h.slot 0 heat_slots min_int;
+    h.level <- k;
+    h.book <- Some book
+  end;
   let a, b = Book.entries book k in
   let j1 = Int.min j1 (b - 1) and j = ref (Int.max j0 a) in
   while !j <= j1 do
-    if resident t.heat !j then incr j
+    if resident t.heat book !j then incr j
     else begin
       let start = !j in
-      j := run_end t.heat ~start ~j1;
+      j := run_end t.heat book ~start ~j1;
       write_columns t book ~k ~start ~count:(!j - start)
     end
   done
 
 (* Shaders.heat's uniform block, field by field. *)
-let heat_uniforms u f book (v : View.t) (plot : View.rect) ~k ~log ~stops =
+let heat_uniforms u f book (v : View.t) (plot : View.rect) ~k ~log ~stops ~peak =
   let set n x = fset u n x and int n x = fset u n (float_of_int x) in
   set 0 f.w; set 1 f.h; set 2 v.x0; set 3 (plot.width /. (v.x1 -. v.x0));
   set 4 plot.left; set 5 plot.top; set 6 (plot.left +. plot.width); set 7 (plot.top +. plot.height);
   set 8 v.y1; set 9 (plot.height /. (v.y1 -. v.y0)); int 10 (Book.length book);
   int 11 (Book.origin book); int 12 (1 lsl k); int 13 (Book.first book);
   set 14 (Book.tick book); int 15 (Book.row0 book); int 16 (Book.rows book);
-  set 17 (if log then 1. else 0.); int 18 heat_slots; set 19 0.;
+  set 17 (if log then 1. else 0.); int 18 heat_slots; int 19 peak;
   Array.iteri (fun m c -> set_color u (20 + (4 * m)) c) stops
 
 let heatmap t book (v : View.t) (plot : View.rect) ~k ~log ~stops =
@@ -525,8 +524,10 @@ let heatmap t book (v : View.t) (plot : View.rect) ~k ~log ~stops =
   let i0 = Int.max (Book.first book) (int_of_float (Float.floor v.x0)) in
   let i1 = Int.min (n - 1) (int_of_float (Float.ceil v.x1)) in
   if n > Book.first book && Book.rows book > 0 && i0 <= i1 then begin
-    heat_upload t book ~k ~j0:((i0 + org) asr k) ~j1:((i1 + org) asr k);
-    heat_uniforms t.heat.huni f book v plot ~k ~log ~stops;
+    let j0 = (i0 + org) asr k and j1 = (i1 + org) asr k in
+    let peak = Book.peak book ~k ~j0 ~j1 in
+    heat_upload t book ~k ~j0 ~j1;
+    heat_uniforms t.heat.huni f book v plot ~k ~log ~stops ~peak;
     ignore (Jsx.call t.d.queue "writeBuffer" [| t.heat.hbuf; i 0; t.heat.huni |]);
     if scissor f plot then begin
       use f t.heat.hbind t.d.heat_pipe;

@@ -59,8 +59,18 @@ val set_bars : t -> Bars.t -> unit
 val append_bar :
   t -> time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit
 
-val tick : t -> price:float -> volume:float -> unit
-(** A trade in the forming (last) bar. *)
+val tick : ?side:Trades.side -> t -> price:float -> volume:float -> unit
+(** One trade in the forming bar. Defaults to Unknown. Uses the bar start
+    or the last trade time, whichever is later. *)
+
+val set_trades : t -> Trades.t -> unit
+(** Replace the chart's tape without changing bar totals. The chart appends
+    live trades to this same tape. Call again after loading older trades. *)
+
+val book : t -> Book.t option
+val set_book : t -> Book.t -> unit
+(** Attach depth for the chart's source bars. Call [invalidate] after
+    [Book.record]. Replacing bars clears both tape and book. *)
 
 (** {2 Data feeds}
 

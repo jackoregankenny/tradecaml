@@ -1,72 +1,60 @@
 @@ portable
 
-(** Order-book depth over time, for a liquidity heatmap.
-
-    One column per bar holds the resting size at every price tick of a fixed
-    grid, as a byte on a log scale, merged into levels of [2^k] bars (the
-    largest size at each price) pinned to the bars' physical positions, like
-    {!Candles}' levels.
-
-    Without a level-2 feed, depth is synthesised from the bar path: a
-    background book thinning away from the price, walls (large resting
-    orders, often at round prices) that sit, get pulled, or fade once price
-    trades through them, and a few large prints per bar. It's deterministic
-    for a seed and follows the bars incrementally. Only the last {!cap} bars
-    get depth. *)
-
+(** Resting orders over time. One byte per price per bar. For example:
+    {[
+      let book = Book.create ~tick:0.25 ~row0:19800 ~rows:400 bars in
+      Book.record book depth
+    ]} *)
 type t : mutable_data
-
 val cap : int
-val create : ?seed:int -> unit -> t
+val create : tick:float -> row0:int -> rows:int -> Bars.t -> t
+(** Follow these bars, keeping the last 50,000. Row [r] is the Depth
+    price [row0 + r] in ticks. Prices outside this fixed window are
+    ignored. O(rows). Raises Invalid_argument unless [tick] is positive
+    and finite, [rows] is 1..8192 and all prices fit ±(max_int lsr 2). *)
 
-val sync : t -> Bars.t -> unit
-(** Bring the columns up to date: an appended bar costs one column, a live
-    tick redoes the last one, history in front costs its own columns. A price
-    leaving the grid or at least {!cap} new bars rebuilds everything
-    ({!epoch} changes). Smaller appends retire expired columns from the
-    visible range without releasing their backing storage. Missing closes
-    use the grid centre for depth and outlying closes use the nearest edge. *)
+val record : t -> Md.Depth.t -> unit [@@zero_alloc]
+val record_at : t -> i:int -> Md.Depth.t -> unit [@@zero_alloc]
+(** Take a snapshot for the forming bar, or for bar [i] when loading
+    history. Keep the largest size seen at each price, including across
+    sides. O(rows) with dense depth, O(rows log levels) with sparse depth.
+    Raises Invalid_argument without a bar in [\[first,length)]. *)
 
-val epoch : t -> int
-val changed : t -> int
-(** First bar whose column the last {!sync} changed at the end, or [max_int]. *)
+val record_rows : t -> int array -> unit [@@zero_alloc]
+(** As [record], from signed lots in row order as returned by [latest].
+    O(rows). Invalid_argument for wrong length, [min_int] or no bars. *)
 
-val front : t -> int
-(** When the last {!sync} added history in front: the physical position of
-    the previous first bar. When columns expire, the new first position.
-    Its merged groups changed. Otherwise [max_int]. *)
+val latest : t -> int -> int
+(** Lots at row [r] in the last snapshot for the forming bar. Positive
+    for bids, negative for asks. Larger side wins, bid on ties. Zero if
+    missing. Invalid_argument outside the grid. O(1). *)
 
+val has_depth : t -> int -> bool
+val depth : t -> int -> int -> int
+(** Has bar [i] had a snapshot? Its byte at row [r] is zero for no
+    orders, otherwise [1 + floor(4 * log2 lots)]. O(1). *)
+
+val bars : t -> Bars.t
 val origin : t -> int
-(** {!Bars.origin} at the last sync: group [j] of level [k] holds bars whose
-    physical position [i + origin] is in [\[j * 2^k, (j + 1) * 2^k)]. *)
-
 val first : t -> int
-(** First bar with a column; columns cover [\[first, length)]. *)
-
 val length : t -> int
-
 val rows : t -> int
 val tick : t -> float
 val row0 : t -> int
-(** Grid row [r] holds prices in [\[(row0 + r) * tick, (row0 + r + 1) * tick)]. *)
-
-val prepare : t -> int -> unit
-(** Build level [k] up to the last bar. Levels require [0 <= k < Sys.int_size - 1].
-    Invalid levels and group indices outside {!entries} raise [Invalid_argument]. *)
+(** The bars and their current origin, retained range, and grid. O(1). *)
 
 val entries : t -> int -> int * int
-(** Valid groups [\[a, b)] of level [k], after {!prepare}. *)
+(** Group numbers [\[a,b)] at level [k], O(1). Bar [i] belongs to group
+    [(i + origin) asr k]. Invalid_argument unless [0 <= k < Sys.int_size - 1]. *)
 
-val column : t -> k:int -> j:int -> Bytes.t * int
-(** Group [j] of level [k]: [rows] bytes from the returned offset, the
-    largest size per row over the group's bars, 0..255. Builds the level. *)
+val prepare : t -> int -> unit
+(** Warm all columns at a level. Reads also build missing groups on demand. *)
 
-val depth : t -> int -> int -> float
-(** Size at bar [i], grid row [r], in [\[0, 1\]]. *)
+val column : t -> k:int -> j:int -> Bytes.t
+val version : t -> k:int -> j:int -> int
+(** Borrow the [rows] bytes of group [j] until the next mutation, or
+    read its change counter (may wrap). Invalid_argument outside [entries].
+    O(1) cached, plus O(rows) per missing group down to the bars. *)
 
-val trades_per : int
-val trade_price : t -> int -> int -> float
-val trade_size : t -> int -> int -> float
-val trade_buy : t -> int -> int -> bool
-(** The [m]th large print of bar [i] ([0 <= m < trades_per]).
-    @raise Invalid_argument for an invalid print or a bar outside [\[first,length)]. *)
+val peak : t -> k:int -> j0:int -> j1:int -> int
+(** Largest byte across groups [j0..j1], clipped to [entries]. One read per group. *)
