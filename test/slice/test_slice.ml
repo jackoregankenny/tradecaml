@@ -254,11 +254,12 @@ let hunts () =
     run 512
   done
 
-(* Slides that wrap round inside a block of rows and across its edge. *)
+(* Slides that wrap round inside a block of rows and across its edge. The
+   blocks are full, so reading one row too far raises. *)
 let long_hunt () =
   let bins = [| 6; 1; 4 |] in
   let t = Charts.create ~bins and m = Model.create ~bins in
-  for i = 0 to 8200 do
+  for i = 0 to 8191 do
     let row = [| i mod 7 - 1; 0; i mod 5 - 1 |] and outcome = float (i * i mod 1009) in
     Charts.add t ~outcome row;
     Model.add m ~outcome row
@@ -266,7 +267,7 @@ let long_hunt () =
   Charts.select t ~chart:2 ~first:1 ~last:3;
   Model.select m ~chart:2 ~first:1 ~last:3;
   let _, run, _ = hunt_both t m in
-  List.iter run [4095; 1; 1; 4096; 7; 1; 8201; 100]
+  List.iter run [4095; 1; 1; 4095; 7; 1; 8184; 100]
 
 let chance ?least ~rounds t =
   let luck = Luck.create ?least t in

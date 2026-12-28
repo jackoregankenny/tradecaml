@@ -23,6 +23,7 @@ let axes = [|
 
 let create () = Charts.create ~bins:(Array.map (fun (_, _, axis) -> Axis.bins axis) axes)
 
+type trade = { bars : int array; outcome : float }
 type quote = { bid : int; ask : int; mid : float; bids : int; asks : int; side : int }
 
 let session rng =
@@ -48,8 +49,8 @@ let session rng =
 (* Quote one lot on each side up to the position limit. Renew on a price
    change or a fill. A trade earns half the gap plus the signed change
    in the middle price over the next ten seconds. *)
-let add_day rng charts =
-  let quotes = session rng in
+let day rng =
+  let quotes = session rng and trades = ref [] in
   let buy = ref 0 and sell = ref 0 and position = ref 0 in
   let _, _, move = axes.(3) in
   for i = 0 to seconds - 1 do
@@ -60,27 +61,26 @@ let add_day rng charts =
       let born, price, depth = if q.side > 0 then buy, q.bid, q.bids else sell, q.ask, q.asks in
       let outcome = float q.side *. (quotes.(i + horizon).mid -. float price) in
       let change = q.mid -. quotes.(Int.max 0 (i - 5)).mid in
-      Charts.add charts ~outcome
+      let bars =
         [| i / 1800; q.ask - q.bid - 1; 10 * depth / (q.bids + q.asks); Axis.bin move change;
-           Int.min 6 (i - !born); !position + limit |];
+           Int.min 6 (i - !born); !position + limit |]
+      in
+      trades := { bars; outcome } :: !trades;
       (* The opposite quote can return only after this fill frees capacity. *)
       if !position = limit then buy := i + 1;
       if !position = -limit then sell := i + 1;
       position := !position + q.side;
       born := i + 1
     end
-  done
+  done;
+  Array.of_list (List.rev !trades)
 
 let generate () =
   let rng = Gen.rng 708l in
-  fun charts -> add_day rng charts
+  fun () -> day rng
 
-(* A circular shift preserves both the overall average and runs of losses. *)
-let scramble src dst ~first ~stop =
-  let n = Charts.length src and bars = Array.make (Array.length axes) 0 in
-  for i = first to stop - 1 do
-    for chart = 0 to Array.length bars - 1 do
-      bars.(chart) <- Charts.place src ~chart i
-    done;
-    Charts.add dst ~outcome:(Charts.outcome src ((i + n / 3) mod n)) bars
-  done
+let add charts { bars; outcome } = Charts.add charts ~outcome bars
+
+(* Give each trade the result of one a third of the table away. The overall
+   average and the runs of losses stay as they were. *)
+let scrambled trades i = { (trades.(i)) with outcome = trades.((i + Array.length trades / 3) mod Array.length trades).outcome }

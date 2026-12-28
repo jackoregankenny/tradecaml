@@ -183,6 +183,25 @@ if (process.argv[2]) {
     frame(10);
     assert.equal(kept, 0);
     assert.match(status.textContent, /E · 0 trades/);
+    // A key carries on from what the program selected, not from the last key.
+    stock.key("Escape"); stock.key("ArrowLeft"); stock.key("ArrowLeft"); stock.key("ArrowLeft"); stock.key("Enter");
+    frame(10); assert.equal(range.textContent, "B");
+    choose(); frame(10); assert.equal(range.textContent, "C to D");
+    stock.key("ArrowRight", {shiftKey:true}); frame(10); assert.equal(range.textContent, "C to E");
+    stock.key("Enter"); choose(); stock.key("ArrowLeft"); stock.key("ArrowLeft", {shiftKey:true}); frame(10);
+    assert.equal(range.textContent, "C to D");
+    // A chart resized in the middle of a drag keeps the bar it started from.
+    stock.key("Escape"); stock.fire("pointerdown", point(130)); stock.fire("pointermove", point(140));
+    stock.clientWidth = 650; stock.resize(); stock.fire("pointermove", point(320)); frame(10);
+    assert.equal(range.textContent, "B to C");
+    devicePixelRatio = 1; stock.resize(); stock.fire("pointermove", point(321)); frame(10);
+    assert.equal(range.textContent, "B to C");
+    stock.fire("pointerup", point(321)); stock.fire("click", point(321));
+    // Narrow charts put the total on a line of its own, inside the picture.
+    stock.clientWidth = 175; stock.resize(); ctx.reset();
+    stock.fire("pointermove", point(160)); stock.fire("pointermove", point(50)); frame(10);
+    assert(ctx.texts().includes("Average 10.00 ± 1.00") && ctx.texts().includes("Total 20.00"));
+    devicePixelRatio = 2; stock.clientWidth = 350; stock.resize();
     clear.fire("click", {stopPropagation() {}});
     frame(11);
     assert(clear.hidden && kept === 8);
@@ -262,7 +281,7 @@ if (process.argv[2]) {
     const began = performance.now();
     const turns = finish();
     console.log("slice:", theme, "199 rounds in", Math.round(performance.now() - began), "ms across", turns, "frames");
-    assert.match(nodes.luck.textContent, /^1 time in 200 at most$/);
+    assert.match(nodes.luck.textContent, /^Never in 199 tries$/);
     nodes.narrow.fire("click");
     finish();
     assert.equal(nodes.average.textContent, "-0.14");

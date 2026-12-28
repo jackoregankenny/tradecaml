@@ -13,6 +13,8 @@ type panel = {
   mutable cursor : int;
   mutable anchor : int;
   mutable keyboard : bool;
+  mutable left : int;  (* the selection as the user last left it *)
+  mutable right : int;
   mutable said : string;
   mutable first : int;
   mutable last : int;
@@ -75,8 +77,7 @@ let draw t _ _ =
       let words =
         let selected = if first < 0 then "No selection" else "Selected " ^ p.shown in
         if p.keyboard && p.cursor >= 0 then begin
-          let label, stats = Plot.describe plot p.cursor in
-          label ^ ". " ^ stats ^ ". " ^ selected ^ ". " ^ Text.group (string_of_int (Charts.kept t.charts).#rows) ^ " " ^ t.noun ^ " kept."
+          String.concat ". " (Plot.describe plot p.cursor) ^ ". " ^ selected ^ ". " ^ Text.group (string_of_int (Charts.kept t.charts).#rows) ^ " " ^ t.noun ^ " kept."
         end else if t.dragging then p.said else selected
       in
       if words <> p.said then (p.said <- words; content p.status words)) t.panels;
@@ -103,6 +104,7 @@ let listen t p =
   in
   let select a b =
     let lo = Int.min a b and hi = Int.max a b in
+    p.left <- lo; p.right <- hi;
     if first () <> lo || last () <> hi then begin
       if lo < 0 then Charts.clear t.charts ~chart
       else Charts.select t.charts ~chart ~first:lo ~last:hi;
@@ -133,7 +135,8 @@ let listen t p =
     if not t.dragging && inside x y && Jsx.to_int (Jsx.get e "button") = 0 then begin
       moved := false;
       t.dragging <- true;
-      drag := Some (id e, x, gesture x);
+      (* The start in bars and CSS pixels, which hold if the chart is resized. *)
+      drag := Some (id e, x /. Plot.dpr plot, bin x, gesture x);
       ignore (Jsx.meth root "setPointerCapture" [| Jsx.get e "pointerId" |])
     end
   in
@@ -148,22 +151,22 @@ let listen t p =
         in
         Jsx.style root "cursor" shape;
         cursor (if over then i else -1) false
-    | Some (held, start, action) when held = id e ->
+    | Some (held, start, from, action) when held = id e ->
         cursor i false;
-        if !moved || Float.abs (x -. start) >= 3. *. Plot.dpr plot then begin
+        if !moved || Float.abs ((x /. Plot.dpr plot) -. start) >= 3. then begin
           moved := true;
           match action with
-          | New -> select (bin start) i
+          | New -> select from i
           | Resize anchor -> select anchor i
           | Move (lo, hi) ->
-              let delta = Int.max (-lo) (Int.min (limit - hi) (i - bin start)) in
+              let delta = Int.max (-lo) (Int.min (limit - hi) (i - from)) in
               select (lo + delta) (hi + delta)
         end
     | Some _ -> ()
   in
   let release e =
     match !drag with
-    | Some (held, _, _) when held = id e -> drag := None; t.dragging <- false; changed t
+    | Some (held, _, _, _) when held = id e -> drag := None; t.dragging <- false; changed t
     | _ -> ()
   in
   let click e =
@@ -177,18 +180,22 @@ let listen t p =
     let arrow delta =
       prevent ();
       let extend = Jsx.to_bool (Jsx.get e "shiftKey") in
+      (* Carry on from the last key, unless the pointer or the program has
+         moved the selection since. Then stretch the one on screen. *)
+      let lo = first () and hi = last () in
+      let fresh = not p.keyboard || p.left <> lo || p.right <> hi in
       let start =
-        if extend && not p.keyboard && first () >= 0 then begin
-          p.anchor <- (if delta > 0 then first () else last ());
-          if delta > 0 then last () else first ()
+        if extend && fresh && lo >= 0 then begin
+          p.anchor <- (if delta > 0 then lo else hi);
+          if delta > 0 then hi else lo
         end else begin
-          if not p.keyboard then p.anchor <- current;
+          if fresh then p.anchor <- current;
           current
         end
       in
       let i = clamp (start + delta) in
       cursor i true;
-      if extend then select p.anchor i else p.anchor <- i
+      if extend then select p.anchor i else (p.anchor <- i; p.left <- lo; p.right <- hi)
     in
     match Jsx.to_string (Jsx.get e "key") with
     | "ArrowLeft" -> arrow (-1)
@@ -255,7 +262,7 @@ let mount t ~parent ~title ~chart axis =
   attr status "role" "status";
   styles status ["position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)"];
   let plot = Plot.create surface t.theme t.charts chart axis t.format t.noun in
-  let p = { plot; header; range; clear; status; cursor = -1; anchor = 0; keyboard = false;
+  let p = { plot; header; range; clear; status; cursor = -1; anchor = 0; keyboard = false; left = -1; right = -1;
             said = "No selection"; first = -1; last = -1; shown = ""; detach = [] } in
   t.panels <- p :: t.panels;
   p.detach <- listen t p;
