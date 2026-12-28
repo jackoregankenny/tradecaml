@@ -13,6 +13,13 @@ let start f =
       | _ -> None)
   }
 
+let serial step domain f =
+  let rec run = function
+    | Done -> ()
+    | Before (i, op, k) -> run (k (step domain i op))
+  in
+  run (start f)
+
 let independent i a j b =
   match a, b with
   | New _, _ | _, New _ -> false
@@ -31,15 +38,10 @@ let explore name setup =
   let time = Sys.time () and count = ref 0 in
   let rec replay path pending =
     let step = memory () in
-    let serial d f =
-      let rec run = function
-        | Done -> ()
-        | Before (i, op, k) -> run (k (step d i op))
-      in
-      run (start f)
+    let write = serial step 0 and read = serial step 1 in
+    let writer, reader, finish =
+      try setup write read with e -> Printf.eprintf "%s setup\n%!" name; raise e
     in
-    let write = serial 0 and read = serial 1 in
-    let writer, reader, finish = setup write read in
     (* A path lists the depths where we chose the reader voluntarily.
        Branch again only beyond the replayed prefix. *)
     let last = match path with [] -> -1 | d :: _ -> d in
@@ -183,17 +185,12 @@ let latest keys initial publications polls write read =
 
 (* Exercise the last legal allocation with a small simulated heap. *)
 let limits () =
-  let step = memory () in
-  let rec run = function
-    | Done -> ()
-    | Before (i, op, k) -> run (k (step 0 i op))
-  in
   let invalid f =
     match f () with
     | exception Invalid_argument _ -> ()
     | _ -> failwith "oversized row accepted"
   in
-  run (start (fun () ->
+  serial (memory ()) 0 (fun () ->
     let n = Words.most in
     ignore (Ring.create ~capacity:n ~width:1);
     ignore (Ring.create ~capacity:3 ~width:(n / 4));
@@ -202,7 +199,7 @@ let limits () =
     ignore (Latest.create ~keys:1 ~width:(n / 3));
     ignore (Latest.create ~keys:(n / 3) ~width:1);
     invalid (fun () -> Latest.create ~keys:1 ~width:(n / 3 + 1));
-    invalid (fun () -> Latest.create ~keys:(n / 3 + 1) ~width:1)))
+    invalid (fun () -> Latest.create ~keys:(n / 3 + 1) ~width:1))
 
 let () =
   limits ();
