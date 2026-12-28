@@ -11,6 +11,7 @@
 
 <p align="center">
   <b>Building blocks for trading software.</b><br>
+  I built these for my own trading tools. Now they’re yours too.<br>
   Fast charts, live tables, order books, backtests and broker connections. Take one piece, or all of them.
 </p>
 
@@ -171,7 +172,7 @@ that ten seconds after it traded, the price had moved its way. Red means it hadn
 
 [Try it](https://jackoregankenny.github.io/tradecaml/hindsight.html), and point at any order
 to follow its life. The answers come from [`hindsight`](src/hindsight/README.md). On a real
-Nasdaq day we checked 120,000 random orders one message at a time, and
+Nasdaq day I checked 120,000 random orders one message at a time, and
 [every answer matched](src/hindsight/README.md#on-real-orders).
 
 ## Where does it lose money?
@@ -186,7 +187,7 @@ Nasdaq day we checked 120,000 random orders one message at a time, and
 </p>
 
 Each chart shows the same 60,000 made-up trades in a different way. Drag across one, and the
-others follow at once. Here we picked the trades made when few orders were waiting on our
+others follow at once. Here I picked the trades made when few orders were waiting on our
 side, and they lose money whatever the time of day.
 
 Look for long enough and you will always find something that seems to lose. So the page also
@@ -230,8 +231,8 @@ Error: This value is "immutable"
 </p>
 
 Luck is the other way to fool yourself, and no compiler can catch it. In the picture, 80
-trading rules run each morning and we keep the best one. By the afternoon it is worth about
-nothing. We also tried [540 rules](examples/sweep.ml) on six real stocks. The best one made
+trading rules run each morning and only the best one is kept. By the afternoon it is worth about
+nothing. I also tried [540 rules](examples/sweep.ml) on six real stocks. The best one made
 money in all six that morning, and in only one that afternoon.
 
 [Try to cheat](https://jackoregankenny.github.io/tradecaml/blind.html). There is also
@@ -249,7 +250,7 @@ Against TradingView’s Lightweight Charts, on the same page with the same milli
 | Memory | 148–166 MB | 0.9–2.3 GB |
 
 With 10,000 candles or fewer, both are perfectly smooth.
-[How we measured, and the full table](docs/performance.md#against-lightweight-charts-candles).
+[How I measured it, and the full table](docs/performance.md#against-lightweight-charts-candles).
 
 And some of the parts:
 
@@ -289,7 +290,7 @@ It looks like OCaml, and the compiler checks more for you.
 - **It can tell when code looks at something it shouldn’t.** That is how `blind` stops a
   test from peeking.
 - **It can promise that code makes no garbage.** Most programs stop now and then to clean up
-  memory. Over 220 of our functions are checked to make none, so they don’t cause those
+  memory. Over 220 functions here are checked to make none, so they don’t cause those
   pauses.
 - **It stops two cores changing the same thing at once.** That mistake is hard to find in a
   running program. Here it’s an error before you can run it.
@@ -299,7 +300,7 @@ It looks like OCaml, and the compiler checks more for you.
 ## Can I trust it?
 
 Most pieces are tested against a second version, written to be simple instead of fast.
-Thousands of random steps go through both, and every answer must match. We also test against
+Thousands of random steps go through both, and every answer must match. They are also tested against
 real data and other people’s software: `blind` agrees with a separate replay on
 [1.18 million real trades](src/blind/README.md#how-its-tested), and `fix` trades with
 [QuickFIX](src/fix/README.md#how-its-tested), a well-known FIX engine.
@@ -307,7 +308,7 @@ real data and other people’s software: `blind` agrees with a separate replay o
 It is still young. Names and functions may change. It isn’t on opam, OCaml’s package site,
 so you install it from here. There are no ready-made exchange connections: you write a small
 adapter, and [here are two to copy](test/md/binance_spot.ml). `fix` has never been connected
-to a real broker. [Everything we know is missing](docs/known-gaps.md).
+to a real broker. [Everything I know is missing](docs/known-gaps.md).
 
 ## More to read
 
@@ -317,7 +318,7 @@ to a real broker. [Everything we know is missing](docs/known-gaps.md).
 [What’s next](docs/roadmap.md) · [Help out](CONTRIBUTING.md)
 
 The demos use made-up market data. [The gallery](https://jackoregankenny.github.io/tradecaml/gallery.html) also
-shows live Bitcoin prices, trades and orders from Binance. We have no connection to TradingView, Binance or
+shows live Bitcoin prices, trades and orders from Binance. tradecaml has no connection to TradingView, Binance or
 Jane Street.
 
 Free to use under the [MIT licence](LICENSE). The copy of [`ppx_css`](.oxcaml/vendor/ppx_css)
