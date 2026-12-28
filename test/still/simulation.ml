@@ -12,7 +12,7 @@ let delay t draw start fall stop =
       grow t i;
       A.set t.live i (draw () -. (if i >= start then fall else 0.));
       insert t i;
-      update t i (coin (A.length t.back + i));
+      update t i;
       t.length <- i + 1;
       if box (chance t) <= 0.05 then t.length - start else loop (i + 1)
     end
@@ -23,14 +23,16 @@ let waits full =
   List.iter (fun m ->
     List.iter (fun fall ->
         let guesses = Array.make (if full then 151 else 121) 0 in
+        let stop = min (10 * m) (int_of_float (100. /. (fall *. fall))) in
         let actual = Array.mapi (fun i _ ->
             let a = Float.Array.init m (fun _ -> normal ()) in
             guesses.(i) <- Still.wait (Still.create a) ~worse:fall;
-            delay (Inspect.create a) normal 0 fall (min (10 * m) (int_of_float (100. /. (fall *. fall))))) guesses in
+            delay (Inspect.create a) normal 0 fall stop) guesses in
         let a = median actual and b = median guesses in
         Printf.printf "m=%d fall=%.3f hit=%d median=%d wait=%d ratio=%.3f\n%!" m fall
           (Array.fold_left (fun n x -> n + Bool.to_int (x < max_int)) 0 actual) a b (float b /. float a);
-        assert (float a <= 1.5 *. float b && float b <= 1.5 *. float a))
+        (* If half never noticed, the guess must be a long wait too. *)
+        assert (float (min a stop) <= 1.5 *. float b && (a = max_int || float b <= 1.5 *. float a)))
       (if full then [0.1; 0.15; 0.2; 0.25; 0.5; 1.]
        else if m = 2000 then [0.1; 0.25; 0.5; 1.] else [0.25; 0.5; 1.]))
     [250; 500; 1000; 2000]
@@ -38,6 +40,25 @@ let waits full =
 let tails () =
   let a = normal () and b = normal () and c = normal () in
   normal () /. sqrt (a *. a +. b *. b +. c *. c)
+
+(* Many equal results, where the proof only covers one look at a time. *)
+let ties () =
+  let two p () = if u () < p then 1. else 0. in
+  let three p () = let x = u () in if x < p /. 2. then -1. else if x < p then 1. else 0. in
+  let draws =
+    ["one in 2", two 0.5; "one in 5", two 0.2; "one in 50", two 0.02;
+     "5% trade", three 0.05; "20% trade", three 0.2;
+     "ticks", (fun () -> Float.round (normal ())); "coarse ticks", (fun () -> Float.round (normal () /. 2.));
+     "steady, rare loss", (fun () -> if u () < 0.9 then 1. else -9.);
+     "2% trade", (fun () -> if u () < 0.98 then 0. else normal ())] in
+  List.iter (fun m -> List.iter (fun (name, draw) ->
+      let alerts = ref 0 in
+      for _ = 1 to 400 do
+        if delay (Inspect.create (Float.Array.init m (fun _ -> draw ()))) draw 0 0. 600 < max_int then incr alerts
+      done;
+      Printf.printf "%s, m=%d, 400 trials, ever alerted %d\n%!" name m !alerts;
+      assert (!alerts <= 20)) draws)
+    [1; 10; 60; 250; 4461]
 
 let promises (name, draw) =
   let alerts = ref 0 and misses = ref 0 in
@@ -56,7 +77,7 @@ let promises (name, draw) =
   assert (!alerts <= 5 && !misses <= 5)
 
 let () =
-  if Array.length Sys.argv > 1 then waits true
+  if Array.length Sys.argv > 1 then (ties (); waits true)
   else begin
     waits false;
     let late = Array.init 101 (fun _ ->
@@ -65,5 +86,6 @@ let () =
     Printf.printf "Median delay after 1000 unchanged days: %d\n%!" days;
     assert (days > 50 && days < 160);
     List.iter promises ["normal", normal; "fat tails", tails; "skew", (fun () -> log (1. -. u ()));
-                        "ties", (fun () -> floor (u () *. 3.))]
+                        "three ticks", (fun () -> floor (u () *. 3.));
+                        "mostly flat", (fun () -> if u () < 0.9 then 0. else normal ())]
   end

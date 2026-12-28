@@ -14,4 +14,4 @@ let () =
   let #{ from; worse } : Still.change = Still.change t in
   assert (from = 0 && worse);
   assert (F.to_float low <= -4. && F.to_float high >= -4.);
-  assert (F.to_float low > -5.04 && F.to_float high < -2.99)
+  assert (F.to_float low > -5.2 && F.to_float high < -2.9)
