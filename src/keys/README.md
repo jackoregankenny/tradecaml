@@ -1,12 +1,17 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `keys` · `tradecaml.keys`
+# `keys`: keyboard shortcuts and a command bar
 
-Key bindings, a fuzzy matcher and a command registry: what sits behind a
-terminal's shortcuts, its Cmd-K palette and a Bloomberg-style command line.
-It is headless: the caller turns its own key events (DOM or TTY) into
-chords and passes a timestamp, and gets back what fired. It has no timers,
-no renderer and no dependencies.
+Turn key presses into commands, find a command from a few letters, or complete a stock
+code as someone types. You supply the keys and the time and draw the results. It works
+in a terminal or a browser, with no timers or extra libraries.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.keys` to
+`libraries` in your `dune` file.
+
+Start with [a runnable shortcut](../../examples/keys_example.ml). Here’s how to add
+arguments and search. Open `Keys` and supply your own symbol table, chart action and key
+event handlers. `Interval` comes from [`tradecaml.market`](../market/README.md).
 
 ```ocaml
 (* Symbols complete through the caller's own table. *)
@@ -35,73 +40,135 @@ let on_keydown e =
   match chord with
   | Some c when not (in_text_field () && Keymap.printable c) -> (
       match Keymap.feed km ~scope:(focus_scopes ()) ~now:e.time_stamp c with
-      | Fired name -> ignore (Command.invoke r name)
+      | Fired name -> (
+          match Command.invoke r name with
+          | Ok () -> ()
+          | Error _ -> open_command_bar name)            (* "chart" still needs a symbol *)
       | Pending -> show_pending (Keymap.pending km ~now:e.time_stamp)
       | Unbound -> ())
   | _ -> ()
 ```
 
-| Module | What it does |
+| Name | What it does |
 |---|---|
-| [`Keymap`](keymap.mli) | Chords (`Mod-k`, `Shift-ArrowUp`, `F8`) and sequences (`g c`) with `parse` and a canonical `to_string`. `Mod` is Cmd on macOS and Ctrl elsewhere. Bindings live in scopes that follow focus: `feed` takes the active scope stack, innermost first, and returns `Fired`, `Pending` or `Unbound`. A half-typed sequence times out against the caller's clock. `conflicts` reports two actions on the same keys and sequences shadowed by a shorter one. `unreachable` says why a terminal can't deliver a sequence, `bindings` lists what is reachable in a scope stack (for a cheat sheet, or a command's keys), `all` lists every binding with whether it is a default, the user's or a replaced default (for a settings screen), and the user's overrides are saved and loaded as plain text. `modifiers` and `key_name` draw keycaps; `printable` says which chords to skip while a text field has focus. |
-| [`Fuzzy`](fuzzy.mli) | Subsequence matching, case-insensitive, under a scoring rule stated in full at the top of [`fuzzy.mli`](fuzzy.mli): points per character, a bonus for word starts and consecutive runs, a cost per gap, and a bonus for a whole-query prefix. `positions` gives the matched offsets for highlighting, and `top` finds the k best over a string table. |
-| [`Command`](command.mli) | Argument kinds (`Symbol`, `Int`, `Float`, `Choice`, `Text`, and `Word` for one the caller defines, such as an interval), a registry that tools add to when they mount and remove from when they go (binding and unbinding their keys), and two ways in. `search` is the palette: the whole input against every name and title. `complete` is the command line: it says which argument is being typed and offers commands and values apart. Both rank by fuzzy score, then recency. The symbol comes first or after the name: `BTCUSDT chart 5m` and `chart BTCUSDT 5m` are the same. |
+| [`Keymap`](keymap.mli) | Matches a key combination or sequence to an action, taking account of which control has focus |
+| [`Fuzzy`](fuzzy.mli) | Finds names containing the letters you typed in order and tells you where to highlight them |
+| [`Command`](command.mli) | Keeps commands, their arguments and shortcuts together, and runs them by name |
 
-## How it works
+## Add a command
 
-- **Feeding keys.** For the keys typed so far, the innermost scope with a binding that equals or extends them decides. An exact match fires at once and a longer one leaves the sequence pending. So a ladder's `b` beats the workspace's `b` while the ladder has focus, and the workspace's `g c` still works through a ladder that only binds `g g`. A key that completes nothing ends the sequence, as in VS Code; it isn't retried on its own.
-- **Letters and Shift.** Letters are stored lower case with Shift as a modifier, and the event's Shift flag decides, so Caps Lock doesn't change bindings. Other characters already include Shift (`?` is `?`), so `parse` rejects `Shift-1`: it is `!` on one layout and `+` on another. When parsing, `G` alone means Shift-g, but `Ctrl-K` is Ctrl-k, because that is how people write it.
-- **Layouts.** With Ctrl, Alt or Meta held, a key the layout turned into something else falls back to the physical key (`KeyboardEvent.code`): Option-k on a Mac types `˚`, and Ctrl-с on a Russian layout is Ctrl-c. ASCII keys are taken as typed, so a Dvorak user's Ctrl-k is their k. AltGr arrives from a browser as Ctrl+Alt; the caller passes neither when `AltGraph` is held.
-- **Terminals.** A `tty` record describes what a terminal sends: Super, the kitty protocol's disambiguation, Alt, modifiers on special keys, and the highest F-key. `xterm` and `kitty` are presets; anything else is a record update. Without the kitty protocol, Ctrl-i is Tab, Ctrl-m is Enter, Ctrl-[ is Escape, Ctrl-Shift-k arrives as Ctrl-k, and Cmd never arrives at all. That means a `Mod-k` table built for macOS is unreachable in a terminal on macOS, and `unreachable` says so.
-- **Overrides.** These are kept apart from the defaults, so new defaults still arrive. One line per sequence, `scope action = keys`, with `*` for global and nothing after `=` to unbind. Actions are names, so an override can give keys to a command that has none by default.
-- **Scoring.** Each matched character scores 16, and 8 more if it starts a word or follows the previous match. A gap of g characters costs g + 2, capped at 6, and a candidate that starts with the query gets 32 more. One character earns at most 24 and a prefix match at least 24m + 32, so an exact prefix always ranks first. The cap is below a word start's worth, so word initials beat a close scattered pair however far apart the words are (`oc`: `overview chart` 42, `focus` 40). The best placement is found by a dynamic programme over (query character, candidate position), like fzf's v2 algorithm, with each row filled left to right in one pass. A capped gap cost is the better of two running maxima: one charged 1 more per step, and the row's best so far charged the cap. Before the programme runs, a greedy forward and backward pass rejects non-matches in one scan of the candidate and narrows each row to the columns a match could use. A 256-byte class table makes the word-start test two loads.
-- **The palette.** Each keystroke scores every command's name and title, sorts the matches by score, recency and name, and only then builds the winners: their highlight positions and their keys, from one read of the keymap.
-- **No `Hashtbl`.** Even `Hashtbl.Make` over strings links polymorphic compare and the Printf runtime into the js_of_ocaml bundle (a test program using this library went from 138 KB to 299 KB of unminified JS with it), which `scripts/bundle.sh` forbids. Scopes and commands are few, so they are association lists. `Random` links them too, so the JS check below uses its own generator.
+Register it when the control appears and remove it when it goes. If you gave `create` a
+keymap, the command’s own shortcuts come and go with it. Shortcuts the user set stay.
+Arguments can be a stock code (`Symbol`), `Int`, `Float`, `Choice`, `Text` or a `Word` you
+define. `BTCUSDT chart 5m` and `chart BTCUSDT 5m` mean the same thing.
 
-## OxCaml here
+| Call | What you get |
+|---|---|
+| `search` | Matches for the whole input against names and titles, with highlights and shortcuts |
+| `complete` | The argument being typed, with separate suggestions for commands and values |
+| `Fuzzy.top` | Positions of the best `k` names in your array |
+| `Fuzzy.positions` | Byte positions to highlight within one name |
 
-- `Fuzzy.score` and every function under it, and the top-k scan with its heap, are `[@zero_alloc]`, checked in release builds. Growing the scratch for a candidate longer than any before it is one `[@zero_alloc assume] [@inline never]` slow path. Drop the `int array` annotation from a heap helper and the build fails: an unannotated array might hold floats, and reading one would box.
-- `Keymap` and `Command` run once per keystroke over tens or hundreds of entries, so they are plain OCaml, written for clarity.
+Both searches prefer better matches, then recent commands. `search` breaks remaining
+ties by name. For a ready-made browser control use [`Palette_view`](../web/README.md#a-command-bar).
 
-## Tested and measured
+## Decide which shortcut wins
 
-- **Tests** ([test/keys/test_keys.ml](../../test/keys/test_keys.ml)): qcheck properties check that:
-  - 2,000 random chord sequences survive `parse (to_string s)`;
-  - over 5,000 random pairs, `score` and `positions` follow the rule, against a brute-force scorer over every placement;
-  - over 5,000, a match exists exactly when the query is a subsequence, with valid positions;
-  - over 5,000, an exact prefix outranks any non-prefix match;
-  - over 300 random tables, `top` agrees with sorting every score;
-  - over 1,000 random keymaps and key streams, `feed` agrees with a model written from the interface's description.
+Use `parse` to read a shortcut and `to_string` to write it consistently. `Mod` means Cmd
+on a Mac and Ctrl elsewhere. Pass `feed` the time and a list of scopes, the controls
+that can handle the key, innermost first.
 
-  Unit checks cover sequences, timeouts, cancel, scope precedence, the cheat sheet, conflicts, layouts, override save and load, the TTY rules, the palette, and command-line parsing, completion, recency and execution. Checks named `R1` to `R15` are the regressions from review.
-- **In JS** ([test/keys/js](../../test/keys/js)): `dune build --root . --profile release @test/keys/js/js` compiles a small program with js_of_ocaml, fails if the bundle links polymorphic compare or Printf, and runs it under Node.
-- **Benchmark** ([bench/keys_bench.ml](../../bench/keys_bench.ml)), on an M4 Pro, performance cores, release build. First, fuzzy top 20 over 100,000 synthetic tickers (`BTCUSDT`, `ETH-PERP`, `SOLUSD_240329`, `AAPL.O`), with 200 queries per length, half prefixes and half scattered:
+| Result | What happened |
+|---|---|
+| `Fired` | An exact match gives you the action name. `Command.invoke` runs it if every argument has a default. Otherwise ask for what’s missing |
+| `Pending` | The keys so far start a longer sequence. Your clock sets the timeout |
+| `Unbound` | Nothing matches. The sequence ends without trying the last key again |
 
-  | Query length | Mean | p50 | p99 | Worst | Per symbol |
-  |---|---|---|---|---|---|
-  | 1 | 2.2 ms | 2.1 ms | 4.0 ms | 4.4 ms | 22 ns |
-  | 2 | 2.1 ms | 2.0 ms | 2.9 ms | 2.9 ms | 21 ns |
-  | 3 | 2.0 ms | 1.9 ms | 3.2 ms | 3.3 ms | 20 ns |
-  | 4 | 2.0 ms | 1.9 ms | 2.5 ms | 2.6 ms | 20 ns |
-  | 6 | 1.9 ms | 1.8 ms | 2.2 ms | 2.2 ms | 19 ns |
-  | 8 | 1.8 ms | 1.7 ms | 2.0 ms | 2.0 ms | 18 ns |
+The first scope with an exact or longer match wins. A price ladder’s `b` beats the
+page’s `b` while the ladder has focus. If the ladder only has `g g`, the page’s `g c`
+still works. Skip `printable` keys in text fields.
 
-  The cost is mostly the greedy pre-scan, which touches every symbol; the full programme runs only on matches. The scan allocates nothing: the 33 to 39 words a query shows are the compiled query, the 20-element result and the benchmark's own clock.
+| To show or change shortcuts | Use |
+|---|---|
+| Key labels | `modifiers` and `key_name` |
+| Keys that work in the current scopes | `bindings` |
+| Defaults, user settings and replaced defaults | `all` |
+| Duplicate shortcuts or sequences hidden by a shorter one | `conflicts` |
+| Why a terminal can’t send a shortcut | `unreachable` |
 
-  Second, the realistic case: a palette of 3,000 titled commands, 300 with keys, typed one key at a time. `search` and `complete` take 0.27 to 0.42 ms per keystroke (worst 0.6 ms).
+Save user changes separately so new defaults still arrive. Use one line per sequence,
+`scope action = keys`. Use `*` for the whole app. Leave the right side blank to remove a
+shortcut. You can give keys to any named action, even one with no default.
 
-  Under Node the same code is slower: about 16 ms for a top 20 over 100,000, and 18 ms per keystroke for a 13-character search where all 3,000 titles match. js_of_ocaml compiles from bytecode, so none of the native inlining applies.
+## Keyboard layouts and terminals
 
-## Interview topics it exercises
+| Key | How it reads |
+|---|---|
+| `G` alone, `Ctrl-K` | Shift-g and Ctrl-k. The Shift flag decides for letters, so Caps Lock has no effect |
+| `?` or `!` | Use the character itself. `Shift-1` is rejected because it can mean `!` or `+` |
+| Ctrl, Alt or Meta with a changed character | Falls back to the physical `KeyboardEvent.code` for non-ASCII input, such as Mac Option-k (`˚`) or Russian Ctrl-с. ASCII stays as typed, including Dvorak Ctrl-k |
+| AltGr | Browsers may send Ctrl and Alt together. Pass neither when `AltGraph` is held |
 
-Edit-distance-style dynamic programming and how to bound it, top-k with a
-bounded heap, allocation-free inner loops, prefix-tree semantics without a
-trie, input-event normalisation across platforms and terminals, and
-keeping user configuration apart from defaults.
+Start with `xterm` or `kitty`. The `tty` settings describe Super, whether the terminal can
+distinguish similar keys, Alt, modifiers on special keys and the highest function key.
+With `xterm`, Ctrl-i arrives as Tab, Ctrl-m as Enter, Ctrl-[ as Escape and Ctrl-Shift-k as
+Ctrl-k. A Mac’s `Mod-k` uses Cmd, so it needs a terminal that sends Super keys.
 
-## Not yet
+There’s no key release, hold-to-preview, shortcut recorder or shortcut list widget.
 
-A scorer shaped for js_of_ocaml (see the Node numbers above), key-up events and held modifiers (as with hold-to-peek), a chord recorder
-for a "press the new keys" settings UI, Unicode case folding in `Fuzzy`
-(only ASCII is folded), and the palette and cheat-sheet widgets
-themselves, which belong to the renderers.
+## How names rank
+
+Use ASCII names. Only ASCII ignores case. Matching works on bytes, so a non-ASCII
+character can match pieces of different characters. Byte positions match JavaScript
+string positions only for ASCII.
+
+| Match | Points |
+|---|---:|
+| Each character | 16 |
+| Starts a word or follows the last match directly | +8 |
+| Gap of `g` characters | Subtract `g + 2`, at most 6 |
+| Whole query at the start | +32 |
+
+The best placement wins. A match at the start always beats a scattered one. A word
+start earns more than any gap costs, so `oc` scores 42 for `overview chart` and 40 for
+`focus`. [The full rule](fuzzy.mli).
+
+## Tests and speed
+
+[The tests](../../test/keys/test_keys.ml) compare against simple versions that try every
+placement, sort every score or follow the shortcut rules step by step.
+
+| Random cases | Check |
+|---|---|
+| 2,000 sequences | Write and read back the same keys |
+| 5,000 pairs each | Scores and highlights, letters in order, and matches at the start winning |
+| 300 tables | Best matches agree with a full sort |
+| 1,000 keymaps and key streams | Same actions as the simple version |
+
+Fixed cases cover shortcuts, layouts, terminals, settings, commands and 15 past problems.
+`scripts/build.sh @test/keys/js/js` runs [the Node check](../../test/keys/js). It also
+checks that the JavaScript leaves out `Printf` and OCaml’s general comparison code.
+Using `Hashtbl` brought them in and took a test file from 138 KB to 299 KB before shrinking.
+
+Run `scripts/bench.sh keys_bench`. On the fast cores of an M4 Pro, the
+[release build](../../bench/keys_bench.ml) found the best 20 of 100,000 made-up codes
+such as `BTCUSDT` and `AAPL.O`. Each length had 200 searches, half at the start and half
+scattered. Half the searches finished by p50 and 99% by p99.
+
+| Query length | Mean | p50 | p99 | Worst | Per symbol |
+|---|---|---|---|---|---|
+| 1 | 2.2 ms | 2.1 ms | 4.0 ms | 4.4 ms | 22 ns |
+| 2 | 2.1 ms | 2.0 ms | 2.9 ms | 2.9 ms | 21 ns |
+| 3 | 2.0 ms | 1.9 ms | 3.2 ms | 3.3 ms | 20 ns |
+| 4 | 2.0 ms | 1.9 ms | 2.5 ms | 2.6 ms | 20 ns |
+| 6 | 1.9 ms | 1.8 ms | 2.2 ms | 2.2 ms | 19 ns |
+| 8 | 1.8 ms | 1.7 ms | 2.0 ms | 2.0 ms | 18 ns |
+
+Most time goes on checking each name for a possible match. Only matches need full
+scoring. The scan uses no new memory once it has space for the longest name. The query,
+results and clock use 33 to 39 words per search.
+
+With 3,000 titled commands, 300 with shortcuts, `search` and `complete` took 0.27 to
+0.42 ms per key, at worst 0.6 ms. The JavaScript version lacks the native compiler’s
+shortcuts. In Node the best 20 took about 16 ms. A 13-character search matching all
+3,000 titles took 18 ms per key.
