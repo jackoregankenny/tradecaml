@@ -1,7 +1,10 @@
 #!/bin/sh
-# Separate from @runtest because the peer needs Go and its module cache.
+# Check the FIX session against QuickFIX/Go, over localhost.
+#   scripts/check-quickfix.sh
+# Needs Go, and downloads QuickFIX the first time, so it isn't in @runtest.
 set -eu
 cd "$(dirname "$0")/.."
+. scripts/env.sh
 target=test/fix/quickfix/check.exe
 scripts/build.sh "$target"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/quickfix.XXXXXXXX")
@@ -17,7 +20,7 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 (
   cd test/fix/quickfix
-  taskpolicy -b go build -p 2 -mod=readonly -o "$tmp/peer" .
+  cool go build -p 2 -mod=readonly -o "$tmp/peer" .
   go list -m -f '{{.Dir}}' github.com/quickfixgo/quickfix > "$tmp/module"
 )
 spec=$(cat "$tmp/module")/spec

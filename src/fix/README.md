@@ -79,6 +79,12 @@ from the rules, without looking at this code, against a plain second implementat
 Random runs then compare everything the two would send, damage messages, cut connections
 mid-message, and restart from files that were cut short.
 
+`scripts/check-quickfix.sh` connects it to
+[QuickFIX/Go](https://github.com/quickfixgo/quickfix), an engine it shares nothing with.
+In 42 runs they trade a thousand orders and reports, lose the connection mid-message,
+restart from a file, skip orders that shouldn't be sent again, start from 1, go quiet, and
+send each other wrong names and numbers. Both sides check every message.
+
 ## Measurements
 
 `scripts/bench.sh bench_fix` on an Apple M4 Pro on mains power. The
