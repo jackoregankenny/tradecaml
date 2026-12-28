@@ -7,6 +7,10 @@ on:
   pull_request:
     paths:
       - scripts/install.sh
+      - scripts/build.sh
+      - scripts/env.sh
+      - dune-project
+      - "*.opam"
       - starter/**
       - .github/workflows/install.yml
 
