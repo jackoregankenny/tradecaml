@@ -72,8 +72,9 @@ let check_places n = if n < 0 || n > 18 then invalid_arg "Fix: places must be fr
 
 (* {1 Writing} *)
 
-(* The blit is inside both: [pos] <= [size w.bytes] <= [size bytes]. *)
+(* The blit is inside both: [pos] <= [size w.bytes], as checked, <= [size bytes]. *)
 let[@zero_alloc assume] [@inline never] grow (w : writer @ local) need =
+  if w.pos > size w.bytes then invalid_arg "Fix: outside the buffer";
   let bytes = allocate (Grow.next ~have:(size w.bytes) ~need) in
   unsafe_blit w.bytes 0 bytes 0 w.pos;
   w.bytes <- bytes
@@ -218,10 +219,28 @@ let[@zero_alloc] read_field c limit =
 
 type frame =
   | More  (* The rest hasn't arrived. *)
-  | Damaged  (* Skipped. The cursor is where to look for the next. *)
   | Complete
+  | Damaged  (* Skipped. The cursor is where to look for the next. *)
+  | Lost  (* Damaged, and what looks like the next might be data inside it. *)
 
-let skip c off = restart c off; Damaged
+(* Whether any field read is data or its length. The two tags are next to each
+   other but for a few. *)
+let has_data m =
+  let found = ref false and i = ref 0 in
+  while !i < m.stop do
+    (match abs m.fields.(!i) with
+     | 0 -> ()
+     | 89 | 1527 | 1697 | 42486 | 42684 | 42982 -> found := true
+     | k ->
+         if data_after k > 0 || data_after (k-1) = k || data_after (k+1) = k then found := true);
+    i := !i + 3
+  done;
+  !found
+
+let skip c off =
+  let lost = has_data c.m in
+  restart c off;
+  if lost then Lost else Damaged
 
 (* Whether the fields up to the checksum, which starts at [p], add up. *)
 let sound c p =
@@ -241,15 +260,16 @@ let[@inline] overlong b p limit =
   get b (p+3) <> '\001' && get b (p+4) <> '\001' && get b (p+5) <> '\001' &&
   get b (p+6) <> '\001'
 
-(* Read on until the message at [start] is whole. The lengths of data fields
-   apart, this goes by separators, not by what the message says of its length:
-   when that is wrong it must not swallow the message after. *)
+(* Read on until the message at [start] is whole. Data fields apart, this goes by
+   separators, not by what the message says of its length: when that is wrong it
+   must not swallow the message after. *)
 let[@zero_alloc] rec frame c limit =
   let p = c.pos and b = c.m.buf in
   if p > c.start && starts b p limit "8=FIX" then skip c p
   else if overlong b p limit then skip c (if get b (p+6) = '8' then p+6 else p+7)
   else if not (read_field c limit) then
-    if limit - c.start >= longest then skip c limit else More
+    (* What starts at [p] may be the next message. *)
+    if limit - c.start >= longest then skip c (if p > c.start then p else limit) else More
   else if c.m.fields.(c.m.stop-3) = 10 then
     if sound c p then Complete else skip c c.pos
   else if c.pos - c.start >= longest then skip c c.pos

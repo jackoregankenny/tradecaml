@@ -24,10 +24,14 @@
       Session.flush s (Unix.write socket)
     ]}
 
-    Times are nanoseconds since 1970, UTC. One earlier than the last counts as
-    the last. Use a session on one domain. Apart from what your functions do, a
-    session allocates only to grow. It keeps everything it has sent, in case it is
-    asked for again.
+    Times are nanoseconds since 1970, UTC. If the clock is put back, whatever was
+    due stays as far off as it was. Use a session on one domain. Apart from what
+    your functions do, a session allocates only to grow. It keeps everything it has
+    sent, in case it is asked for again.
+
+    The functions you give it run while it is halfway through something. Only the
+    one that {!receive} gives messages to may change the session. From any other,
+    that raises [Invalid_argument].
 
     {{:https://github.com/jackoregankenny/tradecaml/blob/main/test/fix/rules.md}The
     rules it follows} are listed one by one, with the tests of each. *)
@@ -56,7 +60,9 @@ val create :
     to send it again. It gets each such message in turn, as it was. An order that
     was right a minute ago seldom is now, so say no to those, then ask what became
     of them: the other side may have had them after all. Raising {!Message.Invalid},
-    because a field you wanted to look at isn't there, is also a no.
+    because a field you wanted to look at isn't there, is also a no. After any other
+    exception from [resend] or [logon] the state is {!Over}, as what was being sent
+    is incomplete. They can ask for it again on the next connection.
     @raise Invalid_argument if [heartbeat < 1], or if a name is empty or has the
     separator in it, or [header] isn't whole fields that {!Writer} would take. *)
 
@@ -86,13 +92,15 @@ val accepted : ?reset:bool -> t -> now:int -> unit
 
 val logout : t -> now:int -> string -> unit
 (** Ask to finish, with a reason if it isn't [""]. Messages can still arrive
-    until the state is {!Over}, which takes ten seconds at most. Does nothing if
-    {!Off}, {!Logging_out} or {!Over}. *)
+    until the state is {!Over}, which takes ten seconds at most, or no time if you
+    were still {!Logging_on}. Does nothing if {!Off}, {!Logging_out} or {!Over}.
+    @raise Invalid_argument if the reason has the separator in it. *)
 
 val disconnected : t -> unit
 (** The connection has gone. What you sent may not have arrived, or not even been
     flushed. Once logged on again, the other side asks for what it missed. Does
-    nothing if {!Off}. *)
+    nothing if {!Off}.
+    @raise Invalid_argument from inside {!receive}, which has a message out on loan. *)
 
 val reason : t -> string
 (** Why the state last became {!Over}: what the other side's [Logout] said, or
@@ -116,15 +124,17 @@ val receive :
     [read].
 
     A message damaged on the way, or longer than a million bytes, is skipped, then
-    asked for again. If something can't be put right, such as a number lower than
-    expected, a wrong name or a clock more than two minutes out, the session sends a
-    [Logout] that says so and is {!Over}.
+    asked for again. If something can't be put right on this connection, the session
+    sends a [Logout] that says so and is {!Over}. That goes for a number lower than
+    expected, a wrong name, a clock more than two minutes out, or damage to a message
+    with a data field in it, as there is no telling where that ends. After the last
+    three, the message at fault comes again on the next connection.
     @raise Invalid_argument if {!Off}, or from inside [f]. *)
 
 val flush : t -> (Bytes.t -> int -> int -> int) @ local -> unit
 (** Calls [write buffer offset length] with what there is to send, once, unless
     there is nothing. It returns how many bytes it took. The rest wait. Once you
-    have used {!save}, this offers only what has been saved. *)
+    have used {!save} or {!restore}, this offers only what has been saved. *)
 
 val unsent : t -> int [@@zero_alloc]
 (** Bytes waiting for {!flush}. *)
@@ -146,19 +156,32 @@ val send : t -> now:int -> string -> (Writer.t @ local -> unit) @ local -> int
     and returns its number ([MsgSeqNum]). If [f] raises, nothing is sent and no
     number is used.
     @raise Invalid_argument unless {!Ready}, if the session sends this kind itself
-    (0 to 5 and A), or if the message comes to more than a million bytes. *)
+    (0 to 5 and A), if [kind] is longer than 32 bytes, or if the message comes to
+    more than a million. *)
 
 (** {1 Starting again after a crash}
 
     Numbers must carry on from where they were, or the other side will hang up.
-    So keep two things: the bytes you sent, by calling {!save} before each
-    {!flush}, and {!expected}, after you have dealt with a message. *)
+    So keep two things, the bytes you sent and {!expected}. The order matters:
+
+    + {!receive}, and store what the messages changed.
+    + {!save} all there is. That has your answers to them.
+    + Store {!expected}. Any earlier, and a crash loses the messages or your answers.
+    + {!flush}.
+
+    After a crash anywhere in between, some messages come again. {!Message.again} says
+    so, but not whether you had dealt with them. Only something of theirs can, such as
+    the [ExecID] (17) of a fill. If the machine may go down too, and not only your
+    program, [fsync] both before you {!flush}.
+
+    With [~reset:true] both start afresh: a new file, and 1 for {!expected}. Store the
+    two as a pair before that {!flush}. The old {!expected} with the new file would
+    pass over messages without a word. Keep the old pair until you are {!Ready}. *)
 
 val save : t -> (Bytes.t -> int -> int -> int) @ local -> unit
 (** As {!flush}, but for what hasn't been saved. Append it to a file, in which
-    [offset] is where it goes. After [~reset:true] that is 0 again, so start a new
-    file, but keep the old one until you are {!Ready}. The file has everything you
-    sent in it, the password in your [Logon] included. *)
+    [offset] is where it goes. After [~reset:true] that is 0 again: see above. The
+    file has everything you sent in it, the password in your [Logon] included. *)
 
 val expected : t -> int [@@zero_alloc]
 (** The number of the next message from the other side. *)

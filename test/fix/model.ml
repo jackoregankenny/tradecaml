@@ -4,6 +4,7 @@ type state = Waiting | Ready | Leaving | Over
 type action =
   | Receive of fields
   | Damaged of string
+  | Damaged_data of string
   | Bad_field of string * int
   | Wrong_version
   | Tick of int
@@ -90,11 +91,7 @@ let resend t seq first last =
 let receive t m =
   let seq = int m 34 and kind = get m 35 and duplicate = yes m 43 in
   let count () = if seq = t.expected then t.expected <- seq + 1 in
-  let fatal reason =
-    count ();
-    reject t seq reason 0;
-    stop t
-  in
+  let fatal reason = reject t seq reason 0; stop t in
   let reply () = resend t seq (int m 7) (int m 16) in
   let wrong_name = get m 49 <> "VENUE" || get m 56 <> "DESK" in
   if t.state = Waiting && t.accepted && (kind <> "A" || wrong_name) then t.state <- Over
@@ -105,6 +102,9 @@ let receive t m =
   else if duplicate && kind <> "4" && not (List.mem_assoc 122 m) then
     (count (); reject t seq 1 122)
   else if duplicate && List.mem_assoc 122 m && get m 122 > get m 52 then fatal 10
+  else if t.state = Waiting && List.exists (fun tag -> not (List.mem_assoc tag m))
+      (98 :: 108 :: if t.version = "FIXT.1.1" then [1137] else []) then
+    (reject t seq 1 0; t.state <- Over)
   else if t.state = Waiting then begin
     if yes m 141 <> t.reset && not (t.reset && not t.accepted && seq = 1) then stop t
     else begin
@@ -115,7 +115,7 @@ let receive t m =
       t.state <- Ready;
       if seq > t.expected then ask t seq else count ()
     end
-  end else if kind = "4" && not (yes m 123) then begin
+  end else if kind = "4" && List.mem (List.assoc_opt 123 m) [None; Some "N"] then begin
     let n = int m 36 in
     if n < t.expected then reject t seq 5 36 else t.expected <- n
   end else if seq < t.expected then begin
@@ -134,7 +134,8 @@ let receive t m =
   end else begin
     count ();
     match kind with
-    | "4" when yes m 123 ->
+    | "4" when not (yes m 123) -> reject t seq 6 123
+    | "4" ->
         if int m 36 <= seq then reject t seq 5 36 else t.expected <- int m 36
     | ("0" | "1" | "2" | "5" | "A") when duplicate -> ()
     | "0" -> ()
@@ -147,7 +148,8 @@ let receive t m =
 let step t action =
   clear t;
   match action with
-  | Wrong_version -> stop t
+  | Damaged_data _ when t.state = Waiting && t.accepted -> t.state <- Over
+  | Wrong_version | Damaged_data _ -> stop t
   | Receive m when List.assoc_opt 34 m = None || List.assoc_opt 34 m = Some "bad" -> stop t
   | Receive m when List.assoc_opt 52 m = None || List.assoc_opt 52 m = Some "bad" ->
       reject t t.expected (if List.mem_assoc 52 m then 6 else 1) 52;
@@ -170,7 +172,7 @@ let step t action =
 
 let input t = function
   | Receive m -> encode t.version m
-  | Damaged raw -> raw
+  | Damaged raw | Damaged_data raw -> raw
   | Bad_field (s,_) -> frame t.version (fields (header t.expected "D") ^ s ^ "\001")
   | Wrong_version -> message "FIX.4.1" t.expected "D" []
   | Tick _ | Send _ | Logout -> ""
@@ -191,13 +193,16 @@ let choose t draw =
   | Over -> invalid_arg "finished"
   | Waiting ->
       let m = header 1 "A" @ logon ~reset:t.reset t.version (if t.accepted then 10 else 30) in
-      (match draw 14 with
+      (match draw 18 with
        | 0 -> at "D" order
        | 1 -> Receive (replace m 49 "OTHER")
        | 2 when not t.reset -> Receive (replace m 34 (string_of_int high))
        | 3 -> Damaged (change (encode t.version m) 15)
        | 4 -> Receive (header 1 "A" @ logon ~reset:(not t.reset) t.version 30)
        | 5 -> Receive (replace m 52 "19700101-00:02:01.000")
+       | 6 -> Receive (List.remove_assoc 98 m)
+       | 7 -> Receive (List.remove_assoc (if t.version = "FIXT.1.1" then 1137 else 108) m)
+       | 8 -> Damaged_data (change (encode t.version (m @ [95,"3";96,"x\001y"])) 15)
        | _ -> Receive m)
   | Leaving ->
       (match draw 6 with
@@ -257,5 +262,8 @@ let choose t draw =
       | 50 -> at "D" [95,"7";96,"x\0018=FIX";11,"tail"]
       | 51 -> at "3" (dup @ [45,"1";373,"1"])
       | 52 -> incoming (n-1) "4" [123,"Y";number 36 high]
-      | k when k < 58 -> at "8" order
+      | 53 -> Damaged_data (change (message t.version n "D" [95,"7";96,"x\0018=FIX"]) 12)
+      | 54 -> at "4" [123,"X"; number 36 high]
+      | 55 -> incoming high "4" [123,"X"; number 36 (high+1)]
+      | k when k < 60 -> at "8" order
       | _ -> Send (draw 500)

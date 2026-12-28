@@ -31,6 +31,28 @@ let logging ((version,v) as pair) accepted =
       let p = start pair false in
       play p (incoming 1 "5" [58,"refused"]);
       text "reason" "refused" (S.reason p.s));
+  List.iter (fun (tag, value, reason) ->
+      if tag < 1137 || v = "FIXT.1.1" then test (Printf.sprintf "Logon with %d=%s" tag value) (fun () ->
+          let s = create version in
+          connect accepted s;
+          ignore (drain s);
+          let m = header 1 "A" @ logon v 30 in
+          let m = if value = "" then List.remove_assoc tag m else replace m tag value in
+          feed s (encode v m ^ message v 2 "D" []) unexpected;
+          let r = one s in
+          check_reject r 1 reason;
+          equal "tag" tag (int r 371);
+          assert (S.state s = Over && S.expected s = 1)))
+    [98,"",1; 98,"1",5; 98,"N",6; 108,"",1; 108,"0",5; 108,"-5",5; 1137,"",1; 1137,"8",5];
+  test "logout before their Logon" (fun () ->
+      let s = create version in
+      connect accepted s;
+      S.logout s ~now:0 "stop";
+      assert (S.state s = Over);
+      let sent = List.map (fun m -> get m 35) (messages s) in
+      assert (sent = if accepted then [] else ["A";"5"]);
+      feed s (message v 1 "D" [] ^ message v 1 "A" (logon v 30)) unexpected;
+      equal "expected" 1 (S.expected s));
   first "141 unsolicited" (hello ~reset:true 1);
   test "141 absent" (fun () ->
       play (start ~reset:true pair accepted) (hello 1);
@@ -118,6 +140,8 @@ let rules ((_,v) as version) accepted =
   script "11 a" [incoming 9 "4" [36,"7"];order 7];
   script "11 b" [incoming 1 "4" [123,"N";36,"2"];order 2];
   script "11 c" [at "4" [36,"1"];order 2];
+  script "123 not Y or N" [incoming 4 "4" [123,"X";36,"5"]; order 2; order 3;
+                           incoming 4 "4" [123,"X";36,"9"]; order 5];
   List.iter (fun (kind,body) -> script ("43 duplicate " ^ kind) [at kind (dup @ body);order 3])
     ["A",logon v 30;"0",[];"1",[112,"X"];"2",request 1 0;"3",[45,"1"];
      "5",[]];
@@ -192,6 +216,48 @@ let damage ((_,v) as version) accepted =
       feed s (message v 2 "D" (dup @ [11,"lost"]) ^ message v 3 "D" (dup @ [11,"later"]))
         (fun m -> assert (M.again m); ids := M.string m 11 :: !ids);
       assert (!ids = ["later";"lost"] && S.expected s = 4));
+  test "2 t with data" (fun () ->
+      (* Whichever byte is damaged, the fill inside is never taken for one. *)
+      let inside = "x\001" ^ message v 2 "8" [17,"inside"] in
+      let body = [number 95 (String.length inside); 96,inside] in
+      let m = message v 2 "B" body in
+      String.iteri (fun i _ -> List.iter (fun mask ->
+          let bad = String.mapi (fun j c ->
+              if i = j then Char.chr (Char.code c lxor mask) else c) m in
+          let s = ready version accepted in
+          feed ~chunk:50 s (bad ^ message v 3 "8" [17,"after"]) unexpected;
+          check_stop s (one s);
+          equal "expected" 2 (S.expected s)) [1;4;8;64]) m;
+      (* It comes again on the next connection. *)
+      let s = ready version accepted and got = ref 0 in
+      feed s (change m 12) unexpected;
+      S.disconnected s;
+      connect accepted s;
+      ignore (drain s);
+      feed s (message v 3 "A" (logon v 30)) unexpected;
+      let ask = List.hd (List.rev (messages s)) in
+      assert (get ask 35 = "2" && int ask 7 = 2);
+      feed s (message v 2 "B" (dup @ body)) (fun m -> assert (M.is m 96 inside); incr got);
+      equal "again" 1 !got);
+  test "2 m cut short in data" (fun () ->
+      let s = ready version accepted in
+      feed s (wire "8=FIX.4.4|9=90000|35=B|95=10000|96=x|" ^ good) unexpected;
+      S.tick s ~now:(36 * second);
+      S.tick s ~now:(72 * second);
+      check_stop s (List.hd (List.rev (messages s)));
+      equal "expected" 2 (S.expected s));
+  test "a million bytes, then a message" (fun () ->
+      let s = ready version accepted and got = ref 0 in
+      feed s (String.make 999_998 'x' ^ "\001" ^ String.sub good 0 1) unexpected;
+      feed s (String.sub good 1 (String.length good - 1)) (fun _ -> incr got);
+      equal "deliveries" 1 !got);
+  test "4 b, long" (fun () ->
+      let s = ready version accepted in
+      let ask n length = message v n "1" [112, String.make length 't'] in
+      feed s (ask 2 500_000) unexpected;
+      equal "answer" 500_000 (String.length (get (one s) 112));
+      feed s (ask 3 500_001) unexpected;
+      check_reject (one s) 3 5);
   test "million bytes" (fun () ->
       let s = ready version accepted in
       let long = sized 1_000_001 and limit = sized 1_000_000 in
@@ -236,13 +302,13 @@ let timers ((_,v) as version) accepted =
       let s = ready ~heartbeat:5 version accepted in
       at s 5;
       ignore (one s);
-      feed ~now:(5 * second) s "8=FIX" unexpected;
+      (* Part of a message doesn't count, nor does a damaged one. *)
+      feed ~now:(5 * second) s (change (message v 2 "D" []) 12 ^ "8=FIX") unexpected;
       at s 6;
-      equal "input" 0 (S.unsent s);
-      at s 10;
-      ignore (one s);
-      at s 11;
-      text "probe" "1" (get (one s) 35));
+      text "probe" "1" (get (one s) 35);
+      feed ~now:(7 * second) s ".9" unexpected;
+      at s 12;
+      check_stop s (List.hd (List.rev (messages s))));
   test "2 b retry" (fun () ->
       let s = ready ~heartbeat:5 version accepted in
       let high n now = feed ~now:(now * second) s (message v n "D" []) unexpected in
@@ -256,15 +322,14 @@ let timers ((_,v) as version) accepted =
       high 7 8;
       let m = one s in
       assert (get m 35 = "2" && int m 7 = 3 && int m 16 = 0));
-  test "8 original time, clock going back" (fun () ->
+  test "8 original time" (fun () ->
       let saved = ref "" in
       let resend (m : M.t @ local) =
         text "original" !saved (M.to_string m);
         true
       in
       let s = ready ~resend version accepted in
-      at s 3;
-      ignore (S.send s ~now:0 "D" (fun w -> Fix.Writer.int w 11 123));
+      ignore (S.send s ~now:(3 * second) "D" (fun w -> Fix.Writer.int w 11 123));
       saved := show (drain s);
       List.iteri (fun i time ->
           feed ~now:((i+4) * second) s (message v (i+2) "2" (request 2 2)) unexpected;
@@ -272,7 +337,31 @@ let timers ((_,v) as version) accepted =
           assert (yes m 43 && int m 34 = 2 && int m 11 = 123);
           text "original time" "19700101-00:00:03.000" (get m 122);
           text "resent time" time (get m 52))
-        ["19700101-00:00:04.000";"19700101-00:00:05.000"])
+        ["19700101-00:00:04.000";"19700101-00:00:05.000"]);
+  test "clock put back" (fun () ->
+      let hour = 3600 * second in
+      let s = create (fst version) in
+      if accepted then S.accepted s ~now:hour else S.connected s ~now:hour;
+      let hello = encode v (header ~time:"19700101-01:00:00" 1 "A" @ logon v 30) in
+      feed ~now:hour s hello unexpected;
+      ignore (S.send s ~now:hour "D" (fun w -> Fix.Writer.int w 11 1));
+      feed ~now:hour s (encode v (header ~time:"19700101-01:00:00" 3 "D")) unexpected;
+      S.tick s ~now:(hour + 10 * second);
+      ignore (drain s);
+      (* Twenty seconds were left of each thirty. *)
+      S.tick s ~now:0;
+      equal "due" (20 * second) (S.tick_at s);
+      S.tick s ~now:(20 * second);
+      let ask = one s in
+      assert (get ask 35 = "2" && int ask 7 = 2);
+      feed s (message v 2 "D" []) (fun m -> equal "sent" 0 (M.sent m));
+      feed s (message v 3 "2" (request 2 2)) unexpected;
+      let order = one s in
+      text "original" "19700101-01:00:00.000" (get order 122);
+      text "not before that" "19700101-01:00:00.000" (get order 52);
+      S.logout s ~now:hour "";
+      S.tick s ~now:0;
+      equal "logout due" (10 * second) (S.tick_at s))
 
 let answers ((version,v) as pair) accepted =
   test "resend raises" (fun () ->
@@ -287,6 +376,43 @@ let answers ((version,v) as pair) accepted =
           assert (get gap 35 = "4" && int gap 34 = 1 && int gap 36 = 3);
           assert (get order 35 = "D" && int order 34 = 3 && yes order 43)
       | _ -> failwith "a gap, then the one with a price");
+  let broken label (s : S.t) raw =
+    test label (fun () ->
+        (match feed s raw unexpected with
+         | exception Exit -> ()
+         | _ -> failwith "exception lost");
+        assert (S.state s = Over && S.reason s <> "");
+        S.receive s ~now:0 nothing unexpected;
+        S.disconnected s)
+  in
+  let s = ready ~resend:(fun _ -> raise Exit) pair accepted in
+  ignore (S.send s ~now:0 "D" (fun _ -> ()));
+  broken "resend fails" s (message v 4 "2" (request 2 0));
+  if accepted then begin
+    let s = create ~logon:(fun _ -> raise Exit) version in
+    connect true s;
+    broken "logon fails" s (message v 1 "A" (logon v 30))
+  end;
+  test "logout text" (fun () ->
+      let s = ready pair accepted in
+      invalid (fun () -> S.logout s ~now:0 "a\001b");
+      assert (S.state s = Ready && S.unsent s = 0));
+  test "kinds" (fun () ->
+      let s = ready pair accepted in
+      let give n kind =
+        let got = ref "" in
+        feed s (message v n kind []) (fun m -> got := M.kind m);
+        !got
+      in
+      for i = 2 to 600 do
+        let kind = Printf.sprintf "U%d" (i mod 299) in
+        text "kind" kind (give i kind)
+      done;
+      let longest = String.make 32 'U' in
+      text "longest" longest (give 601 longest);
+      text "too long" "" (give 602 (longest ^ "U"));
+      check_reject (one s) 602 11;
+      invalid (fun () -> S.send s ~now:0 (longest ^ "U") (fun _ -> ())));
   test "nothing after Over" (fun () ->
       let s = ready pair accepted in
       feed s (message v 2 "5" [] ^ message v 3 "D" []) unexpected;
@@ -342,6 +468,7 @@ let interface ((version,v) as pair) accepted =
       let act (m : M.t @ local) =
         seen := M.seq m :: !seen;
         invalid (fun () -> S.receive s ~now:0 nothing unexpected);
+        invalid (fun () -> S.disconnected s);
         if M.seq m = 2 then raise Exit;
         if M.seq m = 3 then ignore (M.int m 44);
         let id = M.int m 11 in
@@ -355,10 +482,44 @@ let interface ((version,v) as pair) accepted =
       assert (!seen = [4;3;2] && S.expected s = 5);
       feed s (order 5 ^ order 6) act;
       assert (!seen = [6;5;4;3;2]);
+      (match feed s (order 7) (fun _ -> raise Exit) with
+       | exception Exit -> S.receive s ~now:0 nothing unexpected
+       | _ -> failwith "receive swallowed exception");
       let ms = messages s in
       check_reject (List.hd ms) 3 1;
       equal "missing" 44 (int (List.hd ms) 371);
       assert (List.map (fun m -> int m 11) (List.tl ms) = [4;5;6]));
+  test "changes from inside" (fun () ->
+      (* None of these may happen while the session is halfway through something. *)
+      let calls (s : S.t) =
+        List.iter invalid
+          [(fun () -> ignore (S.send s ~now:0 "D" (fun _ -> ())));
+           (fun () -> S.logout s ~now:0 "");
+           (fun () -> S.connected s ~now:0); (fun () -> S.accepted s ~now:0);
+           (fun () -> S.disconnected s); (fun () -> S.tick s ~now:0);
+           (fun () -> S.receive s ~now:0 (fun _ _ _ -> 0) unexpected);
+           (fun () -> S.flush s (fun _ _ n -> n)); (fun () -> S.save s (fun _ _ n -> n));
+           (fun () -> ignore (S.restore s ~sent:"" ~expected:3))]
+      in
+      let self = ref None and count = ref 0 in
+      let inside () = incr count; calls (Option.get !self) in
+      let s = create version ~logon:(fun _ -> inside ()) ~resend:(fun _ -> inside (); true) in
+      self := Some s;
+      connect accepted s;
+      feed s (message v 1 "A" (logon v 30)) unexpected;
+      ignore (S.send s ~now:0 "D" (fun w -> inside (); Fix.Writer.int w 11 1) : int);
+      S.save s (fun _ _ n -> inside (); n);
+      let kinds = List.map (fun m -> get m 35) (messages s) in
+      assert (kinds = ["A";"D"]);
+      let request = message v 2 "2" (request 2 2) in
+      S.receive s ~now:0 (fun b off _ ->
+          inside ();
+          Bytes.blit_string request 0 b off (String.length request);
+          String.length request) unexpected;
+      S.save s (fun _ _ n -> n);
+      S.flush s (fun _ _ n -> inside (); n);
+      equal "calls" 6 !count;
+      assert (S.state s = Ready && S.next s = 3 && S.expected s = 3 && S.unsent s = 0));
   test "read and write" (fun () ->
       let s = ready pair accepted in
       let partial = message v 2 "D" [11,"XYZ"] in
@@ -393,6 +554,24 @@ let interface ((version,v) as pair) accepted =
       assert (prefix = "" || prefix = !byte);
       let rest = collect (S.save s) in
       text "prefix plus rest" (!byte ^ rest) (prefix ^ drain s));
+  test "restore, then a crash" (fun () ->
+      (* An answer that was saved is offered again, and nothing unsaved is sent. *)
+      let s = fresh () in
+      connect accepted s;
+      feed s (message v 1 "A" (logon v 30)) unexpected;
+      feed s (message v 2 "8" []) (fun _ ->
+          ignore (S.send s ~now:0 "D" (fun w -> Fix.Writer.int w 11 4) : int));
+      let sent = collect (S.save s) and expected = S.expected s in
+      let r = fresh () in
+      ignore (S.restore r ~sent ~expected);
+      connect accepted r;
+      feed r (message v 3 "A" (logon v 30)) unexpected;
+      S.flush r nothing;
+      feed r (message v 4 "2" (request 2 0)) unexpected;
+      ignore (collect (S.save r));
+      match List.rev (messages r) with
+      | gap :: order :: _ -> assert (get gap 35 = "4" && int order 11 = 4 && yes order 43)
+      | _ -> failwith "the order, then a gap");
   test "save and restore" (fun () ->
       let s = fresh () in
       connect accepted s;

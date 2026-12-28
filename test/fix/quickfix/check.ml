@@ -195,9 +195,10 @@ let run pid events commands connect =
   | "bad-id" | "low" ->
       order t 1;
       pump fd t (fun () -> state t = Over);
-      let why, number = if case = "bad-id" then "CompID problem", 3
-        else "MsgSeqNum too low, expecting 2 but received 1", 2 in
-      check (reason t = why && expected t = number) "wrong reason or expected number";
+      let why = if case = "bad-id" then "CompID problem"
+        else "MsgSeqNum too low, expecting 2 but received 1" in
+      (* Neither counts. *)
+      check (reason t = why && expected t = 2) "wrong reason or expected number";
       event "logout";
       close fd t 1
   | "peer-bad-id" | "peer-low" ->
