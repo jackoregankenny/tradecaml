@@ -477,6 +477,35 @@ let () =
       Interval.all
   in
   controls ();
+  (* Only the demo invents orders and trades. Keep the tape handed to
+     the chart: its live prints go on the end, older pages in front. *)
+  let market = ref None and scratch = Depth.create () in
+  let load_market () =
+    match Model.data (Chart.source chart), Chart.chart_style chart with
+    | Model.Bars b, (Footprint | Heatmap) when Bars.length b > 0 ->
+        let tape, book = match !market with
+          | Some (owner, tape, book) when owner == b -> tape, book
+          | _ ->
+              let tape = Gen.synthetic_trades ~from:(Int.max 0 (Bars.length b - 2000)) b in
+              Chart.set_trades chart tape;
+              tape, None
+        in
+        let book = match Chart.chart_style chart, book with
+          | Heatmap, None ->
+              let bk = Gen.synthetic_book b in
+              Chart.set_book chart bk;
+              Some bk
+          | _ -> book
+        in
+        market := Some (b, tape, book)
+    | _ -> ()
+  in
+  let update_depth () =
+    match !market with
+    | Some (b, _, Some bk) -> Gen.synthetic_depth bk scratch (Bars.length b - 1)
+    | _ -> ()
+  in
+  let replace data = market := None; set_data chart data; load_market () in
   (* Bar style *)
   let sel_style = by_id "style" in
   set_html sel_style
@@ -486,20 +515,26 @@ let () =
     (match Option.bind (param "style") Style.of_name with
     | Some st -> Chart.set_chart_style chart st
     | None -> ());
+    load_market ();
     Jsx.set sel_style "value" (Jsx.str (Style.name (Chart.chart_style chart)));
     Jsx.listen sel_style "change" (fun _ ->
-        Option.iter (Chart.set_chart_style chart) (Style.of_name (Jsx.to_string (Jsx.get sel_style "value"))))
+        Option.iter (Chart.set_chart_style chart) (Style.of_name (Jsx.to_string (Jsx.get sel_style "value")));
+        load_market ())
   end
   else Jsx.style sel_style "display" "none";
   Chart.set_on_feed_event chart (fun ev ->
       match ev with
       | Feed.Loading -> set_text status ("Loading " ^ !symbol ^ " · " ^ Interval.label !interval ^ "…")
-      | Feed.Loaded -> set_text status ""
+      | Feed.Loaded -> market := None; load_market (); set_text status ""
       | Feed.Prepended k ->
+          Option.iter (fun (b, tape, book) ->
+              Trades.prepend tape (Gen.synthetic_trades ~until:k b);
+              Option.iter (fun bk ->
+                  for i = Book.first bk to k - 1 do Gen.synthetic_depth bk scratch i done) book) !market;
           set_text status ("+" ^ count k ^ " older bars");
           ignore
             (Jsx.call Jsx.window "setTimeout" [| Jsx.fn0 (fun () -> set_text status ""); Jsx.int 1500 |])
-      | Feed.Live -> ());
+      | Feed.Live -> update_depth ());
   Jsx.listen sel_symbol "change" (fun _ ->
       symbol := Jsx.to_string (Jsx.get sel_symbol "value");
       if from_feed () then
@@ -508,7 +543,7 @@ let () =
         | None -> Chart.connect chart feed ~symbol:!symbol ~interval:!interval)
       else begin
         let d, _ = build_data (int_of_string (Jsx.to_string (Jsx.get (by_id "points") "value"))) in
-        set_data chart d;
+        replace d;
         Chart.set_name chart "SIM · 1m"
       end;
       reload_drawings ();
@@ -535,7 +570,7 @@ let () =
       Chart.set_renderer ~on_ready:show_kind chart k);
   Jsx.listen sel_n "change" (fun _ ->
       let d, _ = build_data (int_of_string (Jsx.to_string (Jsx.get sel_n "value"))) in
-      set_data chart d);
+      replace d);
   let live = ref false and live_timer = ref (Jsx.int 0) in
   let rng = Gen.rng 1234l and sub = ref 0 in
   Jsx.listen (by_id "live") "click" (fun e ->
@@ -548,7 +583,8 @@ let () =
           Jsx.call Jsx.window "setInterval"
             [| Jsx.fn0 (fun () ->
                    incr sub;
-                   live_step chart rng ~new_point:(!sub mod 12 = 0));
+                   live_step chart rng ~new_point:(!sub mod 12 = 0);
+                   update_depth ());
                Jsx.int 50 |]
       else ignore (Jsx.call Jsx.window "clearInterval" [| !live_timer |]));
   Jsx.listen (by_id "fit") "click" (fun _ -> Chart.fit chart);

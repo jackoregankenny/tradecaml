@@ -1,48 +1,49 @@
 @@ portable
 
-(** Footprint (order flow): the volume traded at each price inside each bar,
-    split into bid volume (sells hitting the bid) and ask volume (buys
-    lifting the ask).
-
-    Bars carry no trades, so a bar's footprint is synthesised from its OHLC
-    until it trades live: price walks open, low, high, close for a rising
-    bar (open, high, low, close for a falling one) through every price row,
-    trading a noisy amount at each; moving up lifts the ask, moving down hits
-    the bid. Rows the walk crosses more than once get more, so volume bunches
-    inside the range. It's deterministic per bar.
-
-    Live trades are recorded for real by {!sync}: the growth of the last
-    bar's volume goes to its close, classified by the tick rule (an uptick
-    lifts the ask, a downtick hits the bid, an unchanged price keeps the last
-    side). Recorded bars are kept by physical position, so history loaded in
-    front leaves them alone. *)
-
+(** Volume at each price inside a bar. For example:
+    {[
+      let fp = Footprint.create () in
+      Footprint.record fp bars trades;
+      Footprint.fill fp bars 0 ~merge:1
+    ]} *)
 type t : mutable_data
-
 val create : unit -> t
 
-val sync : t -> Bars.t -> unit
-(** Record what traded in the last bar since the last call; call once per
-    frame. Other bars (a new symbol or interval) start over and pick a new
-    {!tick}. The initial side is ask until a price move establishes it.
-    The tick is a nice step about a fourteenth of the recent bars' range. *)
+val record : t -> Bars.t -> Md.Trades.t -> unit [@@zero_alloc]
+(** Call after changing either input, before reading. A bar runs from its
+    start up to but excluding the next start. The last stays open. Earlier
+    trades set direction but have no row until their bars arrive. A buy
+    lifts the ask, a sell hits the bid. Only Unknown follows price changes,
+    keeping the previous side at the same price (initially buy).
+    O(new trades + bars crossed), plus a binary search for historical
+    batches. Replays on prepend, replacement or a new boundary splitting
+    recorded trades. Storage grows with traded price spans and bars between
+    trades. Zero size adds no volume. Raises Invalid_argument for negative
+    or non-finite sizes or absolute price rows at or above [max_int / 4]. *)
+
+val check_trade : t -> Bars.t -> price:float -> size:float -> unit [@@zero_alloc]
+(** Check the price and size as [record] would, before appending. O(1). *)
 
 val tick : t -> float
-(** Price per row: row [r] holds prices in [\[r * tick, (r + 1) * tick)]. *)
+(** Price per row, chosen once at about 1/14 of the recent average bar range. *)
 
-val fill : t -> Bars.t -> int -> merge:int -> unit
-(** The footprint of bar [i], in rows of [merge] ticks: output row [k] is
-    price row [row0 + k] of size [merge * tick]. Allocation-free after
-    buffer growth. [merge] must be positive, the bar index in bounds
-    and absolute price row numbers below [max_int / 4]. Invalid inputs
-    raise [Invalid_argument], including non-finite prices in synthesis. *)
+val recorded : t -> int
+val has_trades : t -> Bars.t -> int -> bool
+(** Number of bars with volume and whether bar [i] has any. O(1). *)
+
+val fill : t -> Bars.t -> int -> merge:int -> unit [@@zero_alloc]
+(** Fill the output in O(price span in ticks). No trades gives zero rows.
+    Row [k] starts at [(row0 + k) * tick * merge]. *)
 
 val row0 : t -> int
 val rows : t -> int
 val bid : t -> int -> float
 val ask : t -> int -> float
-(** Volume of output row [k] after {!fill}.
-    @raise Invalid_argument unless [0 <= k < rows]. *)
+(** Sells and buys at output row [k]. O(1). *)
 
-val recorded : t -> int
-(** Bars recorded from live trades. *)
+val trade_price : t -> int -> int -> float
+val trade_size : t -> int -> int -> float
+val trade_buy : t -> int -> int -> bool
+(** The two biggest trades in bar [i], largest first, earlier first on
+    ties. Rank 0 or 1. Missing trades have size zero and price NaN. O(1).
+    Invalid bar, rank, row or non-positive merge raises Invalid_argument. *)

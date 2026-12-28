@@ -1,4 +1,4 @@
-(* The gallery: one live section per library, on real BTC/USDT from
+(* The live sections of the gallery use BTC/USDT from
    Binance's public market data (see Binance). Each section's stat line
    reads the engine as it runs. *)
 
@@ -84,8 +84,40 @@ let section_footprint () =
   let c = candles ~visible_bars:8 ~interval:(Interval.Minutes 1) "footprint" in
   Chart.set_chart_style c Style.Footprint;
   stat "footprint" (fun () ->
-      "live trades sorted into price rows by the tick rule; older bars' rows are synthetic (no trade history) · frame work "
+      "Binance trades since load · candles where no trades arrived · frame work "
       ^ ms (work c) ^ " ms")
+
+let section_depth () =
+  let c = candles ~visible_bars:16 ~interval:(Interval.Minutes 1) "depth" in
+  Chart.set_chart_style c Heatmap;
+  let book = ref None and count = ref 0 in
+  Binance.depth ~symbol (fun d ->
+      let b = Model.bars (Chart.source c) in
+      if Bars.length b > 0 then begin
+        let bk = match !book with
+          | Some bk -> bk
+          | None ->
+              let bk = Book.create ~tick:1. ~row0:(int_of_float (Bars.last_close b) - 1024) ~rows:2048 b in
+              Chart.set_book c bk;
+              book := Some bk;
+              bk
+        in
+        Book.record bk d;
+        incr count;
+        Chart.invalidate c
+      end);
+  stat "depth" (fun () -> string_of_int !count ^ " live snapshots since load · one dollar per row")
+
+let section_example () =
+  let b = Gen.bars 300 in
+  let show id style visible_bars =
+    let c = Chart.create_candles ~theme ~visible_bars ~name:"Made-up market" ~parent:(by_id id) b in
+    Chart.set_trades c (Gen.synthetic_trades b);
+    Chart.set_chart_style c style;
+    c
+  in
+  Chart.set_book (show "example-book" Heatmap 110) (Gen.synthetic_book b);
+  ignore (show "example-trades" Footprint 8)
 
 (* engine Sessions: volume at price per day, with the value area and POC. *)
 let section_sessions () =
@@ -140,6 +172,8 @@ let () =
   section_studies ();
   section_tracks ();
   section_footprint ();
+  section_depth ();
+  section_example ();
   section_sessions ();
   section_lines ();
   ignore

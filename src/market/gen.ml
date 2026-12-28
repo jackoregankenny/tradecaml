@@ -71,3 +71,80 @@ let bars ?(seed = 7l) ?(start = start_time) ?(step = 60.) ?(p0 = 100.) ?(sub = 4
     t := !t +. step
   done;
   b
+
+(* A made-up path through both extremes. Split each stop between two
+   prints, favouring the direction of travel. Use the remainder at the
+   close so the sizes sum to the supplied volume. *)
+let synthetic_trades ?(from = 0) ?until b =
+  let n = Option.value until ~default:(Bars.length b) in
+  if from < 0 || from > n || n > Bars.length b then invalid_arg "Gen.synthetic_trades";
+  let tape = Md.Trades.create () and rng = rng 373l in
+  for i = from to n - 1 do
+    let o = Bars.open_ b i and h = Bars.high b i and l = Bars.low b i and c = Bars.close b i in
+    let time = Bars.time b i and v = Bars.volume b i in
+    if not (Float.is_finite l && Float.is_finite h && l <= o && o <= h && l <= c && c <= h
+            && Float.is_finite v && v >= 0.) then invalid_arg "Gen.synthetic_trades: invalid bar";
+    let a, z = if c >= o then l, h else h, l in
+    let total = ref 0. in
+    let print price side weight =
+      let amount = v *. weight in
+      let size = Float.min (v -. !total) (if v >= 200. && Float.round v = v then Float.round amount else amount) in
+      Md.Trades.append tape ~time ~price ~size ~side;
+      total := !total +. size
+    in
+    let leg x y steps =
+      for j = 1 to steps do
+        let f = float_of_int j /. float_of_int steps in
+        let p = if j = steps then y else Float.max l (Float.min h ((1. -. f) *. x +. f *. y)) in
+        let buy = (if y >= x then 0.67 else 0.33) +. (0.5 *. (next rng -. 0.5)) in
+        let w = (0.3 +. 1.15 *. next rng) /. 40. in
+        print p Sell (w *. (1. -. buy));
+        print p Buy (w *. buy)
+      done
+    in
+    print o (if c >= o then Buy else Sell) 0.035;
+    leg o a 8;
+    leg a z 16;
+    leg z c 8;
+    print c (if c >= z then Buy else Sell) 1.
+  done;
+  tape
+
+(* Made-up depth. Each price has a slowly changing background and a
+   chance of a large order that lasts for dozens of bars. *)
+let synthetic_depth book depth i =
+  let b = Book.bars book in
+  if i < Book.first book || i >= Book.length book then invalid_arg "Gen.synthetic_depth";
+  let q = Float.floor (Bars.close b i /. Book.tick book) in
+  if not (Float.abs q < float_of_int (max_int lsr 2)) then invalid_arg "Gen.synthetic_depth";
+  let mid = int_of_float q in
+  Md.Depth.clear depth;
+  for r = Book.row0 book to Book.row0 book + Book.rows book - 1 do
+    let d = abs (r - mid) in
+    if d > 0 && d <= 140 then begin
+      let noise period =
+        let bucket = (i + Bars.origin b + (r land 63)) / period in
+        let x = (r * 374761393 + (bucket * 668265263)) land 0x3fffffff in
+        let x = ((x lxor (x lsr 13)) * 1274126177) land 0x3fffffff in
+        float_of_int x /. 1073741824.
+      in
+      let wall = noise (28 + (r land 63)) and u = noise 7 in
+      let size = if wall > 0.96 then 500. +. 75000. *. (wall -. 0.96)
+        else 1. +. 150. *. u *. u *. exp (-.float_of_int d /. 42.) in
+      Md.Depth.set depth ~side:(if r < mid then Bid else Ask) ~price:r ~size:(int_of_float size)
+    end
+  done;
+  Book.record_at book ~i depth
+
+let synthetic_book b =
+  let n = Bars.length b and range = Pyramid.range () in
+  if n = 0 then invalid_arg "Gen.synthetic_book: empty bars";
+  Bars.price_range b (Int.max 0 (n - Book.cap)) n range;
+  let span = Float.max (range.hi -. range.lo) (Float.abs range.hi *. 0.01) in
+  let tick = Ticks.nice_step (span /. 600.) in
+  let mid = (range.hi +. range.lo) /. (2. *. tick) in
+  if not (Float.is_finite mid) then invalid_arg "Gen.synthetic_book: invalid range";
+  let book = Book.create ~tick ~row0:(int_of_float mid - 512) ~rows:1024 b in
+  let d = Md.Depth.create () in
+  for i = Book.first book to n - 1 do synthetic_depth book d i done;
+  book

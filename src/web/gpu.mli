@@ -55,6 +55,7 @@ val line :
 val bubbles : t -> colors:Theme.rgba array -> Float.Array.t -> count:int -> clip:View.rect -> unit
 (** Trade bubbles, [x y r kind] each. *)
 
+val forget_book : t -> unit
 val heatmap :
   t -> Book.t -> View.t -> View.rect -> k:int -> log:bool -> stops:Theme.rgba array -> unit
 (** The heatmap over the plot for the view (bars on x), from groups of

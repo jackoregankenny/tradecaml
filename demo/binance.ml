@@ -4,7 +4,7 @@
 
    History is 1,000 candles a request, paged backwards until the session's
    page is full. Live data is the aggregated-trade stream, whose trades carry
-   their aggressor side ([on_trade] gets it; the feed's [trade] doesn't). *)
+   their aggressor side. The depth stream sends complete top-20 snapshots. *)
 
 open Tradecaml
 open Tradecaml_web
@@ -67,8 +67,30 @@ let feed ?(on_trade = fun ~time:_ ~price:_ ~qty:_ ~buy:_ -> ()) () =
            let m = Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.get e "data" |] in
            let time = Jsx.fl m "T" /. 1000. and price = num (Jsx.get m "p") and qty = num (Jsx.get m "q") in
            (* m: the buyer was the resting order, so the seller hit it. *)
-           on_trade ~time ~price ~qty ~buy:(not (Jsx.to_bool (Jsx.get m "m")));
-           live.trade ~time ~price ~volume:qty));
+           let buy = not (Jsx.to_bool (Jsx.get m "m")) in
+           on_trade ~time ~price ~qty ~buy;
+           live.trade_with_side ~time ~price ~volume:qty ~side:(if buy then Buy else Sell)));
     fun () -> ignore (Jsx.call ws "close" [||])
   in
   { Feed.symbols; history; subscribe }
+
+(* Full snapshots need no separate sequence of deltas. Group the top
+   levels into whole dollars. Quantities are in hundred-thousandths of BTC. *)
+let depth ~symbol on_book =
+  let d = Depth.create () in
+  let ws = Jsx.new_ (Jsx.get Jsx.global "WebSocket")
+      [| Jsx.str (stream ^ String.lowercase_ascii symbol ^ "@depth20") |] in
+  let levels side a =
+    for i = 0 to Jsx.to_int (Jsx.get a "length") - 1 do
+      let level = nth a i in
+      let price = int_of_float (Float.floor (num (nth level 0))) in
+      let lots = int_of_float (Float.round (num (nth level 1) *. 100000.)) in
+      Depth.set d ~side ~price ~size:(Depth.size d side price + lots)
+    done
+  in
+  Jsx.set ws "onmessage" (Jsx.fn1 (fun e ->
+      let m = Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.get e "data" |] in
+      Depth.clear d;
+      levels Bid (Jsx.get m "bids");
+      levels Ask (Jsx.get m "asks");
+      on_book d))

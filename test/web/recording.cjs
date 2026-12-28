@@ -421,6 +421,36 @@ if (process.argv[2]) {
     assert.equal(live.size, 1);
     widget.remove();
     assert.equal(live.size, 0);
+    // Several prints between frames, including a buy on a downtick.
+    const host = new Element("div");
+    const bars = {time:[0,60],open:[10,10],high:[12,12],low:[8,8],close:[10,10],volume:[100,100]};
+    let send;
+    const c = tradecaml.candleChart(host, {renderer:"canvas", visibleBars:2, symbol:"A", interval:"1m",
+      datafeed:{history(s,i,b,n,done) { done(bars) }, subscribe(s,i,f) { send = f }}});
+    const root = host.children[0];
+    root.clientWidth = 900; root.clientHeight = 600; root.resize();
+    const ctx = root.children[0].ctx;
+    c.setStyle("footprint");
+    c.setTrades([{time:1, price:10, size:17, side:"sell"}]);
+    send(65, 11, 23, "sell"); send(66, 9, 41, "buy");
+    c.tick(10, 7); c.tick(10, 13, "sell");
+    frame(0);
+    for (const label of ["-17", "23", "41", "7", "13", "+12"])
+      assert(ctx.texts().includes(label), "missing footprint " + label + " in " + ctx.texts());
+    assert.throws(() => c.tick(10, 13, "bad"));
+    assert.throws(() => c.setTrades([{time:1,price:1,size:-1}]));
+    c.setData(bars); ctx.reset(); frame(1);
+    assert(!ctx.texts().includes("-17") && !ctx.texts().includes("+12"));
+    let pixels;
+    Recording.prototype.createImageData = (w,h) => ({data:new Uint8ClampedArray(4*w*h)});
+    Recording.prototype.putImageData = image => { pixels = new Uint32Array(image.data.buffer) };
+    c.setStyle("heatmap");
+    c.recordDepth(1, 9, [4,0,-8]);
+    c.recordDepth(1, 9, [0,0,-1]);
+    assert.throws(() => c.recordDepth(1, 9, [1,2.5,3]));
+    frame(2);
+    assert.equal(pixels.filter(x => x).length, 2);
+    c.destroy();
     console.log("feed: one request for each change, nothing left subscribed");
     return;
   }
