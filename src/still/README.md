@@ -122,8 +122,7 @@ On an Apple M4 Pro, with 1,000 backtest days, running `scripts/bench.sh still_be
 | `wait` | 40.83 µs | | 25 |
 
 The first three rows include growing the history. We time individual calls on a
-second pass. We keep 129 guesses between the two extremes once either end can be
-pinned down. As the interval narrows, we space the guesses more closely and replay
-the saved results. One add can then take as long as going through the whole history.
-We wait for the history to at least double before doing this again, so in total
-we replay at most two days’ worth of bets per day added.
+second pass. We keep 129 guesses at the gap, close together around the answer and
+further apart outside it. As the answer narrows, we move them closer and replay the
+saved results. One add can then take as long as going through the whole history, up
+to three times over. In all, we replay at most three days’ worth of bets per day added.
