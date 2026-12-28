@@ -1,11 +1,17 @@
-# Hindsight
+[← everything in tradecaml](../../README.md#libraries)
 
-How many lots would a bid at 100 have bought, and when? What was on
-offer three events earlier? Record the day once. Read the book or
-follow an order from any closed event, even while the day is running.
+# `hindsight`: try an order in a past market
 
-Link `tradecaml.hindsight` and open `Hindsight`, also available as
-`Tradecaml.Hindsight`. From [the example](../../examples/hindsight_example.ml):
+Record the day once. Pick a time and price to see when your order would have traded
+and how much you’d have bought or sold. You can look back even as new orders arrive.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.hindsight` to
+`libraries` in your `dune` file.
+
+Open `Hindsight` (also available as `Tradecaml.Hindsight`). In
+[this example](../../examples/hindsight_example.ml), a buy at 100 gets five lots
+(units of the order) if it joins the queue early enough. The same order placed later
+gets none. The example calls this imaginary order a ghost.
 
 ```ocaml
 let h = create () in
@@ -37,104 +43,90 @@ raster h ~side:Buy ~ats:[| at; born; trade |] ~low:100 ~height:2 ~dst;
 assert (dst = [| trade; never; never; trade; trade; never |])
 ```
 
-## Recording
+| Name | What it does |
+|---|---|
+| [`Hindsight`](hindsight.mli) | Records orders and trades, looks up past prices and follows an order from any completed event |
 
-Keep event times and a map from resting order id to birth event in the
-caller. Start an event for each possible placement boundary, even when
-the clock repeats. Report each execution with the maker's side, price,
-birth and lots traded. A partial fill leaves the birth unchanged. A
-replacement losing priority gets a fresh birth if it rests. Report new
-rests, including remainders, with their size.
+## Record each change
 
-Record each change to the displayed book separately with `resized`.
-An execution takes lots away at the price shown. A cancellation or a
-reduction that keeps priority needs only that change. Close with the
-resulting best bid and ask, even when unchanged. Query between events.
-See the [interface](hindsight.mli) and the [Lob adapter](../../test/test_hindsight.ml).
+Keep the times yourself. For each waiting order id, also keep its birth event, when it
+got its place in the queue. Prices count ticks, the smallest steps a price can move.
+Use whole numbers strictly between `min_int` and `max_int`.
 
-## Why one pass works
+| Call | When to use it |
+|---|---|
+| `begin_event` | Anywhere you could place an order, even if the time repeats. Events start at zero |
+| `rested` | An order joins the queue. Include any leftover amount and give a replacement a new birth if it loses its place |
+| `executed` | A waiting order trades. Give its side, price, birth and amount traded. A partial trade keeps the birth |
+| `resized` | The amount shown changes. Subtract trades at the displayed price. A cancellation or a reduction that keeps its place needs only this call |
+| `touch` | End every event with the best buy price (bid) and sell price (ask), even if unchanged. Use `min_int` for no bid and `max_int` for no ask |
 
-The hypothetical order, or ghost, takes volume without using it up.
-The real book follows the same path however much the ghost trades.
-Consider a buy just after event t. Sells work in reverse.
+Usually you need to report **both** what traded or joined and how much the displayed
+amount changed. Ask for results between events. See [how to record a `Lob`](../../test/test_hindsight.ml).
 
-* If the ask was at or below its tick, the buy was immediately
-  `marketable`. To take what was there, start at `best` on the sell
-  side and walk with `next` up to the limit, taking at most `size` at
-  each tick. The best prices have their own history. Each displayed
-  price keeps its final size for each event that changed it. A binary
-  search finds the last change at or before t.
-* At the same tick, an execution of a maker born at b reaches the ghost
-  exactly when t < b. Keep one entry per execution event at that tick,
-  with the highest birth seen so far. The first birth above t gives the
-  first queue fill. For later fills, also search for the first event
-  after the last fill. Take the later of the two positions. If makers
-  traded out of order, check the candidate against that event's own
-  reports and skip any that fail.
-* A seller trading lower, resting at or below the bid, or clearing an
-  auction lower would also have met the ghost. Keep the furthest reach
-  per event, shifting a rest one tick to include equality. A binary
-  tree of minima skips entire intervals that failed to reach the bid.
-  Compute each minimum once when both children are complete.
+## Follow a buy order
 
-The earlier of queue and reach wins. With neither, return `never` so
-far. For the quantity, `fill_lots` adds up just the reports in that
-event that reached the ghost. Cap that at the lots left, then use
-`fill_after` with the original placement and the event just found.
-A cross through the limit can fill any remaining size.
+A fill is a trade on your order. `fill` tells you the first event when that would happen.
+For a sale, reverse the sides and price comparisons below.
 
-With price-time priority and constant-time price probes, finding a fill
-costs O(log N) for N events. Counting lots adds a scan of one event's
-reports. Recording a report or a displayed size costs amortised O(1),
-except that each new price costs O(P) for P already shown on that side.
-Space follows reports, size changes and quote changes,
-independent of gaps between prices.
+- If someone was already selling at your price or less, you get `marketable`. To work
+  out how much was available immediately, start at `best` on the sell side. Walk with
+  `next` up to your limit, taking at most `size` at each price.
+- At your price, you join the back. A trade with a buyer who joined after you would
+  have reached you first. Trades with earlier buyers don’t count.
+- A seller trading lower, joining the book at or below your bid, or an auction matching
+  orders below it would also have reached you.
 
-The raster walks columns backwards. Between adjacent columns it searches
-for the first reach of the most competitive price, assigns the same event
-to all prices it crossed, then resumes at the next reach for the remaining
-prices. Unreached rows inherit the answer to their right. A backwards
-walk over each row's queue breakpoints and a final check of each column's
-touch complete the grid. The caller's buffer holds the running answers.
+The first of those later events wins. `never` means nothing has reached you **so far**.
+Use `fill_lots` to count how much reached you in that event. Take at most what you had
+left. Then call `fill_after` with the original placement and the event you just found.
 
-## On real orders
-
-The rules above rest on price-time priority. On Nasdaq's own record of
-30 December 2019, AAPL, AMD, INTC, MSFT, SPY and TSLA had 229,461 trades at the
-price their order showed. None passed an order at that price that was entered
-earlier, going by order number.
-
-For 120,000 random placements in those stocks and 240,000 more in 12
-stocks with halts, we compared first fills and followed orders with
-one to 500 lots left through later messages. Every event and quantity
-agreed with a separate replay using the same rules. Both sides of the
-book also matched at 128 random events per stock. [`Itch.Stock`](../itch/README.md#following-a-stock)
-does the ranking, says what the feed leaves unknown and has the commands
-to repeat this.
-
-[`Ui.Fill_map`](../ui/README.md) turns a record into a picture and a table by
-distance from the touch, and [the demo](../../demo/hindsight.ml) draws it live.
+For many times and prices use `raster` with your own output array.
+[`Ui.Fill_map`](../ui/README.md) draws on those results for a map and a table by distance
+from the best price. [The demo](../../demo/hindsight.ml) draws them live.
 
 ## Limits
 
-This assumes price-time priority and no market reaction. A large
-order could change later trades in a real market. The model leaves
-every recorded lot available to the original participants. It cannot
-recover hidden liquidity or infer priority from aggregate depth. A
-discarded aggressive remainder that neither prints nor rests leaves
-no evidence of how far it could have traded.
+**The market must match the best price first and the oldest order at that price first.**
+Your order changes nothing in the recording. Every lot you take remains available to
+the original traders. Real traders might react, especially to a large order.
 
-An auction print fills every strictly better order. Supply maker
-executions for priority at the clearing tick, with `allotted` for late
-reports that only affect that queue. There is no pro-rata allocation
-or change to the clearing price. During a halt, record displayed sizes
-as usual and close with an empty touch. Report all available levels
-as rests when matching resumes.
+You can’t see hidden orders or work out queue positions from totals alone. If part of
+an incoming order neither trades nor waits, you can’t tell how far it could have traded.
 
-[Tests](../../test/test_hindsight.ml) replay orders of one, eight and
-`max_int` lots through a matching engine and compare every prefix,
-including the book and first-fill grid.
-Run `JOBS=2 scripts/build.sh @test/hindsight` for the native checks,
-`JOBS=2 scripts/build.sh @test/hindsight/js` for 32-bit checks and
-`JOBS=2 scripts/bench.sh hindsight_bench` for recording, point queries
-and a 1200 by 200 raster over a million events.
+An auction matches orders at one price. Call `crossed` with that price. Every strictly
+better order trades in full. At the auction price report each waiting order’s trades.
+Use `allotted` for late reports that affect only that queue. There’s no sharing in
+proportion to size and your order can’t change the auction price.
+
+During a trading halt, keep reporting displayed amounts but close each event with no
+bid or ask. Report all available prices as new waiting orders when trading resumes.
+
+## On real orders
+
+Nasdaq recorded 229,461 trades at the displayed order price across AAPL, AMD, INTC,
+MSFT, SPY and TSLA on 30 December 2019. Going by order number, none jumped ahead
+of an earlier order at that price.
+
+We tried 120,000 random orders in those stocks and 240,000 more in 12 stocks with halts.
+We checked the first trade, then followed orders with 1 to 500 lots left. Every event
+and amount matched a separate replay using the same rules. Both sides of the book also
+matched at 128 random events per stock. See [how Nasdaq orders get their place](../itch/README.md#following-a-stock),
+what the file leaves unknown and [how to repeat the checks](../itch/README.md#tests-and-measurement).
+
+## Tests and speed
+
+[The tests](../../test/test_hindsight.ml) send orders for 1, 8 and `max_int` lots through
+a matching engine. After every step they compare results, including the book and the
+grid of first trades.
+
+| To check | Run |
+|---|---|
+| Native code | `JOBS=2 scripts/build.sh @test/hindsight` |
+| 32-bit results | `JOBS=2 scripts/build.sh @test/hindsight/js` |
+| Recording, single orders and a 1200 by 200 grid over a million events | `JOBS=2 scripts/bench.sh hindsight_bench` |
+
+It remembers changes at each price and how far trades reached, so it can skip whole
+stretches of the day. Counting lots reads just that event’s reports. A new price can
+move the other prices on that side. Space follows the number of reports and changes
+to sizes and best prices, however wide the gaps between prices.
