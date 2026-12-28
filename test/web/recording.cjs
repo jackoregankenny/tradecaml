@@ -99,6 +99,173 @@ if (process.argv[2]) {
     console.log("hindsight: a map with no offers shows its bids, an empty one takes input");
     return;
   }
+  if (process.argv[3] === "profit_view") {
+    const paths = [];
+    let line, capture;
+    Recording.prototype.beginPath = function () { line = [] };
+    Recording.prototype.moveTo = Recording.prototype.lineTo = function (x, y) {
+      assert(Number.isFinite(x) && Number.isFinite(y));
+      line.push([x, y]);
+    };
+    Recording.prototype.stroke = function () { paths.push(line) };
+    Element.prototype.setPointerCapture = id => { capture = id };
+    require("./profit_js.bc.js");
+    assert.equal(document.body.children.length, 1);
+    const [root] = document.body.children;
+    const [base, overlay, header, footer, status] = root.children;
+    const facts = () => header.children.map(el => el.children[1].textContent);
+    const parts = () => footer.children.map(el => el.children[2].textContent);
+    const bar = i => footer.children[i].children[1].children[1].style;
+    const point = (fraction, pointerId = 1) =>
+      ({clientX:12 + fraction * (root.clientWidth - 75), clientY:180, pointerId});
+    function rows(first, last) {
+      report();
+      assert.deepEqual([firstRow, lastRow], [first, last]);
+    }
+    function drag(a, b) {
+      root.fire("pointerdown", point(a));
+      root.fire("pointermove", point(b));
+      root.fire("pointerup", point(b));
+      root.fire("click", point(b));
+      frame(0);
+      assert(!next);
+    }
+    root.clientHeight = 490; root.resize(); frame(0);
+    assert.equal(root.tabIndex, 0);
+    assert.match(root.attrs["aria-label"], /Profit over time/);
+    assert.equal(status.attrs.role, "status");
+    assert(base.ctx.texts().includes("No rows yet"));
+    root.key("ArrowRight"); root.fire("pointermove", point(0.5));
+    rows(-1, -1); assert(!next);
+    single(); frame(1); rows(0, 0);
+    assert.deepEqual(facts(), ["0", "0", "—", "0s"]);
+    populate(); frame(2); rows(0, 10);
+    assert.deepEqual(facts(), ["+16", "-8", "4s", "4s"]);
+    assert.deepEqual(parts(), ["+30", "-14"]);
+    assert.equal(parseFloat(bar(0).left), 50);
+    assert.equal(parseFloat(bar(0).width), 50);
+    assert.equal(parseFloat(bar(1).left) + parseFloat(bar(1).width), 50);
+    assert(base.ctx.texts().includes("-8"));
+    assert(!next);
+    base.ctx.reset();
+    root.fire("pointermove", point(0.3)); frame(3);
+    assert.match(overlay.ctx.texts().join(" "), /00:00:03 Profit  2 8 below the high/);
+    assert(!base.ctx.calls.length);
+    root.fire("pointermove", point(0.31)); assert(!next);
+    root.fire("pointerdown", point(0.2));
+    assert.equal(capture, 1);
+    root.fire("pointermove", point(0.4)); frame(4);
+    rows(2, 4); assert.equal(updates, 1);
+    assert.deepEqual(facts(), ["+2", "-3", "2s", "2s"]);
+    assert.deepEqual(parts(), ["+6", "-4"]);
+    devicePixelRatio = 1.25; root.clientWidth = 390; root.resize();
+    root.fire("pointermove", point(0.6));
+    root.fire("pointerup", point(0.6)); root.fire("click", point(0.6)); frame(5);
+    assert.equal(base.width, 488); assert.equal(overlay.width, 488);
+    rows(2, 6);
+    drag(0.6, 0.8); rows(2, 8);
+    drag(0.2, 0.3); rows(3, 8);
+    drag(0.5, 0.8); rows(5, 10);
+    drag(0.6, 0.6); rows(0, 10);
+    selectRows(); frame(6);
+    root.fire("dblclick", point(0.4)); frame(7); rows(0, 10);
+    root.focus(); assert.match(root.style.outline, /solid/);
+    root.key("Home"); root.key("ArrowRight"); root.key("ArrowRight", {shiftKey:true}); frame(8);
+    rows(1, 2);
+    assert.deepEqual(facts(), ["-5", "-5", "Not back yet", "1s"]);
+    assert.match(status.textContent, /5 below the high/);
+    root.key("ArrowLeft", {shiftKey:true}); frame(9); rows(1, 1);
+    root.key("Escape"); frame(10); rows(0, 10);
+    root.key("End"); root.key("+"); frame(11); rows(4, 10);
+    root.key("Home"); frame(12); rows(0, 6);
+    root.key("-"); frame(13); rows(0, 10);
+    // The keyboard's place goes when its row leaves the view, so a new
+    // selection never starts on a row nobody can see.
+    root.key("End"); earlier(); root.key("ArrowRight", {shiftKey:true}); frame(13); rows(2, 3);
+    assert.match(status.textContent, /^Row 4\. .*00:00:03\. .*Selected .*00:00:02 to .*00:00:03\. Profit -3\. Worst fall -3$/);
+    root.key("Escape"); frame(13);
+    assert.match(status.textContent, /^Row 4\. .*Nothing selected$/);
+    // Shift with a jump keeps the end that stays put.
+    root.key("End", {shiftKey:true}); frame(13); rows(3, 10);
+    root.key("Escape"); all(); frame(13); rows(0, 10);
+    // A formatter that fails leaves the figures whole, and one frame mends the rest.
+    const before = facts().concat(parts());
+    selectRows(); toggleFormat(); assert.throws(() => frame(13));
+    assert.deepEqual(facts().concat(parts()), before);
+    toggleFormat(); base.ctx.reset(); root.fire("pointermove", point(0.5)); frame(13);
+    assert.deepEqual(facts(), ["+2", "-3", "2s", "2s"]);
+    assert.deepEqual(parts(), ["+6", "-4"]);
+    assert(base.ctx.texts().includes("-3"));
+    clear(); frame(13); rows(0, 10);
+    // Compare each stretch with a direct walk from its first row. No
+    // earlier high counts, even when the stretch begins during a fall.
+    const values = [0, 10, 5, 2, 7, 12, 6, 9, 11, 13, 16];
+    for (let a = 0; a < 10; a++) for (let b = a + 1; b <= 10; b++) {
+      drag(a / 10, b / 10);
+      let peak = a, drop = 0, recovery = "—", longest = 0;
+      for (let i = a + 1; i <= b; i++) {
+        if (values[i] < values[peak]) {
+          longest = Math.max(longest, Math.min(i + 1, b) - peak);
+          if (values[peak] - values[i] > drop) {
+            drop = values[peak] - values[i];
+            let j = i + 1;
+            while (j <= b && values[j] < values[peak]) j++;
+            recovery = j > b ? "Not back yet" : (j - peak) + "s";
+          }
+        } else peak = i;
+      }
+      const net = values[b] - values[a];
+      const signed = n => (n > 0 ? "+" : "") + n;
+      assert.deepEqual(facts(), [signed(net), String(-drop), recovery, longest + "s"]);
+      assert.deepEqual(parts().map(Number), [3 * (b - a), net - 3 * (b - a)]);
+      clear(); frame(14);
+    }
+    const changes = updates;
+    selectRows(); append(); frame(14); rows(2, 4);
+    assert.equal(updates, changes); assert.deepEqual(parts(), ["+6", "-4"]);
+    clear(); frame(15); rows(0, 12);
+    recent(); frame(16); rows(8, 12);
+    append(); frame(17); rows(10, 14);
+    earlier(); frame(18); rows(2, 5);
+    append(); rows(2, 5); assert(!next);
+    all(); frame(19); rows(0, 16);
+    root.fire("wheel", {...point(0.5), deltaY:-350}); frame(20); rows(4, 12);
+    root.fire("wheel", {...point(0.5), deltaX:100}); frame(21); rows(7, 15);
+    root.fire("pointerdown", point(0.25));
+    root.fire("pointerdown", point(0.5, 2));
+    root.fire("pointermove", point(0.75, 2));
+    root.fire("pointerup", point(0.75, 2)); root.fire("pointerup", point(0.25));
+    frame(22); rows(8, 12);
+    all(); root.key("End"); root.key("+"); frame(22); rows(6, 16);
+    for (let i = 0; i < 6; i++) append();
+    root.key("ArrowRight"); frame(22); rows(18, 28);
+    assert.match(status.textContent, /^Row 20\./);
+    const bg = base.ctx.calls[0].at(-1);
+    base.ctx.reset(); light(); frame(23);
+    assert.notEqual(base.ctx.calls[0].at(-1), bg);
+    dense();
+    const tiny = document.body.children[1];
+    devicePixelRatio = 3; tiny.clientWidth = 320; tiny.clientHeight = 330; tiny.resize(); frame(24);
+    assert(tiny.children[3].hidden);
+    assert(tiny.children[0].ctx.texts().includes("-10"));
+    paths.length = 0;
+    dropOne(); frame(25);
+    // Inspect the curve itself, excluding the fall marker and grid lines.
+    const curve = paths.find(p => p.length > 700);
+    assert(curve.length <= 4 * 320 * 3 + 1);
+    const ys = curve.map(p => p[1]);
+    assert(Math.max(...ys) - Math.min(...ys) > 400, "one-row drop lost");
+    assert(curve.some(([x,y]) => Math.abs(x - 403) < 3 && y > 840));
+    tiny.fire("pointermove", {clientX:100, clientY:180}); frame(25);
+    assert.match(tiny.children[1].ctx.texts().join(" "), /00:00:50\.250/);
+    tiny.clientWidth = tiny.clientHeight = 1; tiny.resize(); frame(26);
+    assert(!next);
+    base.ctx.reset(); root.resize(); destroy(); destroyDense(); frame(27);
+    assert.equal(document.body.children.length, 0);
+    assert(!observers && !next && !root.onwheel && !root.onkeydown && !root.onpointermove && !base.ctx.calls.length);
+    console.log("profit: measured rows, drag, zoom, keys, live data, million-row spike and teardown passed");
+    return;
+  }
   if (process.argv[3] === "slice_view") {
     let capture, outlines = 0;
     Element.prototype.setPointerCapture = function (id) { capture = id };
@@ -255,6 +422,42 @@ if (process.argv[2]) {
     widget.remove();
     assert.equal(live.size, 0);
     console.log("feed: one request for each change, nothing left subscribed");
+    return;
+  }
+  if (process.argv[3] === "profit") {
+    const html = require("node:fs").readFileSync("../../demo/profit.html", "utf8");
+    assert.match(html, /defer src="profit\.bc\.js"/);
+    document.getElementById = id => {
+      assert(html.includes('id="' + id + '"'), "missing #" + id);
+      return nodes[id] ??= new Element("div");
+    };
+    require("../../demo/profit.bc.js");
+    const root = nodes.profit.children[0];
+    const [, , header, footer] = root.children;
+    root.clientHeight = 620; root.clientWidth = 1406;
+    root.resize(); frame(0);
+    assert.equal(document.documentElement.dataset.theme, theme);
+    assert.equal(nodes.rows.textContent, "108,000 prices");
+    const money = el => Number(el.textContent.replaceAll(",", ""));
+    function check() {
+      const parts = footer.children.map(row => money(row.children[2]));
+      assert.equal(parts.reduce((a,b) => a+b), money(header.children[0].children[1]));
+      return parts;
+    }
+    const [trade, after, , fee] = check();
+    assert(trade > 0 && after < 0 && fee < 0 && trade + after + fee > 0);
+    root.fire("pointerdown", {clientX:548, clientY:300});
+    root.fire("pointermove", {clientX:703, clientY:300});
+    root.fire("pointerup", {clientX:703, clientY:300}); frame(10);
+    const selected = check();
+    assert(selected[2] < -8000 && selected.reduce((a,b) => a+b) < -5000);
+    nodes.live.fire("click"); frame(20); frame(40);
+    assert.equal(nodes.rows.textContent, "108,060 prices");
+    assert.deepEqual(check(), selected);
+    nodes.live.fire("click"); frame(60);
+    nodes.reset.fire("click"); frame(80);
+    assert(check()[0] >= trade && !next);
+    console.log("profit: ledger, selected loss and live prices passed in", theme);
     return;
   }
   if (process.argv[3] === "slice") {
