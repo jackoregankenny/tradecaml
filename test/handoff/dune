@@ -1,0 +1,49 @@
+(test
+ (name properties)
+ (modules properties)
+ (modes native)
+ (libraries handoff colstore))
+
+(test
+ (name stress)
+ (modules stress)
+ (modes native)
+ (libraries handoff cores unix))
+
+(rule
+ (alias runtest)
+ (deps ../../src/cores/.cores.objs/byte/cores.cmi
+       (glob_files ../../src/handoff/.handoff.objs/byte/*.cmi))
+ (action
+  (progn
+   (with-stderr-to ring_writer.actual
+    (with-accepted-exit-codes 2
+     (run %{ocamlopt} -stop-after typing -color never -I ../../src/cores/.cores.objs/byte
+      -I ../../src/handoff/.handoff.objs/byte %{dep:ring_writer.ml})))
+   (with-stderr-to ring_reader.actual
+    (with-accepted-exit-codes 2
+     (run %{ocamlopt} -stop-after typing -color never -I ../../src/cores/.cores.objs/byte
+      -I ../../src/handoff/.handoff.objs/byte %{dep:ring_reader.ml})))
+   (with-stderr-to latest_writer.actual
+    (with-accepted-exit-codes 2
+     (run %{ocamlopt} -stop-after typing -color never -I ../../src/cores/.cores.objs/byte
+      -I ../../src/handoff/.handoff.objs/byte %{dep:latest_writer.ml})))
+   (with-stderr-to latest_reader.actual
+    (with-accepted-exit-codes 2
+     (run %{ocamlopt} -stop-after typing -color never -I ../../src/cores/.cores.objs/byte
+      -I ../../src/handoff/.handoff.objs/byte %{dep:latest_reader.ml})))
+   (diff latest_reader.expected latest_reader.actual)
+   (diff latest_writer.expected latest_writer.actual)
+   (diff ring_reader.expected ring_reader.actual)
+   (diff ring_writer.expected ring_writer.actual))))
+
+(copy_files# ../../src/handoff/ring.ml*)
+(copy_files# ../../src/handoff/latest.ml*)
+
+(test
+ (name interleave)
+ (modules interleave mem ring latest)
+ (modes native)
+ (flags (:standard -open Colstore -alert -unstable))
+ (ocamlopt_flags (:standard -zero-alloc-check none))
+ (libraries colstore stdlib_stable))
