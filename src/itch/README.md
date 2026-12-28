@@ -97,11 +97,11 @@ so the recorder reports the whole remaining book once.
 
 These checks used AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019.
 
-**An order can appear late.** Its number gives the order it entered in, so it can be
-ahead of one you saw first. Of 229,461 trades at the displayed price, none jumped past
+**An order can appear late.** Its number tells you when it joined the queue relative
+to other orders. It can be ahead of one you saw first. Of 229,461 trades at the displayed price, none jumped past
 a lower order number at that price.
 
-**An order can trade elsewhere in price.** A type C trade away from the displayed price
+**An order can trade at a different price.** A type C trade away from the displayed price
 doesn’t tell you the queue there traded. There were 3,836 such trades. Excluding those
 at an auction’s exact time, 3,791 of 3,795 were one tick worse for the waiting order
 and four were half a tick worse. This fits orders displayed one tick back to respect a

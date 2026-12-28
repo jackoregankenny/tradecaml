@@ -72,8 +72,9 @@ that could trade within an `int`, that amount plus all requests must fit on each
 These checks can raise `Invalid_argument` near the maximum.
 
 It keeps cash as a floating-point number. [`cash`](working.mli) raises `Invalid_argument`
-if the amount won’t fit an `int` or has ever reached 2⁵³ in magnitude. Large trades still
-count towards your position, even in a browser.
+if the absolute balance exceeds `max_int`. It also raises if the value of a trade or
+the balance ever reaches 2⁵³ in either direction. Large trades still count towards your
+position, even in a browser.
 
 ## Tests and speed
 

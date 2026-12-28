@@ -61,7 +61,8 @@ These examples leave out extra hours and pauses during trading.
 
 Give `Calendar.create` a time zone and a week. Monday is 0. Count local seconds from
 midnight at the start of the trading date. Use negative numbers for the previous evening.
-Here’s a week with a lunch break in Tokyo.
+Keep each end within 86,400 seconds either side of midnight. List the intervals in
+order without overlaps. Here’s a week with a lunch break in Tokyo.
 
 ```ocaml
 let week =
@@ -81,7 +82,7 @@ At the opening itself, use `session_of` to get that opening.
 Times count seconds since 1970, ignoring leap seconds. Local time adds the number of
 seconds east of Greenwich. For a label use `Zone.to_local (Calendar.zone cal) u`.
 Supply your own table with `Zone.of_transitions` or a fixed difference with
-`Zone.fixed ~name:"UTC+3" 10800`.
+`Zone.fixed ~name:"UTC+3" 10800`. Offsets must stay within 18 hours of UTC.
 
 A repeated time means its first occurrence. For a skipped time, `Zone.of_local` moves it
 forward by the length of the gap. For opening and closing times, `Zone.boundary` moves
