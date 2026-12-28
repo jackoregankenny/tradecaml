@@ -12,6 +12,7 @@ type t = {
   format : float -> string;
   unit : string;
   label : int -> string;
+  within : int -> string; (* the same, inside a sentence *)
   headline : Jsx.t;
   detail : Jsx.t;
   reading : Jsx.t;
@@ -29,7 +30,7 @@ type t = {
   mutable decades : float;
 }
 
-let create surface theme history format unit label =
+let create surface theme history format unit label within =
   let root = Surface.root surface in
   attr root "role" "application";
   attr root "aria-label" "Live against backtest. Left and right inspect. Home and End jump. Escape clears.";
@@ -47,7 +48,7 @@ let create surface theme history format unit label =
   Jsx.style lines.(0) "fontWeight" "600";
   styles lines.(2) ["whiteSpace","normal"; "maxHeight","34px"];
   { surface; ctx = C.get (Surface.layer surface 0); overlay = C.get (Surface.layer surface 1);
-    cache = C.measure_cache (); history; format; unit; label; headline; detail; reading; lines; status;
+    cache = C.measure_cache (); history; format; unit; label; within; headline; detail; reading; lines; status;
     meaning = ""; said = ""; paint = Paint.make theme 1.; n = 0; averages = Float.Array.create 0;
     extremes = Float.Array.create 0; scale = 1.; low = 0.; high = 0.; decades = 2. }
 
@@ -147,7 +148,6 @@ let gap t lo hi =
     else if hi < 0. then "At least " ^ end_at hi else if hi = 0. then "No more" else "At most " ^ end_at hi
   else if not (Float.is_finite hi) then
     if lo < 0. then "At most " ^ end_at lo else if lo = 0. then "No less" else "At least " ^ end_at lo
-  else if lo = 0. && hi = 0. then "No difference"
   else if hi <= 0. then amount hi ^ " to " ^ end_at lo
   else if lo >= 0. then amount lo ^ " to " ^ end_at hi
   else end_at lo ^ " to " ^ end_at hi
@@ -158,17 +158,13 @@ let summary t alarm =
   let #{ from; worse } : Still.change = Still.change t.history in
   let state = if t.n = 0 then "No live results yet." else if not alarm then "No sign of a change."
     else "It has changed for the " ^ (if worse then "worse" else "better") in
-  let title = if not alarm then state else if String.length t.unit > 24 then state ^ "."
-    else state ^ ", probably around " ^ t.unit ^ " " ^ string_of_int (from + 1) ^ "." in
+  let title = if alarm then state ^ ", probably around " ^ t.within from ^ "." else state in
   let early = "Too early to say how much it might have changed." in
   let detail =
     if t.n = 0 then ""
-    else if a = 0. && b = 0. then "It earns the same as the backtest."
-    else if Float.is_finite a && Float.is_finite b then
-      "After " ^ Text.group (string_of_int t.n) ^ " " ^ t.unit ^ (if t.n = 1 then "" else "s") ^
-      " it could be earning " ^ gap t a b ^ " " ^ article t.unit ^ " than the backtest."
-    else if alarm && (Float.is_finite a || Float.is_finite b) then
-      "It could be earning " ^ String.uncapitalize_ascii (gap t a b) ^ " " ^ article t.unit ^ " than the backtest."
+    else if Float.is_finite a && Float.is_finite b || alarm && (Float.is_finite a || Float.is_finite b) then
+      "Over all " ^ Text.group (string_of_int t.n) ^ " " ^ t.unit ^ "s, it looks like " ^
+      String.uncapitalize_ascii (gap t a b) ^ " " ^ article t.unit ^ " than the backtest."
     else early
   in
   content t.headline title; content t.detail detail;
@@ -214,7 +210,8 @@ let power n =
   write n
 
 let count v =
-  if v >= 1e6 then
+  if v >= 1e6 && v < 999.5e9 then Text.compact v
+  else if v >= 1e6 then
     let exponent = Float.floor (log10 v) in
     let mantissa = v /. (10. ** exponent) in
     (if mantissa < 1.005 then "" else Text.fixed 2 mantissa ^ " × ") ^ power (int_of_float exponent)
@@ -298,9 +295,8 @@ let axes t alarm =
   let axis = text Paint.f_axis p.text and bold = text Paint.f_axis_bold p.text_strong in
   let title = text Paint.f_name p.text_strong p.left in
   let offset = (if short t then 16. else 20.) *. d in
-  let caption = if String.length t.unit > 24 then "Live minus backtest" else "Live minus backtest, per " ^ t.unit in
-  title caption l (top t -. offset) (if narrow t then edge -. l else edge -. l -. 120. *. d);
-  title "How sure we are that it changed" l (lower t -. offset) (edge -. l);
+  title ("Live minus backtest, per " ^ t.unit) l (top t -. offset) (if narrow t then edge -. l else edge -. l -. 120. *. d);
+  title "How unusual this is if nothing changed" l (lower t -. offset) (edge -. l);
   if not (narrow t) then axis p.right "━  Average so far" edge (top t -. offset) (edge -. l -. 350. *. d);
   let line ink v =
     C.stroke_style c ink; C.line_width c d;
@@ -337,7 +333,10 @@ let axes t alarm =
   for i = 2 to int_of_float t.decades do
     let at = level t (float i) in
     if !previous -. at > 20. *. d then begin
-      let s = if i >= 6 || (narrow t && i >= 4) then power i else count (10. ** float i) in
+      let s =
+        if i >= 12 then power i
+        else if i < (if narrow t then 4 else 6) then count (10. ** float i)
+        else String.sub "100" 0 (1 + i mod 3) ^ String.sub "KMB" (i / 3 - 1) 1 in
       ratio at s false; previous := at
     end
   done;
@@ -353,7 +352,7 @@ let axes t alarm =
     C.set_dash c (Paint.dash ~dpr:d 3. 3.);
     C.begin_path c; C.vline c at (top t) (middle t); C.vline c at (lower t) (bottom t); C.stroke c;
     C.set_dash c p.no_dash;
-    if not (short t) then tag at (middle t +. 12. *. d) ("Change? " ^ t.label i);
+    if not (short t) then tag at (middle t +. 12. *. d) ("Likely start · " ^ t.label i);
     tag (x t alarm) (threshold -. 10. *. d) ("Alarm · " ^ t.label alarm)
   end;
   let steps = Int.min (t.n - 1) (Int.max 1 (int_of_float (span t /. (135. *. d)))) in

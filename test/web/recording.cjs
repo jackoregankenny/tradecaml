@@ -157,7 +157,7 @@ if (process.argv[2]) {
     }
     assert(scaleChanges > 0 && scaleChanges * 2 < gapChanges, "scale should move in steps");
     restart(); unchanged(); paint(); answers();
-    assert(detail.textContent.includes(`110 days it could be earning ${low} less to ${high} more a day`));
+    assert.equal(detail.textContent, `Over all 110 days, it looks like ${low} less to ${high} more a day than the backtest.`);
     assert(!detail.textContent.includes("money"));
     const stable = status.textContent;
     const before = zero(), gone = at("Backtest profit gone");
@@ -179,7 +179,7 @@ if (process.argv[2]) {
     assert.equal(title.textContent, `It has changed for the worse, probably around day ${guess}.`);
     assert(detail.textContent.endsWith(`${high} to ${low} less a day than the backtest.`));
     assert.match(status.textContent, /worse/);
-    assert(texts().includes(`Change? Day ${guess}`) && texts().includes(`Alarm · Day ${alarmDay}`));
+    assert(texts().includes(`Likely start · Day ${guess}`) && texts().includes(`Alarm · Day ${alarmDay}`));
     const alarm = dots.find(([,y]) => y === at("1 in 20"));
     assert(Math.abs(alarm[0] - (40 + 1560 * (alarmDay - 1) / 109)) < 0.01);
     const stair = paths[2].line;
@@ -202,10 +202,14 @@ if (process.argv[2]) {
     assert(reading.textContent.startsWith("Day 110"));
     key("Escape"); assert(reading.hidden);
     light(); paint(); assert.equal(base.ctx.calls[0][5], "rgba(255,255,255,1.000)");
-    for (const fail of [break_format, break_label]) {
-      fail(); redraw(); assert.throws(() => frame(1));
-      break_(); redraw(); paint(); assert(texts().includes("Day 110"));
-    }
+    break_format(); redraw(); assert.throws(() => frame(1));
+    break_(); redraw(); paint(); assert(texts().includes("Day 110"));
+    restart(mountDates); worse(); paint(); answers();
+    assert(title.textContent.endsWith(`probably around May ${guess}.`));
+    assert(texts().includes(`Likely start · May ${guess}`));
+    assert(texts().some(s => /^1 in 10*[KMB]$/.test(s)), "large odds in plain figures");
+    break_label(); redraw(); assert.throws(() => frame(1));
+    break_(); redraw(); paint(); assert(texts().includes("May 110"));
     restart(mountHour); better(); paint(); answers();
     assert(title.textContent.includes(`better, probably around hour ${guess}`));
     assert(detail.textContent.endsWith(`${low} to ${high} more an hour than the backtest.`));

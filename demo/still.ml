@@ -106,7 +106,15 @@ let compare_checks () =
         end);
     Frame.request frame
   in
-  click "run" run
+  click "run" run;
+  (* Play it once when it first comes into view. *)
+  let observer = Jsx.get Jsx.global "IntersectionObserver" and pending = ref true in
+  if not (Jsx.is_nullish observer) then begin
+    let seen entries =
+      if !pending && Jsx.to_bool (Jsx.get (Jsx.get entries "0") "isIntersecting") then (pending := false; run ())
+    in
+    ignore (Jsx.meth (Jsx.new_ observer [| Jsx.fn1 seen |]) "observe" [| element "ordinary" |])
+  end
 
 let () =
   Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
