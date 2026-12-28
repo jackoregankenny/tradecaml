@@ -744,7 +744,8 @@ Ranked by how much the rest of the suite gains.
    simulated. The core is done, as [`working`](../src/working/README.md), and
    `blind` runs on it. OUCH's messages are easy to write yourself on top, so they
    are [an example](../examples/ouch_example.ml). A FIX session, with its sequence
-   numbers and resends, isn't, so it is still to do.
+   numbers and resends, isn't, so it is a library: [`fix`](../src/fix/README.md)
+   (done). Orders over it are [another example](../examples/fix_example.ml).
 5. **`risk`: positions and limits.** What an order could still do belongs to
    `working`, which keeps a position inside its limit whatever crosses on the wire.
    Size, notional and price checks are a comparison each, so they are examples.

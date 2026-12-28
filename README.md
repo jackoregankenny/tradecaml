@@ -147,6 +147,7 @@ ticket](examples/ticket_example.ml) that checks every limit is 44 lines, and
 | To know where to rest an order | [`hindsight`](src/hindsight/README.md) | Past books, first fills and how many lots each event could trade |
 | To test a strategy | [`blind`](src/blind/README.md) | Replays a day with orders at any number of prices, true queue positions, partial fills, reaction times and fees, and a compiler that refuses strategies that look ahead |
 | To send orders | [`working`](src/working/README.md) | Turns the prices you want into new, moved and cancelled orders, and keeps your position inside a limit while messages cross |
+| To reach a broker | [`fix`](src/fix/README.md) | A FIX 4.2, 4.4 or 5.0 session that asks for what it missed, resends what they did, and carries on after a crash |
 | Every core you have | [`cores`](src/cores/README.md) | A parallel `map` that can't share mutable data by accident |
 | Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
 | To know how you traded | [`micro`](src/micro/README.md) | Markouts, order flow, sweeps, session VWAP, volume at price, as-of joins |
@@ -209,6 +210,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 |---|---|---|
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
+| Checking a FIX execution report and reading six fields | 0.80 µs | `bench_fix` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
@@ -301,13 +303,14 @@ graph LR
   colstore --> working --> blind
   hindsight --> itch
   md --> itch
+  pure --> cal --> fix
+  colstore --> fix
   engine --> web
   ui --> web
   table --> web
   keys --> web
   web --> bonsai
   colstore --> stats
-  cal
   cores
 ```
 
@@ -321,6 +324,7 @@ random schedules of drops, gaps and stalls. `blind` agrees with a separate
 replay on [every one of 1.18 million trades](src/blind/README.md#how-its-tested)
 in 18 stocks over a real Nasdaq day. `working` also trades against a pretend
 exchange that delays, refuses and disconnects, and never once passes its limit.
+`fix` has [a test for each rule](test/fix/rules.md) of a FIX session, from both ends.
 
 ## Status
 
