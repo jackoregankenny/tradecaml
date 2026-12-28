@@ -17,6 +17,7 @@ let unbox = Float_u.of_float
 (* A place is up to twice the count, and must fit in the browser too. *)
 let limit = Int.min 1_073_741_823 (Int.min Sys.max_array_length Sys.max_floatarray_length)
 let last = 130
+let dense = 48
 let[@inline] stake j = 0.9 /. float (1 lsl j)
 
 type change = #{ from : int; worse : bool }
@@ -250,23 +251,31 @@ let extremes t =
   #{ low = unbox (Float.min max_float (smallest -. most -. slack smallest most));
      high = unbox (Float.max (-.max_float) (largest -. least +. slack largest least)) }
 
-(* Guesses are evenly spaced for shifts up to the middle half of the
-   backtest, then further and further apart. One huge result can't
-   use them all up. *)
-let replay t n (bounds : gap) =
-  let a = Float.max (-.max_float) (box bounds.#low) and b = Float.min max_float (box bounds.#high) in
-  let step = if box t.step > 0. then box t.step else Float.max min_float (b *. 0x1p-20 -. a *. 0x1p-20) in
-  let[@inline] bend gap = Float.asinh (Float.max (-.max_float) (Float.min max_float (gap /. step))) in
-  let first = bend a and stop = bend b in
+(* Guesses are close together from [low] to [high], then further and
+   further apart out to the extremes. So one wild result can't use them
+   all up, and an answer that drifts away only gets coarser. *)
+let replay t n (range : gap) =
+  let outer = extremes t in
+  let a = Float.max (-.max_float) (box outer.#low) and b = Float.min max_float (box outer.#high) in
+  let low = Float.max a (box range.#low) and high = Float.min b (box range.#high) in
+  let half = Float.max min_float (0.5 *. high -. 0.5 *. low) and center = 0.5 *. low +. 0.5 *. high in
+  let far edge = Float.min max_float (Float.abs (edge -. center) /. half) in
   let previous = ref a in
   for k = 1 to last - 1 do
-    let g = step *. Float.sinh (first +. float (k - 1) /. float (last - 2) *. (stop -. first)) in
+    let p = k - last / 2 in
+    let away = Int.abs p in
+    let reach =
+      if away <= dense then float away /. float dense
+      else
+        let t = float (away - dense) /. float (last / 2 - 1 - dense) in
+        Float.pow (far (if p < 0 then a else b)) (t *. t) in
+    let g = if p < 0 then center -. half *. reach else center +. half *. reach in
     previous := if k = last - 1 then b else if k = 1 then a else Float.max !previous (Float.min b g);
     A.set t.grid k !previous;
     for j = 16 * k to 16 * k + 15 do A.set t.bets j (1. /. 16.) done
   done;
   for i = 0 to n - 1 do advance t i done;
-  t.replayed <- n
+  t.replayed <- t.replayed + n
 
 (* A sum of opposing bets needn't rise or fall steadily. But for any gap
    from a to b, the worse bets make at least what they show at a, and the
@@ -287,33 +296,38 @@ let bounds t =
      Keep the whole observed spread in the absence of an empty answer. *)
   if !l > !h then #(outer, false)
   else
-    let narrow = !h - !l <= 16 in
-    let edge = (!l = 0 && Float.is_finite low) || (!h = last && Float.is_finite high) in
+    let narrow = !h - !l <= dense / 2 in
+    let edge = (!l < last / 2 - dense && Float.is_finite low) || (!h > last / 2 + dense && Float.is_finite high) in
     #(#{ low = unbox low; high = unbox high }, narrow || edge)
 
+(* Look closer while the budget lasts. In all we replay at most three rows
+   for each one added, even with coarse prices or no spread at all. *)
+let rec settle t n =
+  let #(range, move) = bounds t in
+  if move && t.replayed <= 2 * n then begin
+    let outer = extremes t in
+    let low = Float.max (box range.#low) (box outer.#low) in
+    let high = Float.min (box range.#high) (box outer.#high) in
+    let padding = 0.5 *. high -. 0.5 *. low in
+    replay t n #{ low = unbox (low -. padding); high = unbox (high +. padding) };
+    settle t n
+  end else range
+
 let estimate t i =
-  let n = i + 1 in
-  let m = A.length t.back in
+  let n = i + 1 and m = A.length t.back in
   bet t i 0 ~below:m ~upto:m;
   bet t i last ~below:0 ~upto:0;
-  if t.replayed = 0 && A.get t.better 0 +. A.get t.worse 0 < 20.
-     && A.get t.better last +. A.get t.worse last < 20.
+  if t.replayed > 0 then begin
+    advance t i;
+    settle t n
+  end else if A.get t.better 0 +. A.get t.worse 0 < 20. && A.get t.better last +. A.get t.worse last < 20.
   then #{ low = unbox neg_infinity; high = unbox infinity }
   else begin
-    if t.replayed = 0 then replay t n (extremes t) else advance t i;
-    let #(range, move) = bounds t in
-    (* Even with coarse prices or no spread at all, the sum of replay
-       lengths is at most twice the number of results. *)
-    if move && t.replayed <= n / 2 then begin
-      let outer = extremes t in
-      let low = Float.max (box range.#low) (box outer.#low) in
-      let high = Float.min (box range.#high) (box outer.#high) in
-      let padding = (high -. low) *. 0.5 in
-      replay t n #{ low = unbox (Float.max (box outer.#low) (low -. padding));
-                    high = unbox (Float.min (box outer.#high) (high +. padding)) };
-      let #(range, _) = bounds t in
-      range
-    end else range
+    (* Start with shifts up to the middle half of the backtest. *)
+    let outer = extremes t in
+    let step = if box t.step > 0. then box t.step else box outer.#high *. 0x1p-20 -. box outer.#low *. 0x1p-20 in
+    replay t n #{ low = unbox (-.step); high = unbox step };
+    settle t n
   end
 
 let[@zero_alloc] add t x =
