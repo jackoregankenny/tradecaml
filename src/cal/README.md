@@ -1,11 +1,16 @@
-# cal
+[← everything in tradecaml](../../README.md#libraries)
 
-Link `tradecaml.cal` for Gregorian dates, UTC offsets and trading sessions.
-The caller supplies the schedule. The library needs no system time-zone
-files, network connection or JavaScript date APIs.
+# `cal`: find out when a market opens and closes
 
-From [cal_example.ml](../../examples/cal_example.ml), the Friday after
-Thanksgiving closes at 13:00 New York time.
+Look up trading hours in local time or UTC. Start with one of the calendars below or
+supply your own week, holidays and short days. It works offline without system time
+zone files or JavaScript date functions.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.cal` to
+`libraries` in your `dune` file.
+
+In [this example](../../examples/cal_example.ml), the Friday after Thanksgiving ends
+at 13:00 in New York. At 18:00 UTC the market is already closed.
 
 ```ocaml
 open Cal
@@ -22,13 +27,42 @@ let () =
   assert (not (Calendar.is_open Calendar.us_equities s.#closes))
 ```
 
-## Trading hours
+| Name | What it does |
+|---|---|
+| [`Calendar`](calendar.mli) | Finds the trading session (one stretch of open hours) and the next opening or closing time |
+| [`Civil`](civil.mli) | Converts Gregorian dates to day numbers, with 1 January 1970 as day zero |
+| [`Zone`](zone.mli) | Converts between UTC and local time, including clock changes |
 
-A trade date is a [Civil](civil.mli) day number (0 is 1970-01-01).
-Give [Calendar.create](calendar.mli) a zone and a week of opening intervals.
-Weekdays start at 0 for Monday. Each endpoint counts local seconds from
-midnight starting the trade date. A negative value falls on the previous
-evening. For example, a split day in Tokyo could use the following week.
+## Calendars you can start with
+
+| Calendar | When it opens |
+|---|---|
+| `always_open` | All the time, with a new day at midnight UTC |
+| `cme_globex` | Sunday to Thursday at 17:00 in Chicago until 16:00 the next day. Add holidays and changes for what you trade |
+| `us_equities` | Weekdays from 09:30 to 16:00 in New York, with recurring holidays and early closes for 2020–2099 only |
+
+For US shares, holidays include Good Friday and, from 2022, Juneteenth. Saturday holidays
+move to Friday, except New Year’s Day, which leaves 31 December open. Sunday holidays move
+to Monday. On 3 July, the Friday after Thanksgiving and 24 December, trading ends at
+13:00 if the market opens that day.
+
+**Add one-off closures yourself**, including storms and days of mourning such as
+[9 January 2025](https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx).
+An exception replaces the whole trading date and leaves the original calendar alone.
+
+```ocaml
+let equities =
+  Calendar.with_exceptions Calendar.us_equities [Civil.days 2025 1 9, Closed]
+```
+
+These examples leave out extra hours and pauses during trading.
+
+## Set your own hours
+
+Give `Calendar.create` a time zone and a week. Monday is 0. Count local seconds from
+midnight at the start of the trading date. Use negative numbers for the previous evening.
+Keep each end within 86,400 seconds either side of midnight. List the intervals in
+order without overlaps. Here’s a week with a lunch break in Tokyo.
 
 ```ocaml
 let week =
@@ -38,38 +72,36 @@ let week =
 let tokyo = Calendar.create ~name:"Split day" ~zone:Zone.tokyo ~week ()
 ```
 
-Each interval is a session. At 11:30 the morning session is over. During
-lunch, `session_of` returns an unboxed record with NaN endpoints and
-`date = min_int`. At 12:30 it returns the afternoon session with the same
-trade date as the morning. Both `next_open` and `next_close` look strictly
-ahead. At an opening instant, use `session_of` for that opening.
+Each pair of times is one session. At 11:30 the morning is over. During lunch `session_of`
+gives `NaN` for both times and `min_int` for the date. At 12:30 it gives the afternoon
+session with the same date. `next_open` and `next_close` always look strictly ahead.
+At the opening itself, use `session_of` to get that opening.
 
-An exception replaces the whole trade date. For example, supply an
-additional closure without changing the shared calendar.
+## When the clocks change
 
-```ocaml
-let equities =
-  Calendar.with_exceptions Calendar.us_equities [Civil.days 2025 1 9, Closed]
-```
+Times count seconds since 1970, ignoring leap seconds. Local time adds the number of
+seconds east of Greenwich. For a label use `Zone.to_local (Calendar.zone cal) u`.
+Supply your own table with `Zone.of_transitions` or a fixed difference with
+`Zone.fixed ~name:"UTC+3" 10800`. Offsets must stay within 18 hours of UTC.
 
-The weekly template and sorted exceptions stay separate. Queries check a
-cached position in the exceptions, binary search on a miss and walk the
-following days in order. Even an overnight session ends by the midnight
-after its trade date. With offsets bounded by 18 hours, the previous UTC
-day is therefore early enough to start the search. An empty weekly template
-jumps between exceptions. Long runs of closures take linear time.
+A repeated time means its first occurrence. For a skipped time, `Zone.of_local` moves it
+forward by the length of the gap. For opening and closing times, `Zone.boundary` moves
+everything in the gap to the instant the clocks change. This keeps times in order and
+drops sessions entirely inside the gap. Each end uses its own offset, so a day can last
+23 or 25 hours.
 
-## Shipped examples and limits
+## Limits and tests
 
-- `always_open` splits time at every UTC midnight.
-- `cme_globex` opens at 17:00 Chicago on Sunday through Thursday and closes
-  at 16:00 the following day. Supply product holidays and other changes.
-- `us_equities` uses 09:30–16:00 New York and generates recurring NYSE
-  holidays for 2020–2099. It includes Good Friday and, from 2022,
-  Juneteenth. Saturday holidays move to Friday except New Year's Day,
-  which leaves December 31 open. Sunday holidays move to Monday.
-  July 3, the Friday after Thanksgiving and December 24 close at 13:00
-  when trading days. Outside this range only the weekly hours apply.
+The rules come from tzdata `2026f-rearguard` and run through 2099. Outside the table
+the nearest offset continues. Laws can change.
+
+| Zone | First year |
+|---|---|
+| New York and Chicago | 1987 |
+| London and Berlin | 1996 |
+| Sydney | 2008 |
+| Tokyo | 1952 |
+| Hong Kong | 1980 |
 
 The [tests](../../test/cal/test_calendar.ml) use NYSE Group's published
 holiday and early close lists for
@@ -77,45 +109,23 @@ holiday and early close lists for
 [2022–24](https://ir.theice.com/press/news-details/2021/NYSE-Group-Announces-2022-2023-and-2024-Holiday-and-Early-Closings-Calendar/default.aspx),
 [2025](https://ir.theice.com/press/news-details/2024/NYSE-Group-Announces-2025-2026-and-2027-Holiday-and-Early-Closings-Calendar/default.aspx)
 and [2026–28](https://ir.theice.com/press/news-details/2025/NYSE-Group-Announces-2026-2027-and-2028-Holiday-and-Early-Closings-Calendar/default.aspx).
-Later years project those rules. Supply special closures for storms, days
-of mourning such as [January 9, 2025](https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx)
-and other one-offs. These examples omit extended hours and intraday halts.
+Later years assume those rules continue. To remake the [time zone test data](../../test/cal/offsets.txt)
+with Python’s `zoneinfo`, use the command in [the generator](../../test/cal/zoneinfo_fixture.py).
 
-## Time zones
+## Speed
 
-[Zone](zone.mli) expands rules into sorted transitions once. Use
-`Zone.of_transitions` for an exported table or `Zone.fixed ~name:"UTC+3" 10800`
-for a constant offset. UTC and local timestamps use Unix seconds without
-leap seconds. Local timestamps are UTC plus the offset east of Greenwich.
-Use `Zone.to_local (Calendar.zone cal) u` for a wall-clock label.
-
-In a repeated hour, local times resolve to the earlier occurrence.
-`Zone.of_local` shifts a skipped time forward by the gap. Session endpoints
-use `Zone.boundary`, which instead maps the whole gap to the transition.
-This preserves the order of endpoints and drops intervals entirely inside
-the gap. Resolving each endpoint separately allows 23- and 25-hour days.
-
-The shipped tables reflect tzdata `2026f-rearguard` through 2099, starting
-in 1987 for New York and Chicago, 1996 for London and Berlin, 2008 for
-Sydney, 1952 for Tokyo and 1980 for Hong Kong. Before and after the tables,
-the nearest offset continues. Future legislation can change those rules.
-Regenerate the [fixture](../../test/cal/offsets.txt) with Python's
-`zoneinfo` using the command in [the generator](../../test/cal/zoneinfo_fixture.py).
-
-Domains can share both calendars and zones. Each search reads an atomic
-index once and checks it against immutable tables. A concurrent query can
-evict the hint and cause another binary search. No correctness property
-depends on which query last set the index.
-
-## Checks
+Several cores can share calendars and zones. They remember the last place they looked.
+Another search can change that hint, costing a fresh search but giving the same answer.
+Long runs of closed dates take longer as it checks each day. With an empty week it
+jumps straight between exceptions.
 
 ```sh
 scripts/build.sh @test/cal/runtest @test/cal/js/js @examples/runtest
 scripts/bench.sh cal_bench
 ```
 
-On an Apple M4 Pro, `scripts/bench.sh cal_bench` measured the following
-over two million forward queries per row, starting January 1, 2020.
+On an Apple M4 Pro each row covers two million lookups going forward from 1 January 2020.
+Times are nanoseconds per lookup. The last column counts new memory for small objects.
 
 | Query | Step | ns/op | Minor words/op |
 | --- | --- | ---: | ---: |

@@ -1,20 +1,17 @@
-# Microstructure studies
+[← everything in tradecaml](../../README.md#libraries)
 
-`Micro` works on [market data](../md/README.md) and
-[float columns](../colstore/column.mli), without a chart or a clock of
-its own. Times are nondecreasing Unix seconds and can repeat. Columns
-have no length, so pass the number of populated rows, including any
-history at the front. A length larger than the available data is unsafe.
+# `micro`: see what happened around each trade
 
-The snippets come from [micro_example.ml](../../examples/micro_example.ml).
-It opens `Colstore`, `Md` and `Micro`, reads `times` and `mids` from a
-`Series` of length `n`, and treats a trade tape as the trader's fills.
+Find the price just before a trade, see which way it moved afterwards, or measure how
+much buying and selling there was. You can use these calculations on [market data](../md/README.md)
+without a chart.
 
-## [Asof](asof.mli)
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.micro` to
+`libraries` in your `dune` file.
 
-Find the last quote at or before a trade. A tie goes to the last row,
-and a NaN query or a query before the first quote gives `-1`. Source
-times must be ordered and cannot contain NaNs.
+[This example](../../examples/micro_example.ml) opens `Colstore`, `Md` and `Micro`.
+`times` and `mids` are columns from a `Series` with `n` rows. The mid is halfway between
+the best buy and sell prices. Here it was 101 at second 1.5.
 
 ```ocaml
 let cursor = Asof.create () in
@@ -22,18 +19,35 @@ let i = Asof.find cursor times ~n (Float_u.of_float 1.5) in
 assert (i = 1 && Column.get mids i = 101.);
 ```
 
-The cursor checks its previous index, doubles the search range on forward
-jumps and uses binary search to finish or move backwards. Reuse it after
-appends and prepends with the new length. Rebase any indices you kept
-yourself after a prepend. For a whole sorted column, `Asof.join` walks
-both inputs once and writes into an existing int array. Neither API
-interpolates or sets a maximum quote age.
+**Pass the actual number of filled rows, including history added at the front.**
+[Columns](../colstore/column.mli) don’t store a length. Passing too large a number is
+unsafe. You supply times in seconds since 1970. Times may repeat but can’t go backwards.
 
-## [Sampler](sampler.mli)
+| Name | What it does |
+|---|---|
+| [`Asof`](asof.mli) | Finds the last price at or before a given time |
+| [`Sampler`](sampler.mli) | Turns irregular updates into regular rows, such as one per second |
+| [`Markout`](markout.mli) | Measures how far the price moved for or against you after a trade |
+| [`Flow`](flow.mli) | Counts how much buyers and sellers traded in each time interval |
+| [`Vwap`](vwap.mli) | Finds the average trade price, giving bigger trades more weight |
+| [`Trade_bars`](trade_bars.mli) | Starts a new bar after enough trades, units or money have changed hands |
+| [`Sweeps`](sweeps.mli) | Groups consecutive trades started by the same side close together in time |
+| [`At_price`](at_price.mli) | Counts how much traded at each price during a trading session |
 
-Turn irregular events into one row per bucket. Here the mid is 100 for
-the first second and 101 for the second. It then stays at 102 until
-second 10, including all of bucket 3.
+## Look up a price
+
+`Asof.find` takes the last row in a tie. A time before the first row or a query of `NaN`
+(not a number) gives `-1`. Source times must be in order and never `NaN`. There’s no
+age limit and it never guesses a price between two readings.
+
+Reuse the cursor, which remembers where you last looked, after adding rows at either end.
+Pass the new length. Adjust any positions you kept if you added rows at the front.
+For a whole sorted column, `Asof.join` walks both lists once and fills your integer array.
+
+## Give each price the right amount of time
+
+Here the mid is 100 for one second, 101 for the next, then 102 until second 10.
+That makes the average for the first two seconds 100.5.
 
 ```ocaml
 let s = Sampler.create ~width:2. () in
@@ -44,25 +58,23 @@ assert (Sampler.mean s 0 = 100.5);
 assert (Sampler.mean s 3 = 102.);
 ```
 
-Each event integrates the previous value up to the event time, splitting
-at bucket edges. `advance` does the same without changing the value.
-The forming row exposes the last value, extrema and mean so far. A new
-event counts towards extrema immediately. Its weight in the mean grows
-only as time passes. NaN stops the integral and its clock until the next
-value. Without any valid elapsed time the mean is NaN.
+`Sampler` carries each value forward to the next event, splitting at interval edges.
+`advance` moves time on without changing the value. Read the last value, highest, lowest
+and average even in the current row. A new value counts towards highs and lows at once.
+It counts towards the average only as time passes. `NaN` pauses both sum and elapsed
+time until a value arrives. With no valid time the average is `NaN`.
 
-Edges are recomputed from the origin and bucket number, including at the
-Unix epoch with subsecond widths. The estimate from division is checked
-against the actual edges. A gap of more than `max_gap` intervening rows
-(default 4096) leaves a jump in the time column. The next row still
-inherits the previous value. Use a larger limit or advance in steps
-when a dense grid matters. There is no late-event correction.
+It works out each edge from the starting time and row number, even for fractions of a
+second. More than `max_gap` intervening rows (4,096 by default) leave a jump in time.
+The next row still inherits the last value. Raise the limit or advance in steps if you
+need every row. It can’t correct late arrivals.
 
-## [Markout](markout.mli)
+## Measure the move after a trade
 
-Measure the signed move from each fill price to the as-of mid at a
-horizon in seconds. A rise helps a buyer, a fall helps a seller. Supply
-the trader's side. The example assumes the trader was the aggressor.
+A fill is a trade on your order. Its markout compares your price with the mid a chosen
+number of seconds later. A rise helps a buyer and a fall helps a seller. Give your own
+side. This example treats the [trade list](../md/trades.mli) as your fills and assumes
+you started each trade.
 
 ```ocaml
 let horizons = [| 1.; 10. |] in
@@ -77,28 +89,21 @@ assert (Float_u.to_float (Markout.mean m ~side:Buy ~horizon:0) = 0.5);
 assert (Float_u.to_float (Markout.weighted_mean m ~side:Buy ~horizon:0) = 0.75);
 ```
 
-Call `resolve` after adding fills or appending quotes. A result stays
-NaN until the mid feed reaches or passes the target. If quotes jump
-over it, use the last quote at or before the target. To signal an
-outage, append a NaN mid. Missing mids and unknown sides give NaN and
-are excluded from both means and counts.
+Call `resolve` after adding trades or price updates. Until the prices reach the target
+time you get `NaN`. If they jump past it, the last price at or before it counts.
+Record an outage as a `NaN` mid. Missing mids and unknown sides give `NaN` and stay out
+of both averages and counts.
 
-Each horizon has an as-of cursor and a position in the fill tape.
-Targets exactly at the latest quote time share a running subtotal,
-so another quote at that time reprices the whole group in constant
-time. Once the feed moves on, the group joins the permanent totals.
-Reads are constant time. The study retains its fill history and one
-result per fill and horizon. Rebuild after a prepend or correction.
+Another price at the latest time updates all results due then together. Once time moves
+on, those totals are final. Reading one result takes the same time however many trades
+there are. It keeps all fills and a result for each fill and delay. **Rebuild after a
+correction or adding older rows in front.**
 
-## Flow, VWAP, activity bars and sweeps
+## Follow a list of trades
 
-All four read one [trade tape](../md/trades.mli). Append a batch, then
-call each study's `update`. With no new data that costs O(1). The release
-build checks `[@zero_alloc]` on these paths, with the usual exceptions
-for growing output columns and buffers.
-
-From [flow_example.ml](../../examples/flow_example.ml), two prints at
-the same time, a quiet minute and a downtick:
+For `Flow`, `Vwap`, `Trade_bars` and `Sweeps`, add a batch to one tape, then call `update`
+on each. [This example](../../examples/flow_example.ml) has two trades at the same time,
+a quiet minute and a trade at a lower price.
 
 ```ocaml
 open Micro
@@ -127,89 +132,69 @@ let () =
   assert (Trade_bars.volume bars 1 = 1. && not (Trade_bars.closed bars 1))
 ```
 
-### Signed flow
+After `Md.Trades.prepend` call `update` as usual. Even one older trade at the same time
+changes `origin`. Replaying the tape picks up a new first direction and new bar boundaries.
+`Vwap` starts at its chosen time. **Create fresh calculations when switching tapes.**
 
-[Flow](flow.mli) merges the tape with increasing bucket starts. Supply
-the output length even for a fixed grid, so a chart can request quiet
-minutes and control how much space a long gap takes. A trade at an
-interval's right edge belongs to the next interval. On a fixed grid,
-trades past the requested range wait for a later update.
+## Compare buying and selling
 
-To follow a chart, borrow its start times and pass the current row count:
+`Flow` gives each row the amount bought, sold and inferred, the difference between buys
+and sells and its running total (cumulative volume delta, or CVD).
+
+Use the reported side when known. Otherwise a rise counts as a buy, a fall as a sale and
+no change keeps the last direction, initially buy. Even trades with a known side, zero
+size or a time before the chart inform the price direction. `anchor` affects only CVD.
+It includes trades from that second, even partway through a row. Empty rows carry CVD
+forward.
+
+Give the number of rows even for fixed intervals, so you control how many quiet minutes
+to show. A trade on the right edge goes in the next row. Later trades wait until you
+extend the range. To follow a chart, borrow its increasing start times.
 
 ```ocaml
 let f = Flow.create ~anchor:session_open (Starts (Market.Bars.unsafe_time bars)) in
 Flow.update f tape ~length:(Market.Bars.length bars)
 ```
 
-The last chart bucket is open-ended. Publish starts before updating
-flow. A late start that splits an occupied bucket, or a shorter grid,
-causes a replay. Editing or prepending starts requires `Flow.rebuild`.
+Here the last row has no end. Add starts before updating `Flow`. Shortening the list
+or splitting a row that already has trades triggers a replay. Call `Flow.rebuild` if
+you edit starts or put older starts in front.
 
-Each bucket has buy and sell size, their difference, inferred size and
-cumulative volume delta (CVD). Explicit sides win. For unknown sides a
-price rise means buy, a fall means sell, and an unchanged price retains
-the last direction, initially buy as in Footprint. Even known sides,
-zero sizes and trades before the chart inform the tick rule. An anchor
-affects only CVD, counting prints from that second inclusive, even inside
-a bucket. Empty rows carry the last CVD. Trailing empties read it directly
-so each tick costs O(1) plus the number of new buckets added or crossed.
+## Find the average price paid
 
-### Anchored VWAP
+VWAP means volume-weighted average price. `Vwap` keeps just that price, the spread around
+it (population standard deviation) and total weight. Zero sizes have no weight. Both
+price and spread are `NaN` until a positive amount trades.
 
-[Vwap](vwap.mli) keeps just the current price, population standard
-deviation and weight. Zero sizes have no weight. Price and deviation
-are NaN until a positive size arrives. Anchor at the session open and
-call `Vwap.rebuild v tape ~anchor:new_open` on a session change. Moving
-the anchor either way costs a binary search and a scan of the suffix.
+To start each trading day afresh, call `Vwap.rebuild v tape ~anchor:new_open`.
+Moving the start either way means finding it and reading every trade since then.
 
-Weighted Welford updates track the mean relative to the first weighted
-price and accumulate squared deviations directly. This avoids losing
-small spreads to subtraction of two numbers near the price squared.
-The [test](../../test/micro/test_flow.ml) streams 20 million trades at
-100,000 ± 1/128 with weights 1 and 3. The exact variance is 3/65,536.
-On an Apple M4 Pro, `scripts/build.sh @test/micro/runtest` gave
-0.0000457763671875 for the squared deviation and −1.28355 for the
-naive weighted mean of squares minus the squared mean.
+## Make bars by activity
 
-### Activity bars
+`Trade_bars` closes a bar after a number of trades, a volume or a value (the sum of
+price times size). The trade that takes it over stays whole, however large. The next
+trade starts from zero. Even a zero-size trade counts and updates the first, highest,
+lowest and last prices. Read the last row live and use `closed` to see if it’s final.
 
-[Trade_bars](trade_bars.mli) closes on a print count, volume, or notional
-(sum of price times size). The crossing print stays whole, preserving
-the reported print count and bounding work to one bar per trade even
-for a block trade. The next bar starts from zero on the next print.
-Zero sizes count and update OHLC. Read the last row live and check
-`closed` to see whether it is final.
+Several bars can start together, which [`Market.Bars`](../market/bars.mli) doesn’t allow.
+These bars keep their times and use row numbers as keys. They have their own price and
+volume columns, with no fast range lookup or chart adapter.
 
-Several bars can start at the same instant, which [Market.Bars](../market/bars.mli)
-forbids. The study keeps its own OHLCV columns and uses the row index
-as the key, preserving the original timestamp. It supplies no range
-pyramids or chart adapter.
+## Group trades that may be one order
 
-### Sweeps
+A sweep can be one buyer taking several prices. By default `Sweeps` joins consecutive
+trades with the same side and time. Set the gap to 0.5 seconds and buys at 0, 0.5 and 1
+second still join because each gap counts separately. Unknown sides join only unknowns.
+**Two orders can look like one.**
 
-[Sweeps](sweeps.mli) groups consecutive prints by aggressor side. The
-default gap is zero, so a buy across several levels at one timestamp
-appears as one row. With a 0.5 s gap, buys at 0, 0.5 and 1 s still form
-one row. Each print is compared with its predecessor. Unknowns join only
-other unknowns. Two orders can appear as one if the feed gives them the
-same side and time.
+Read the first time, side, total size, first and last prices, VWAP and trade count.
+Zero sizes count and can set either end price. VWAP is `NaN` until a positive size arrives.
 
-Each row holds the first time, side, total size, first and last prices,
-volume-weighted price and number of prints. Zero sizes count and can set
-the endpoints. VWAP is NaN until a positive size arrives. The live row
-keeps its mean relative to its first weighted price. The
-[tests](../../test/micro/test_sweeps.ml) compare random batches and
-prepends with both list grouping and a fresh study, and check a million
-prints a quarter point apart at a price of a trillion.
-
-[tape_example.ml](../../examples/tape_example.ml) gives the numeric columns
-directly to a newest-first [table](../table/README.md). Side displays
-as +1 for buy, -1 for sell and 0 for unknown. Treat the columns as
-read-only. After every batch, notify the table of a changed last row
-before placing any new rows. A prepend may rewrite several rows, which
-requires a refresh. It cannot remove a boundary between existing prints,
-so the source length never shrinks.
+[This example](../../examples/tape_example.ml) gives the columns to a newest-first
+[table](../table/README.md). Buy is +1, sell −1 and unknown 0. Keep the columns read-only.
+After each batch tell the table about a changed last row before placing new ones.
+Adding history at the front may rewrite several rows and need a refresh. It can’t join
+two existing groups, so the list never shrinks.
 
 ```ocaml
   let update () =
@@ -219,21 +204,37 @@ so the source length never shrinks.
   in
 ```
 
-### Loading history
+## Count trades at each price
 
-After `Md.Trades.prepend`, call the usual `update`. Flow, Vwap,
-Trade_bars and Sweeps notice that `Md.Trades.origin` moved, even for one print at
-the same timestamp. Replaying picks up changes to the first tick direction
-and all subsequent activity bar boundaries. Vwap starts at its anchor.
-Keep each study on one tape and create a fresh study when switching tapes.
+Use whole lots (units traded) and ticks (the smallest price step). Use `At_price.add`
+per trade **or** `update` after each batch with the same tape and instrument. Don’t mix them.
+Unknown sides add only to the total. Each count stops at `max_int`. A faraway price
+costs just one block of 32 ticks. Each reader can check changed prices independently
+as in [`Md.Depth`](../md/depth.mli).
 
-### Cost per new trade
+`clear` starts a new session and keeps your place on the tape. Added history counts
+unless you’ve cleared for a later session. Start fresh for a different instrument.
+[See it in a ladder](../../examples/ladder_example.ml).
 
-One native run of `scripts/bench.sh flow_bench` on an Apple M4 Pro.
-Each study processed two million warmup trades, then two million more in
-one timed update. The tape has 400 trades per second with four prints at
-each time and about half the sides unknown. The counters include output
-growth and measurement overhead. Input construction is outside the timing.
+## Tests and speed
+
+To keep small price differences, `Vwap` and `Sweeps` measure from the first price with
+weight. [The VWAP test](../../test/micro/test_flow.ml) uses 20 million trades at
+100,000 ± 1/128 with weights 1 and 3. On an Apple M4 Pro, `scripts/build.sh @test/micro/runtest`
+gave the exact variance of 3/65,536 (0.0000457763671875). Subtracting the squared
+average from the average of squares gave −1.28355.
+
+[Sweep tests](../../test/micro/test_sweeps.ml) compare random batches and added history
+with simple lists and a fresh run. They include a million trades a quarter point apart
+at a price of a trillion.
+
+With no new trades, the four tape updates take the same time however long the tape.
+The release compiler checks them for new memory use apart from growing results and buffers.
+
+One native run of `scripts/bench.sh flow_bench` on an Apple M4 Pro warmed up with two
+million trades, then timed two million in one update. At 400 trades a second, four shared
+each time and about half lacked a side. Times are nanoseconds per trade. Memory counts
+include output growth and measuring, but leave out making the tape.
 
 | Study | ns/trade | words/trade |
 |---|---:|---:|
@@ -244,17 +245,3 @@ growth and measurement overhead. Input construction is outside the timing.
 | Trade_bars, 100 prints | 16.67 | 0.11557 |
 | Trade_bars, 500 units | 18.23 | 0.11557 |
 | Trade_bars, 50 million notional | 17.70 | 0.11557 |
-
-## [At_price](at_price.mli)
-
-Count session volume in integer lots at each tick. Feed individual prints
-with `add`, or call `update` on one tape and instrument after
-each batch. Unknown aggressors contribute only to the total. Each counter
-saturates at `max_int`. A sorted directory maps traded 32-tick pages to
-dense counters, so an outlier costs one page regardless of its distance.
-Independent readers can check changed prices as with `Md.Depth`.
-
-`clear` drops the pages but keeps the tape position for the next session.
-History loaded in front joins the count unless a `clear` came after it.
-Create a fresh study to change instruments. See
-[ladder_example.ml](../../examples/ladder_example.ml) for a live reader.
