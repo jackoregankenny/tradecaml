@@ -346,6 +346,33 @@ let first_trade () =
 
 let () = first_trade ()
 
+(* [on_trade] may move on to another symbol. The trade it was told about
+   must not reach the new one's bars. *)
+let moved_on () =
+  let bar price =
+    let b = Bars.create () in
+    Bars.append b ~time:0. ~open_:price ~high:price ~low:price ~close:price ~volume:1.;
+    b
+  in
+  let callback = ref None and act = ref ignore in
+  let feed = Feed.{
+    symbols = [];
+    history = (fun ~symbol ~interval:_ ~before:_ ~count:_ k -> k (bar (if String.equal symbol "A" then 1. else 2.)));
+    subscribe = (fun ~symbol ~interval:_ live -> if String.equal symbol "A" then callback := Some live; ignore)
+  } in
+  let model = Model.create_data (Model.Bars (Bars.create ())) in
+  let session = Feed.session ~on_trade:(fun ~side:_ ~time:_ ~price:_ ~volume:_ -> !act ()) feed model in
+  List.iter (fun time ->
+    act := ignore;
+    Feed.load session ~symbol:"A" ~interval:(Minutes 1);
+    act := (fun () -> Feed.load session ~symbol:"B" ~interval:(Minutes 1));
+    (Option.get !callback).trade ~time ~price:9. ~volume:3.;
+    let b = Model.bars model in
+    assert (String.equal (Feed.symbol session) "B");
+    assert (Bars.length b = 1 && Bars.close b 0 = 2. && Bars.volume b 0 = 1.)) [5.; 65.]
+
+let () = moved_on ()
+
 (* However the callbacks re-enter the session, it holds one subscription at
    most, for the symbol it shows, and none once closed. *)
 let subscriptions () =

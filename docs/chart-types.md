@@ -111,7 +111,8 @@ you’ll see ordinary candles. Each thin candle has rows of prices beside it.
 The comparison uses at least one unit for the other row. A tick here is one price step.
 You can [choose it](api.md#trades-and-orders). Otherwise it’s about a fourteenth of
 how far recent bars moved. Rows combine 1, 2, 5, 10 and more ticks to stay at least
-15 pixels tall.
+15 pixels tall. A bar keeps up to 65,536 rows. One that travels further keeps its prices
+in pairs, then in fours, and so on.
 
 A bar tells you how much traded. It can’t tell you who bought at which price.
 [Give the chart the individual trades](api.md#trades-and-orders). Each trade counts

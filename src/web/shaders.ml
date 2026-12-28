@@ -209,17 +209,16 @@ let heat =
   ^ {|
 struct H {
   size : vec2f,
-  x0 : f32,  // bar = x0 + (px - left) / sx
+  x0 : f32,  // bar = x0 + (px - left) / sx, from the first group on screen
   sx : f32,
   plot : vec4f,  // left, top, right, bottom
-  y1 : f32,  // view y = y1 - (py - top) / sy
-  sy : f32,
+  row : f32,  // the row at the plot's top edge
+  step : f32,  // rows per px, or log price per px
   n : f32,  // bars
-  org : f32,  // their origin: group j holds physical positions [j g, (j + 1) g)
+  slot : f32,  // the first group's
   g : f32,  // bars per group
   first : f32,  // first bar with depth
-  tick : f32,
-  row0 : f32,
+  high : f32,  // the top edge's price in ticks
   rows : f32,
   lg : f32,  // 1: the view's y is log price
   slots : f32,
@@ -250,11 +249,11 @@ fn ramp(v : f32) -> vec4f {
 @fragment fn fs_heat(@builtin(position) p : vec4f) -> @location(0) vec4f {
   let i = floor(h.x0 + (p.x - h.plot.x) / h.sx + 0.5);
   if (i < h.first || i >= h.n) { discard; }
-  let j = floor((i + h.org) / h.g);
+  let j = h.slot + floor(i / h.g);
   let slot = j - floor(j / h.slots) * h.slots;
-  var y = h.y1 - (p.y - h.plot.y) / h.sy;
-  if (h.lg > 0.5) { y = exp(y); }
-  let r = floor(y / h.tick) - h.row0;
+  var down = (p.y - h.plot.y) * h.step;
+  if (h.lg > 0.5) { down = h.high * (1.0 - exp(-down)); }
+  let r = floor(h.row - down);
   if (r < 0.0 || r >= h.rows) { discard; }
   let v = textureLoad(tex, vec2i(i32(r), i32(slot)), 0).r;
   if (v <= 0.0) { discard; }

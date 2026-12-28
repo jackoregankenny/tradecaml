@@ -18,20 +18,23 @@ type layout = {
 
 let py l p = View.py l.v l.pr (Model.to_y l.m p)
 
-(* Rows merge 1, 2, 5, 10... ticks to stay at least 15 px tall. *)
-let merge_for ~tick_px ~d =
+(* Rows merge 1, 2, 5, 10... ticks to stay at least 15 px tall, and to
+   keep the tallest bar under 65,536 of them. *)
+let merge_for ~tick_px ~span ~d =
   let merge = ref 1 and e = ref 0 in
-  while float_of_int !merge *. tick_px < 15. *. d && !merge < 100_000_000 do
+  while (float_of_int !merge *. tick_px < 15. *. d || span / !merge >= 65_536) && !merge < 100_000_000 do
     incr e;
     merge := [| 1; 2; 5 |].(!e mod 3) * int_of_float (10. ** float_of_int (!e / 3))
   done;
   !merge
 
-let layout m b fp ~dpr:d =
+let layout m b fp ~i0 ~i1 ~dpr:d =
+  let span = ref 0 in
+  for i = i0 to i1 - 1 do span := Int.max !span (Footprint.span fp b i) done;
   let v = Model.view m and pr = Model.plot m in
   let sx = pr.width /. (v.x1 -. v.x0) and tick = Footprint.tick fp in
   let py p = View.py v pr (Model.to_y m p) in
-  let merge = merge_for ~tick_px:(Float.abs (py (Bars.last_close b) -. py (Bars.last_close b +. tick))) ~d in
+  let merge = merge_for ~tick_px:(Float.abs (py (Bars.last_close b) -. py (Bars.last_close b +. tick))) ~span:!span ~d in
   let half = Float.round (sx *. 0.45) and cw = Float.max (2. *. d) (Float.round (sx *. 0.06)) in
   ( { m; v; pr; d; half; cw; gap = Float.max 1. (Float.floor d); step = float_of_int merge *. tick;
       text_on = (2. *. half) -. cw >= 64. *. d },
@@ -40,6 +43,14 @@ let layout m b fp ~dpr:d =
 (* Row [k]'s top and bottom, from the footprint's first row [r0]. *)
 let row_top l r0 k = Float.round (py l (float_of_int (r0 + k + 1) *. l.step))
 let row_bottom l r0 k = Float.round (py l (float_of_int (r0 + k) *. l.step))
+
+(* The rows on screen, [a..z]. Computed as floats: a price far off the
+   scale has no int row. *)
+let visible_rows l fp =
+  let row y = Float.floor (Model.of_y l.m y /. l.step) -. float_of_int (Footprint.row0 fp) in
+  let last = float_of_int (Footprint.rows fp - 1) in
+  (int_of_float (Float.min (last +. 1.) (Float.max 0. (row l.v.y0))),
+   int_of_float (Float.max (-1.) (Float.min last (row l.v.y1))))
 
 let candle c (p : Paint.t) l b i ~x0 =
   let o = Bars.open_ b i and cl = Bars.close b i in
@@ -78,7 +89,8 @@ let outline c (p : Paint.t) l ~left ~x1 ~yt ~yb =
 (* Cells tinted by delta, faint to strong; the POC outlined. *)
 let cells c (p : Paint.t) ~up ~down l fp ~left ~x1 =
   let r0 = Footprint.row0 fp and dmax = max_delta fp and poc = poc fp and g = l.gap in
-  for k = 0 to Footprint.rows fp - 1 do
+  let a, z = visible_rows l fp in
+  for k = a to z do
     let bd = Footprint.bid fp k and ak = Footprint.ask fp k in
     if bd +. ak > 0. then begin
       let yt = row_top l r0 k and yb = row_bottom l r0 k in
@@ -99,7 +111,8 @@ let ask_heavy fp k = k > 0 && Footprint.ask fp k >= 3. *. Float.max 1. (Footprin
 let volumes c (p : Paint.t) l fp ~mid ~bold =
   let r0 = Footprint.row0 fp and d = l.d in
   Canvas.font c p.fonts.(if bold then Paint.f_axis_bold else Paint.f_axis);
-  for k = 0 to Footprint.rows fp - 1 do
+  let a, z = visible_rows l fp in
+  for k = a to z do
     let y = (row_top l r0 k +. row_bottom l r0 k) /. 2. in
     if bid_heavy fp k = bold then begin
       Canvas.fill_style c (if bold then p.down else p.text_strong);
@@ -135,12 +148,12 @@ let bar c p ~up ~down l b fp i ~merge =
   end
 
 let draw c (p : Paint.t) ~up ~down ~dpr m b fp ~i0 ~i1 =
-  let l, merge = layout m b fp ~dpr in
+  let l, merge = layout m b fp ~i0 ~i1 ~dpr in
   Canvas.clipped c l.pr (fun () ->
       Canvas.text_baseline c p.middle;
       Canvas.line_width c l.gap;
       let ordinary = { l with cw = Float.round (l.half *. 1.6) } in
       for i = i0 to i1 - 1 do
-        if Footprint.has_trades fp b i then bar c p ~up ~down l b fp i ~merge
+        if Footprint.span fp b i > 0 then bar c p ~up ~down l b fp i ~merge
         else candle c p ordinary b i ~x0:(View.px l.v l.pr (float_of_int i) -. ordinary.cw /. 2.)
       done)

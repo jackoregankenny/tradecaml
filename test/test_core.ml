@@ -1309,6 +1309,8 @@ let unit_checks () =
   | exception Invalid_argument _ -> ());
   lod_cache_hits ();
   assert (Text.compact 950. = "950");
+  assert (Text.compact 0. = "0" && Text.compact 0.5 = "0.50" && Text.compact 0.0351 = "0.04");
+  assert (Text.compact 0.00035 = "0.00035" && Text.compact (-0.0012) = "-0.0012" && Text.compact 1e-8 = "0.000000010");
   assert (Text.compact 12345. = "12.3K");
   assert (Text.compact 4_560_000. = "4.56M");
   assert (Text.compact 1.2e9 = "1.20B");
