@@ -1,12 +1,16 @@
-# Headless widgets
+[← everything in tradecaml](../../README.md#libraries)
 
-[Ui.Ladder](ladder.mli) turns an [L2 book](../md/depth.mli), optional
-[traded volume](../micro/at_price.mli) and the user's resting orders into
-a fixed number of price rows. Link `tradecaml.ui` in a terminal or browser
-application. The caller owns drawing, input and order entry.
+# `ui`: work out what to draw on a trading screen
 
-From [ladder_example.ml](../../examples/ladder_example.ml), where bid
-and ask land in the same two-tick row:
+Make a price ladder showing how much is waiting to buy and sell, or a map of where an
+order would have traded. You handle drawing, keys, clicks and sending orders. It works
+in a terminal or browser.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.ui` to
+`libraries` in your `dune` file.
+
+In [this example](../../examples/ladder_example.ml) each row covers two ticks, the smallest
+steps a price can move. The bid (best buy price) and ask (best sell price) share a row.
 
 ```ocaml
 open Md
@@ -30,81 +34,51 @@ let () =
   assert (Ladder.bid_cum t 3 = 6 && Ladder.version_of t 2 = v)
 ```
 
-## Reading a frame
+| Name | What it does |
+|---|---|
+| [`Ladder`](ladder.mli) | Combines [waiting orders](../md/depth.mli), your own orders and optional [trades by price](../micro/at_price.mli) in a fixed number of rows |
+| [`Grid`](grid.mli) | Gives tables and ladders the same edges for drawing and picking cells |
+| [`Fill_map`](fill_map.mli) | Shows when an order would first trade and how far the price moved afterwards |
 
-Apply the feed and any input, then call `sync` once. Iterate from row 0
-(highest prices) to `rows t - 1`. Each row includes its low tick and
-excludes the next multiple of `group`. For example, with four ticks per
-row, −1 belongs to the row labelled −4. Use `row_of` to place a mark.
-A click on a grouped row identifies an interval. Choosing an exact order
-price within it is up to the application.
+## Draw a ladder
 
-Keep the previous `version_of` per screen row. Repaint if it differs or
-the row is new. If scaling bars by `max_size`, also redraw bars when that
-scale changes. Each source has its own change range. A sync revisits only
-the affected visible rows, propagating cumulative changes outwards until
-the running total agrees again. A layout change, source reset or expired
-change log can require a full pass. Cumulative sizes start at the best
-price, so scrolling away doesn't change them; while the best price is off
-screen, a sync also walks the ticks between it and the window. All lot
-columns saturate at `max_int`.
+Apply new prices and user input, then call `sync` once. Start at row 0, the highest
+prices, and finish at `rows t - 1`. Each label gives the lowest price in that row.
+With four ticks per row, −1 goes in the row labelled −4. Use `row_of` to place a mark.
+A click gives you a range. Your app chooses the exact order price.
 
-## Keeping prices steady
+Set your own waiting amount separately for each side and price. Give the full amount,
+not the change. All amounts stop at `max_int`. The ladder doesn’t guess when your orders
+trade or who started an unknown trade. You supply any last-trade display and order controls.
 
-Creation centres on the midpoint rounded down, the only available best
-price, or zero for an empty book. A crossed book uses the same midpoint
-and keeps both sides. The initial mode is `Manual`. Set `Follow { margin = 3 }`
-to recentre when either best price enters the outer three rows or jumps
-off screen. An empty book leaves the window still. If the spread exceeds
-the window, the midpoint takes precedence. Scrolling switches back to
-`Manual`. Calling `recentre` leaves the mode alone.
+| Setting | What happens |
+|---|---|
+| Start | Centres halfway between the best prices, rounded down, even if the buy price exceeds the sell price. With one side it uses that price, with neither it uses zero |
+| `Manual` | The starting mode. Prices stay put on screen |
+| `Follow { margin = 3 }` | Recentres if either best price reaches the outer three rows or jumps off screen. An empty book stays still. If the gap is too wide, the middle wins |
+| Scroll | Goes back to `Manual` |
+| `recentre` | Centres once without changing mode |
 
-Own sizes are absolute at each tick and side. They are displayed separately
-from market depth. The model does not infer fills, classify unknown trades,
-or supply last-trade or order-entry controls.
+Remember `version_of` for each row. Draw new rows and those whose version changed.
+If bars use `max_size`, redraw them when it changes too. `Grid` rounds each edge from
+the start so rounding errors don’t add up. Keep one stamp per visible cell with its
+entry, version and highlights. You handle changes to the whole grid.
 
-## Frame cost
+`sync` checks the visible rows that changed. Running totals start at the best price,
+even off screen, so it also checks the gap to the screen. It stops carrying a change
+along once totals agree again. A new layout, a reset or too many changes to remember
+can mean checking every row.
 
-One run of `scripts/bench.sh ui_bench` on an Apple M4 Pro, with load
-averages of 3.52, 3.39 and 3.35 at completion. Each case measures 100,000
-frames after warmup, with 60 rows, four depth changes per trade on average
-and one sync per frame. The price sequence is generated before timing.
-Each case measured 0.00010 words per frame including counter overhead.
+## See where an order would have traded
 
-| Changes per frame | 1 tick per row (ns/frame) | 10 ticks per row (ns/frame) |
-|---:|---:|---:|
-| 1 | 125.2 | 77.4 |
-| 5 | 640.8 | 1,334.1 |
-| 10 | 728.8 | 2,503.8 |
-| 50 | 1,403.5 | 4,500.1 |
-| 100 | 1,646.1 | 5,039.5 |
-| 200 | 2,255.9 | 5,793.1 |
+Start with an empty [`Hindsight` history](../hindsight/README.md). After each `touch`,
+call `Fill_map.append` with the time and both best prices. Each column uses the middle
+of a time interval. Each row covers one tick, lowest first. At or below the middle of
+the two prices the map tries a buy. Above it, it tries a sale.
 
-## Grid geometry
-
-[Grid](grid.mli) shares the drawing and hit-test boundaries of the ladder
-and table. Rounded cumulative edges avoid drift at fractional scales.
-Keep one stamp per visible slot and update it with the entry, version and
-highlight flags. The caller handles changes that affect the whole grid,
-including the ladder bar scale. [Native properties](../../test/ui/test_grid.ml)
-compare picking with a linear scan, stamps with the last input, and UTF-8
-truncation with enumerating the prefixes.
-
-## First fills by time and price
-
-[Fill_map](fill_map.mli) adds a clock and quotes to a caller's
-[Hindsight](../hindsight/README.md) index. Append after each touch.
-Each column samples the middle of a time bin, each row a tick, low
-prices first. Place a buy at or below mid, a sell above. Two first-fill
-rasters supply the answers. Read the mid as of fill time plus horizon
-in constant time per cell. A cursor settles each target once as the day
-advances, or rebuilds the column in one pass on a horizon change.
-At the latest timestamp a tied update can still move the mid.
-
-From [fill_map_example.ml](../../examples/fill_map_example.ml), a buy
-at 100 fills at second 4. Ten seconds later the mid is 101.5, so the
-map shows +3 half ticks. With two seconds of patience only placements
-in the latter half of the first four seconds qualify.
+In [this example](../../examples/fill_map_example.ml) a buy at 100 trades at second 4.
+Ten seconds later the middle price is 101.5, a gain of three half ticks. If you wait only
+two seconds, only orders placed in the second half of those four seconds qualify.
 
 ```ocaml
 open Ui
@@ -154,18 +128,42 @@ let () =
   assert (Fill_map.mean_markout buys.(0) = 1.5)
 ```
 
-Use `probe` for one order or `by_distance` for a time-weighted table.
-Within a run of unchanged same-side touch, later orders cannot fill
-earlier at a fixed price. Split the run only if the endpoint fills
-differ. Intersect each interval with the patience cutoff and integrate
-wait over it. A long quiet interval counts in full, repeated timestamps
-add no weight. The last placements may still be waiting as the day runs.
-Unobserved markouts drop out of the markout mean only. These hypothetical
-moves ignore size, fees and market reaction and do not measure real profit.
+| Call | What you get |
+|---|---|
+| `probe` | One order’s result |
+| `raster` | A grid of waits or price moves after the first trade |
+| `by_distance` | A table by distance from the best price, weighted by how long you could have placed each order |
 
-[Properties](../../test/ui/test_fill_map.ml) check every prefix of seeded
-Lob days against individual fill queries and integration per event.
-Run `JOBS=2 scripts/build.sh @test/ui/fill_map @test/ui/js` for native and
-32-bit checks. `JOBS=2 scripts/bench.sh fill_map_bench` times the demo
-preload, both 1400 × 200 maps and both sides of the distance table on
-a million events.
+The map looks up the middle price a chosen time after each trade. Another update at
+the latest time can still change it. Changing that delay means one pass over each column.
+
+Quiet stretches count in full. Repeated times add no weight. Recent orders may still
+be waiting. If the later price isn’t known, only the average price move leaves that
+trade out. **These moves aren’t real profit.** They ignore order size, fees and how the
+market might react.
+
+## Tests and speed
+
+[Grid tests](../../test/ui/test_grid.ml) check clicks against a scan, stamps against the
+last input and shortened UTF-8 text against every possible prefix.
+[Map tests](../../test/ui/test_fill_map.ml) check each step of repeatable simulated days
+against individual orders and sums worked out event by event.
+
+Run `JOBS=2 scripts/build.sh @test/ui/fill_map @test/ui/js` for native and 32-bit checks.
+`JOBS=2 scripts/bench.sh fill_map_bench` times loading the demo, both 1400 × 200 maps
+and both sides of the distance table on a million events.
+
+One run of `scripts/bench.sh ui_bench` on an Apple M4 Pro timed 100,000 frames per case
+after warm-up. It used 60 rows, four changes to waiting amounts per trade on average,
+prices made up before timing and one `sync` per frame. Each frame used 0.00010 words of
+memory including the counters. The machine’s load averages ended at 3.52, 3.39 and 3.35.
+Times are nanoseconds per frame.
+
+| Changes per frame | 1 tick per row (ns/frame) | 10 ticks per row (ns/frame) |
+|---:|---:|---:|
+| 1 | 125.2 | 77.4 |
+| 5 | 640.8 | 1,334.1 |
+| 10 | 728.8 | 2,503.8 |
+| 50 | 1,403.5 | 4,500.1 |
+| 100 | 1,646.1 | 5,039.5 |
+| 200 | 2,255.9 | 5,793.1 |
