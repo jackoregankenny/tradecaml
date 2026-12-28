@@ -139,4 +139,8 @@ let draw c (p : Paint.t) ~up ~down ~dpr m b fp ~i0 ~i1 =
   Canvas.clipped c l.pr (fun () ->
       Canvas.text_baseline c p.middle;
       Canvas.line_width c l.gap;
-      for i = i0 to i1 - 1 do bar c p ~up ~down l b fp i ~merge done)
+      let ordinary = { l with cw = Float.round (l.half *. 1.6) } in
+      for i = i0 to i1 - 1 do
+        if Footprint.has_trades fp b i then bar c p ~up ~down l b fp i ~merge
+        else candle c p ordinary b i ~x0:(View.px l.v l.pr (float_of_int i) -. ordinary.cw /. 2.)
+      done)
