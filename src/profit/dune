@@ -1,0 +1,6 @@
+; Profit over time: the worst fall in any stretch of it, and where it came from.
+(library
+ (name profit)
+ (public_name tradecaml.profit)
+ (flags (:standard -w +a-4-9-40-41-42-44-45-70 -open Colstore))
+ (libraries colstore))

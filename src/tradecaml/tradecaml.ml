@@ -36,6 +36,7 @@ module Track = Engine.Track
 module Lob = Lob
 module Hindsight = Hindsight
 module Slice = Slice
+module Profit = Profit
 module Blind = Blind
 module Working = Working
 module Pure = Pure
