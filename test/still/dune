@@ -1,0 +1,33 @@
+; Inspect the candidate grid without exposing it in Still.
+(rule
+ (target inspect.ml)
+ (action (copy %{dep:../../src/still/still.ml} %{target})))
+
+(library
+ (name inspect)
+ (modules inspect)
+ (flags (:standard -open Colstore))
+ (libraries colstore))
+
+(test
+ (name simulation)
+ (modules simulation)
+ (flags (:standard -open Colstore))
+ (ocamlopt_flags (:standard -O3))
+ (libraries still inspect colstore))
+
+; Hit the combined count limit without a billion rows.
+(rule
+ (target short_still.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "module Sys = struct include Sys let max_array_length = 31 end\n")
+    (cat %{dep:../../src/still/still.ml})))))
+
+(test
+ (name test_still)
+ (modules test_still naive short_still)
+ (flags (:standard -open Colstore))
+ (ocamlopt_flags (:standard -O3))
+ (libraries still inspect colstore))
