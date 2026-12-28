@@ -13,8 +13,8 @@
     of all the results together must be equally likely. The odds below
     include the luck of the backtest. They are proved for results that all
     differ. Equal ones share the middle of their places, so a day that
-    looks like every other says nothing. With ties the odds hold for any
-    one look, and held for all looks together in every simulation we ran.
+    looks like every other says nothing. We have no proof for those, but
+    the odds held in every simulation we ran.
 
     Live rows count from zero. The combined count is limited to 2{^30} - 1,
     subject to array limits and memory.
@@ -67,8 +67,10 @@ val gap : t -> gap [@@zero_alloc]
 (** Live minus backtest, per result. If the only change is a constant
     shift from the first live row, these bounds cover it at every look
     together with at least 95% confidence. Rounded outwards, and shifts
-    that rounding can't tell apart are kept. Either end can be infinite.
-    Both are at first. O(1). *)
+    that rounding can't tell apart are kept. A shift so large that it
+    rounds live results into each other isn't covered. Either end can be
+    infinite. Both are at first. Both are [nan] in the rare case that no
+    constant shift fits. O(1). *)
 
 val gap_at : t -> int -> gap [@@zero_alloc]
 (** {!gap} just after this row, including its rounding then. O(1).

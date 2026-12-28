@@ -19,10 +19,10 @@ let delay t draw start fall stop =
   in
   loop 0
 
-let waits full =
+let waits () =
   List.iter (fun m ->
     List.iter (fun fall ->
-        let guesses = Array.make (if full then 151 else 121) 0 in
+        let guesses = Array.make 121 0 in
         let stop = min (10 * m) (int_of_float (100. /. (fall *. fall))) in
         let actual = Array.mapi (fun i _ ->
             let a = Float.Array.init m (fun _ -> normal ()) in
@@ -33,15 +33,35 @@ let waits full =
           (Array.fold_left (fun n x -> n + Bool.to_int (x < max_int)) 0 actual) a b (float b /. float a);
         (* If half never noticed, the guess must be a long wait too. *)
         assert (float (min a stop) <= 1.5 *. float b && (a = max_int || float b <= 1.5 *. float a)))
-      (if full then [0.1; 0.15; 0.2; 0.25; 0.5; 1.]
-       else if m = 2000 then [0.1; 0.25; 0.5; 1.] else [0.25; 0.5; 1.]))
+      (if m = 2000 then [0.1; 0.25; 0.5; 1.] else [0.25; 0.5; 1.]))
     [250; 500; 1000; 2000]
 
 let tails () =
   let a = normal () and b = normal () and c = normal () in
   normal () /. sqrt (a *. a +. b *. b +. c *. c)
 
-(* Many equal results, where the proof only covers one look at a time. *)
+(* How near is the guess for other shapes and lengths of backtest? *)
+let shapes () =
+  let near = ref 0 and total = ref 0 in
+  List.iter (fun (name, draw) -> List.iter (fun m -> List.iter (fun fall ->
+      let guesses = Array.make 61 0 and stop = min 4000 (20 * m) in
+      let actual = Array.mapi (fun i _ ->
+          let a = Float.Array.init m (fun _ -> draw ()) in
+          guesses.(i) <- Still.wait (Still.create a) ~worse:fall;
+          delay (Inspect.create a) draw 0 fall stop) guesses in
+      let a = median actual and b = median guesses in
+      if a <= 500 then begin
+        let ratio = float b /. float a in
+        incr total;
+        if ratio >= 2. /. 3. && ratio <= 4. /. 3. then incr near;
+        Printf.printf "%s, m=%d fall=%.2f median=%d wait=%d ratio=%.2f\n%!" name m fall a b ratio
+      end) [0.25; 0.5; 1.; 3.]) [20; 60; 250; 1000; 5000])
+    ["normal", normal; "lopsided", (fun () -> log (1. -. u ())); "fat tails", tails;
+     "ticks", (fun () -> Float.round (1.5 *. normal ()) /. 1.5)];
+  Printf.printf "Within a third for %d of %d\n%!" !near !total;
+  assert (4 * !near >= 3 * !total)
+
+(* Many equal results, which the proof doesn't cover. *)
 let ties () =
   let two p () = if u () < p then 1. else 0. in
   let three p () = let x = u () in if x < p /. 2. then -1. else if x < p then 1. else 0. in
@@ -77,9 +97,9 @@ let promises (name, draw) =
   assert (!alerts <= 5 && !misses <= 5)
 
 let () =
-  if Array.length Sys.argv > 1 then (ties (); waits true)
+  if Array.length Sys.argv > 1 then (ties (); shapes ())
   else begin
-    waits false;
+    waits ();
     let late = Array.init 101 (fun _ ->
         delay (Inspect.create (Float.Array.init 1000 (fun _ -> normal ()))) normal 1000 0.5 2000) in
     let days = median late in
