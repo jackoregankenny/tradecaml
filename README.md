@@ -97,7 +97,7 @@ aside. What types can't catch is [listed too](src/blind/README.md#limits).
 
 The checks cost nothing at run time, so [540 market makers](examples/sweep.ml),
 half of them working three prices a side, get through a real morning in SPY, 1.35
-million events, in six seconds. In all six stocks we tried, the best of them made
+million events, in under five seconds. In all six stocks we tried, the best of them made
 money that morning, after fees. In five of the six it made none that afternoon.
 
 <p align="center">
@@ -115,6 +115,27 @@ it is worth about nothing.
 [Try it live](https://jackoregankenny.github.io/tradecaml/blind.html), and try
 to cheat.
 
+## What you test is what you run
+
+The strategy you tested runs at a real exchange with
+[`Blind.Live`](src/blind/README.md#at-an-exchange), unchanged. Under both is
+[`working`](src/working/README.md), which knows your own orders. Say what you want
+at each price, and it works out the messages. Tell it what the exchange answers,
+and it knows what could still trade:
+
+```ocaml
+Working.want orders Buy ~price:99 ~lots:10;
+Working.update orders ~limit:10;             (* a new order for ten *)
+Working.want orders Buy ~price:98 ~lots:10;
+Working.update orders ~limit:10;             (* move it, before any answer *)
+```
+
+Between sending and hearing back, an order can be anything it was or was asked to
+become, and fills keep arriving. `working` counts the worst case, so your position
+can't pass its limit however the messages cross. With that done, [an order
+ticket](examples/ticket_example.ml) that checks every limit is 44 lines, and
+[an adapter for Nasdaq's order protocol](examples/ouch_example.ml) is 98.
+
 <a id="libraries"></a>
 
 ## The kit
@@ -125,6 +146,7 @@ to cheat.
 | A live market connection | [`md`](src/md/README.md) | A depth book, an order-by-order book and a trade tape, gap detection and recovery, reconnection with backoff |
 | To know where to rest an order | [`hindsight`](src/hindsight/README.md) | Past books, first fills and how many lots each event could trade |
 | To test a strategy | [`blind`](src/blind/README.md) | Replays a day with orders at any number of prices, true queue positions, partial fills, reaction times and fees, and a compiler that refuses strategies that look ahead |
+| To send orders | [`working`](src/working/README.md) | Turns the prices you want into new, moved and cancelled orders, and keeps your position inside a limit while messages cross |
 | Every core you have | [`cores`](src/cores/README.md) | A parallel `map` that can't share mutable data by accident |
 | Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
 | To know how you traded | [`micro`](src/micro/README.md) | Markouts, order flow, sweeps, session VWAP, volume at price, as-of joins |
@@ -189,7 +211,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 6 s | [`sweep`](examples/sweep.ml) |
+| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Ladder update after one price change | 59 ns | `ui_bench` |
 | Ladder update after 200 price changes | 2.5 µs | `ui_bench` |
@@ -276,6 +298,7 @@ graph LR
   colstore --> lob
   colstore --> hindsight --> ui
   hindsight --> blind
+  colstore --> working --> blind
   hindsight --> itch
   md --> itch
   engine --> web
@@ -296,7 +319,8 @@ result must match. The matching engine also survives a stress run that fails
 its memory allocations on purpose. The connection code is run through 4,000
 random schedules of drops, gaps and stalls. `blind` agrees with a separate
 replay on [every one of 1.18 million trades](src/blind/README.md#how-its-tested)
-in 18 stocks over a real Nasdaq day.
+in 18 stocks over a real Nasdaq day. `working` also trades against a pretend
+exchange that delays, refuses and disconnects, and never once passes its limit.
 
 ## Status
 

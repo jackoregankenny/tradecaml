@@ -85,3 +85,10 @@
  (modes native)
  (ocamlopt_flags (:standard -O3 -unsafe -inline 200))
  (libraries blind cores hindsight pure unix))
+
+(executable
+ (name bench_working)
+ (modules bench_working)
+ (modes native)
+ (ocamlopt_flags (:standard -O3 -inline 200))
+ (libraries tradecaml.working unix))

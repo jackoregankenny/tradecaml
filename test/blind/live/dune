@@ -1,0 +1,19 @@
+; Record the conversation with Working without adding hooks to Blind.run.
+; The recorder allocates, so run this copy in bytecode.
+(rule
+ (target blind.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "module Working = struct include Working include Wire end\n")
+    (cat %{dep:../../../src/blind/blind.ml})))))
+
+(copy_files ../../../src/blind/blind.mli)
+(copy_files ../market.ml)
+(copy_files ../simulator.ml)
+(copy_files ../scenarios.ml)
+
+(test
+ (name replay)
+ (modes byte)
+ (libraries colstore hindsight pure working))
