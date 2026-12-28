@@ -240,11 +240,11 @@ Run `scripts/build.sh @test/md/runtest @test/md/js/js` for native and 32-bit Nod
 
 | Tests | What they compare |
 |---|---|
-| [Orders](../../test/md/test_orders.ml) | Rebuild both sides from a simple list of orders by id after each change |
+| [Orders](../../test/md/test_orders.ml) | Rebuild both sides from a simple map of orders by id after each change |
 | [Session](../../test/md/test_session.ml) | 4,000 repeatable schedules on both platforms against full history, including cancelled callbacks, cleanup and timely recovery |
 | [Resync](../../test/md/test_resync.ml) | 500 streams with missing, repeated, out-of-order and partial messages and disconnects. One clean update and a requested current snapshot must recover |
 | [Retry](../../test/md/test_retry.ml) | Random settings against repeated multiplication, including tiny delays, invalid numbers and extreme retry counts |
-| [Depth](../../test/md/test_md.ml) | 450 runs of up to 400 changes against two simple price lists, at spans of 4,096 and 65,536 and with all prices kept. Check prices, amounts, totals and changes for seven readers even beyond the log |
+| [Depth](../../test/md/test_md.ml) | 450 runs of up to 400 changes against two simple maps of prices, at spans of 4,096 and 65,536 and with all prices kept. Check prices, amounts, totals and changes for seven readers even beyond the log |
 | [Trades and Instrument](../../test/md/test_md.ml) | Time searches against a scan, history against joined lists, rounding and conversions for nine price steps and five lot sizes up to 2⁴⁰ |
 
 Tests include 20,000-tick jumps, prices 6,000 ticks out and a drift of 20,000 ticks
@@ -269,24 +269,33 @@ price. It removed crossed prices as the middle moved. The first two million warm
 The next two million gave these times. p50, p99 and p99.9 are the times within which
 50%, 99% and 99.9% finished. Minor words count memory for small objects.
 
-  | 2M ops each | Mean | 100-op batches p50 / p99 | One op p99.9 | Allocation |
+| 2M ops each | Mean | 100-op batches p50 / p99 | One op p99.9 | Allocation |
   |---|---|---|---|---|
-  | `Depth.set` (~400 bid and ~700 ask levels) | 10.3–10.5 ns | 10 / 14 ns | 42–84 ns | 0 minor; one ring growth (4k words) |
-  | `Depth.set`, levels 75 ticks apart | 12.0–12.6 ns | 11–12 / 21–33 ns | 167 ns | 0 |
-  | `set` + `cum 10` both sides + `imbalance ~levels:10` | 71–72 ns | 69–70 / 106–128 ns | 250 ns | 0 minor |
-  | `set` + 30 levels a side by `next` | 290–310 ns | 283–307 / 423–449 ns | 0.7–1.1 µs | 0 minor |
-  | the same by `level k` | 1,038–1,054 ns | 1,021–1,048 / 1,360–1,790 ns | 4–20 µs | 0 minor |
-  | `to_ticks` + `to_lots` + `set` from floats | 12.5–12.9 ns | 12 / 18–28 ns | 42 ns | 0 minor |
-  | `Trades.append` | 12–14.5 ns | 8 / 115–140 ns | 84–125 ns | chunk growth only (0.001 minor words/op) |
-  | `Trades.lower_bound`, 2M trades, random times | 197–204 ns | 188–195 / 316–342 ns | 0.7–10 µs | 0 |
+| `Depth.set` (~400 bid and ~700 ask levels) | 10.3–10.5 ns | 10 / 14 ns | 42–84 ns | 0 minor, one growth of 4k words |
+| `Depth.set`, levels 75 ticks apart | 12.0–12.6 ns | 11–12 / 21–33 ns | 167 ns | 0 |
+| `set` + `cum 10` both sides + `imbalance ~levels:10` | 71–72 ns | 69–70 / 106–128 ns | 250 ns | 0 minor |
+| `set` + 30 levels a side by `next` | 290–310 ns | 283–307 / 423–449 ns | 0.7–1.1 µs | 0 minor |
+| the same by `level k` | 1,038–1,054 ns | 1,021–1,048 / 1,360–1,790 ns | 4–20 µs | 0 minor |
+| `to_ticks` + `to_lots` + `set` from floats | 12.5–12.9 ns | 12 / 18–28 ns | 42 ns | 0 minor |
+| `Trades.append` | 12–14.5 ns | 8 / 115–140 ns | 84–125 ns | chunk growth only (0.001 minor words/op) |
+| `Trades.lower_bound`, 2M trades, random times | 197–204 ns | 188–195 / 316–342 ns | 0.7–10 µs | 0 |
 
 The clock steps in 42 ns. The slowest calls took 20–300 µs, including possible pauses
 for memory cleanup or other programs. An earlier version that moved the whole price
 window took 9.6–9.9 ns per `set` and 63.5–65.3 ns with reads in alternating runs.
 Alternate versions on the same machine as load and heat affect timings.
 
-The current book reuses space as prices drift. The [interfaces](depth.mli) mark operations
-the release compiler checks for no new memory apart from [growth](../colstore/grow.mli).
+The current book reuses space as prices drift. The release compiler checks these calls
+for new memory use apart from [growth](../colstore/grow.mli).
+
+| Module | Calls checked |
+|---|---|
+| `Orders`, `Resync` | All except `create` |
+| `Depth` | All except `create`, `create_sparse` and `footprint` |
+| `Trades` | `append`, `side`, `lower_bound` |
+| `Instrument` | `to_ticks`, `to_lots` |
+| `Retry` | `give_up` |
+
 `cum` adds whole numbers and raises on overflow. `imbalance` adds in floating point.
 Reading trade numbers and calculating retry delays can use extra memory when called
 separately. Session callbacks, timers, connections and errors can also use memory.

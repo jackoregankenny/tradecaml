@@ -9,7 +9,8 @@ prices move and the table is sorted. Draw it yourself or use the
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.table` to
 `libraries` in your `dune` file.
 
-Here `sym`, `px` and `qty` hold `n` rows of stock codes, prices and amounts. Sort by price,
+Here `sym` is an array of stock codes. `px` and `qty` are [number columns](../colstore/column.mli)
+for prices and amounts. Each holds `n` rows. Sort by price,
 keep codes containing “a”, change the price in source row 7 and read up to 40 visible rows.
 [Try a smaller working example](../../examples/table_example.ml).
 
@@ -110,24 +111,25 @@ selection, following new rows, saved views, versions and every way to find a row
 
 They try two levels of groups, both sort directions, all filters and totals, values of
 ±1e16 and infinities. They read back 20,000 random floating-point values and 300 saved
-views and layouts. Fixed cases cover imports of old settings, exports, changes above the
-screen and past mistakes. All ten mistakes put in on purpose failed the tests.
+views and layouts. When restoring a view, unknown columns and lines are skipped, but an unknown format
+version is rejected. Fixed cases check that behaviour, exports, changes above the screen
+and past mistakes. All ten mistakes put in on purpose failed the tests.
 [JavaScript checks](../../test/table/js) require the same output as the native program.
 
 Run `scripts/bench.sh table_bench`. The [test](../../bench/table_bench.ml) used 100,000
 rows, 5,000 stock codes and five books on an M4 Pro. These are the middle of five runs
 unless marked otherwise. Half the calls finished by p50 and 99% by p99.
 
-  | | Time |
+| | Time |
   |---|---|
-  | Create (place every row) | 15 ms |
-  | Filter `px > 500` (half pass) / quick search | 1.6 ms / 2.9 ms (best of 10) |
-  | Sort by one numeric key / three mixed keys | 25 ms / 41 ms |
-  | Group by book, then symbol (24,569 groups) | 81 ms |
-  | Update the sort key of a random row, sort active | 0.64 µs mean, p50 0.50, p99 1.7 µs; 0 words |
-  | Same, grouped two levels with sum and weighted mean | 1.35 µs mean, p99 3.3 µs |
-  | A frame: 17 updates, then a 50-row × 5-column screen and the totals | 52 µs mean, p50 48, p99 94 µs |
-  | `window` + `version_of`, 50 rows | 0.38 µs |
+| Create (place every row) | 15 ms |
+| Filter `px > 500` (half pass) / quick search | 1.6 ms / 2.9 ms (best of 10) |
+| Sort by one numeric key / three mixed keys | 25 ms / 41 ms |
+| Group by book, then symbol (24,569 groups) | 81 ms |
+| Update the sort key of a random row, sort active | 0.64 µs mean, p50 0.50, p99 1.7 µs, 0 words |
+| Same, grouped two levels with sum and weighted mean | 1.35 µs mean, p99 3.3 µs |
+| A frame: 17 updates, then a 50-row × 5-column screen and the totals | 52 µs mean, p50 48, p99 94 µs |
+| `window` + `version_of`, 50 rows | 0.38 µs |
 
 At 60 frames and 1,000 changes a second this took 0.3% of one core. 99.9% of frames
 finished within 0.6 ms. The slower frames include recalculating a large group. With a
