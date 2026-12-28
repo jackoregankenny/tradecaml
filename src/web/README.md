@@ -242,14 +242,15 @@ let mount ~theme ~parent backtest =
 Add each day’s profit. The thin line shows how much more or less you’ve earned
 per day than in the backtest. The band shows how big the gap could be, assuming
 it was the same from day one. A single big loss can pull the line down with
-hardly a dent in the band. “Backtest profit gone” marks a drop equal to the
-average profit in the backtest. The band alone can’t tell you whether the
-strategy makes money.
+hardly a dent in the band. Now and then no single gap fits, and the band stops.
+“Backtest profit gone” marks a drop equal to the average profit in the backtest.
+The band alone can’t tell you whether the strategy makes money.
 
 The steps below only climb, because they remember the strongest sign of a change so
 far. If nothing changes, the chance of ever reaching the 1 in 20 line is at most
-1 in 20. The dot marks the first alarm. The vertical line is a guess at when the
-change began. It can be weeks out.
+1 in 20. [Here’s what that rests on](../still/README.md#good-to-know). The dot marks
+the first alarm. The vertical line is a guess at when the change began. It can be
+weeks out.
 
 Point at a day or use Left and Right to see what you knew then. Home and End
 jump to the first and last results. Escape clears the reading. Use a longer

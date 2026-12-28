@@ -17,10 +17,11 @@ val create :
     result per "day". Give [unit] in the singular (plural adds s).
     [label] names a zero-based row, by default "Day 1" for row zero.
     [format] writes a signed amount without a leading plus. Each amount
-    rounds separately, so a small difference can look like zero. The
-    words and the alarm use unrounded values. Long labels may be skipped
-    or shortened. If a callback raises, the frame may be incomplete
-    until the next change. O(n) time and space for n rows, plus drawing. *)
+    rounds separately, and a gap that rounds to nothing is "about the
+    same". The alarm uses unrounded values. Long labels may be skipped or
+    shortened. A small box only shows the headline. If a callback raises,
+    the frame may be incomplete until the next change. O(n) time and
+    space for n rows, plus drawing. *)
 
 val changed : t -> unit
 (** Call after one or more [Still.add]s. Amortised O(1) per new row to
