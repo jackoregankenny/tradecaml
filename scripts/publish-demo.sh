@@ -9,12 +9,12 @@ cd "$(dirname "$0")/.."
 scripts/build.sh @demo
 site=$(mktemp -d)
 trap '/bin/rm -rf "$site"' EXIT
-for f in _build/default/demo/*.html _build/default/demo/*.bc.js; do
-  install -m 644 "$f" "$site/"
-done
+mkdir "$site/img"
+install -m 644 _build/default/demo/*.html _build/default/demo/*.css _build/default/demo/*.bc.js "$site/"
+install -m 644 _build/default/demo/img/* "$site/img/"
 touch "$site/.nojekyll"
 export GIT_INDEX_FILE="$site/.index"
-git --work-tree="$site" add -f -- "$site"/*.html "$site"/*.js "$site/.nojekyll"
+git --work-tree="$site" add -f -- "$site"/*.html "$site"/*.css "$site"/*.js "$site/img" "$site/.nojekyll"
 commit=$(git commit-tree "$(git write-tree)" -m "Demos built from $(git rev-parse --short HEAD)")
 git update-ref refs/heads/gh-pages "$commit"
 echo "gh-pages is $(git rev-parse --short gh-pages): $(git ls-tree --name-only gh-pages | tr '\n' ' ')"

@@ -4,45 +4,52 @@
 
 <a id="install"></a>
 
-tradecaml isn’t on opam yet, so you install it from a copy of this repository. The first
-time takes about half an hour, nearly all of it building the OxCaml compiler.
+You need a Mac or Linux.
 
-**1. Get the code.**
+**1. Get what the compiler needs.** opam is OCaml’s package manager. The others help build
+the compiler. On a Mac with [Homebrew](https://brew.sh):
+
+```sh
+brew install opam autoconf automake pkgconf
+```
+
+On Ubuntu or Debian, run this, then [install opam](https://opam.ocaml.org/doc/Install.html) 2.6:
+
+```sh
+sudo apt install build-essential git curl autoconf pkg-config rsync bubblewrap unzip
+```
+
+**2. Get tradecaml and install it.** This takes about half an hour the first time, nearly
+all of it building the OxCaml compiler.
 
 ```sh
 git clone https://github.com/jackoregankenny/tradecaml.git
 cd tradecaml
+scripts/install.sh
 ```
 
-**2. Build the compiler.** You need [opam](https://opam.ocaml.org) 2.6.1, OCaml’s package
-manager. If you have never used it, run `opam init` first.
+The [script](../scripts/install.sh) is short, so you can read it first. The compiler goes in
+`.oxcaml` inside this folder, apart from any other OCaml you have. If you don’t need the pieces
+for the browser, use `scripts/install.sh native`.
+
+**3. Point your terminal at the new compiler.** Do this in each new terminal, from the
+`tradecaml` folder. After that you can go to any folder.
 
 ```sh
-ox=git+https://github.com/oxcaml/opam-repository.git#afddc8337950dbc02863fe30ae58735a1cf2719f
-base=git+https://github.com/ocaml/opam-repository.git#d84cf31c7dc731a040a072ad455a629ac0909e30
-opam repository add --dont-select tradecaml-ox "$ox"
-opam repository add --dont-select tradecaml-base "$base"
-ac_cv_func_pipe2=no opam switch create ./.oxcaml \
-  --packages=ocaml-variants.5.2.0+ox,oxcaml-compiler.5.2.0minus39 \
-  --repos=tradecaml-ox,tradecaml-base
 eval "$(opam env --switch=./.oxcaml --set-switch)"
 ```
 
-The long numbers pin the exact versions we test with.
+**4. Make something.** Start with one of these.
 
-The last line points your terminal at the new compiler. In a new terminal, run it again
-with the full path to `.oxcaml`. That works from any folder, so your own project can live
-somewhere else.
+- [Build your first trading screen](guides/first-screen.md): a live price, a ladder, and
+  buttons to buy and sell.
+- [Test a strategy without fooling yourself](guides/honest-test.md): try a rule on past days,
+  then find out if it was good or just lucky.
 
-**3. Install what you need.** Pick one.
+## Use it in your own project
 
-| You want | Run |
-|---|---|
-| Everything that isn’t drawn: order books, backtests, data | `opam install ./tradecaml.opam` |
-| That, plus charts, tables and ladders for the browser | `opam install ./tradecaml.opam ./tradecaml-web.opam` |
-
-**4. Use it in your project.** Name the pieces you want in your `dune` file. Take one, such
-as `tradecaml.lob`, or `tradecaml` for all of them.
+Name the pieces you want in your `dune` file. Take one, such as
+`tradecaml.lob`, or `tradecaml` for all of them.
 
 ```lisp
 (executable
@@ -58,7 +65,7 @@ If you took them all, write `open Tradecaml` at the top of your file. The four t
 outside the browser are never part of the whole, so name them yourself: `tradecaml.itch`,
 `tradecaml.fix`, `tradecaml.cores` and `tradecaml.handoff`.
 
-**For a web page, start [here](../src/web/README.md).**
+For a web page, add `tradecaml-web`. [What’s in it, and how to use each piece](../src/web/README.md).
 
 ### With Bonsai
 
@@ -101,21 +108,15 @@ scripts/build.sh @demo
 python3 -m http.server 8765 --directory _build/default/demo
 ```
 
-Then open one of these:
+Then open <http://localhost:8765>. It has a link to each one.
 
-- <http://localhost:8765/terminal.html>, a trading terminal
-- <http://localhost:8765/hindsight.html>, every order you could have placed
-- <http://localhost:8765/blind.html>, backtests that can’t cheat
-- <http://localhost:8765/gallery.html>, kinds of chart, with live Bitcoin prices
-- <http://localhost:8765/index.html>, one chart with a million bars
-
-You can set up that last one from its address, as in `index.html?style=kagi&n=100000`:
+You can set up the chart with a million candles from its address, as in
+`speed.html?style=kagi&n=100000`:
 
 | Add | To choose |
 |---|---|
 | `style=footprint` | The [kind of chart](chart-types.md) |
 | `ind=sma20,rsi14` | Indicators, from `sma20`, `ema50`, `bb20`, `vwap`, `rsi14`, `macd` and `vp`. Leave it empty for none |
-| `interval=5m` | How much time each bar covers, from `1m` to `W` |
 | `n=100000` | How many bars |
 | `renderer=canvas` | Ordinary canvas, or `webgpu` for the graphics card |
 | `theme=light` | `light` or `dark` |
@@ -135,6 +136,9 @@ It goes in `data/`, which git ignores. Set `TRADECAML_DATA` to keep it somewhere
 are Nasdaq’s own public samples. We use them for testing and don’t pass them on.
 
 ## If something goes wrong
+
+**The install stopped partway.** Run `scripts/install.sh` again. Once the compiler is built, it
+keeps it and carries on from there.
 
 **Builds crash on a Mac.** If your Xcode is newer than your macOS, OCaml can be built to use
 a system call, `pipe2`, that your Mac doesn’t have. Then `dune` crashes. The install steps

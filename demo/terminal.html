@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tradecaml terminal</title>
 <meta name="description" content="A trading terminal written in OxCaml: chart, footprint, depth ladder, watchlist and tape on one simulated market.">
+<meta name="description" content="Charts, a price ladder, a watchlist and trades, with a made-up market behind them.">
+<meta property="og:title" content="A trading screen, live in your browser">
+<meta property="og:description" content="Charts, a price ladder, a watchlist and trades, with a made-up market behind them.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
 <style>
-:root { color-scheme:dark; --bg:#080b10; --surface:#0c0f15; --line:#222936; --ink:#d8dfeb; --dim:#99a5b8; --accent:#79a7ff }
-:root[data-theme=light] { color-scheme:light; --bg:#f4f6fa; --surface:white; --line:#d8dfe8; --ink:#172133; --dim:#536176; --accent:#2157c8 }
-* { box-sizing:border-box }
-body { margin:0; height:100dvh; min-height:640px; padding:0 12px; display:grid; grid-template-rows:52px minmax(0,1fr) 34px;
-       background:var(--bg); color:var(--ink); font:13px system-ui; font-variant-numeric:tabular-nums }
-header, h2, footer { display:flex; align-items:center; gap:14px; margin:0 }
-h1 { font-size:15px; font-weight:600; margin:0 auto 0 0 }
-a, button { color:var(--accent); font:inherit; text-decoration:none }
-button { border:1px solid var(--line); background:var(--surface); padding:5px 10px; border-radius:5px; cursor:pointer }
+body { margin:0; max-width:none; height:100dvh; min-height:640px; padding:0 12px; display:grid;
+       grid-template-rows:52px minmax(0,1fr) 34px; line-height:normal }
+h2, footer { display:flex; align-items:center; gap:14px; margin:0 }
+.top { border:0 }
 main { min-height:0; display:grid; gap:8px;
        grid-template:"watch price depth" 56fr "tape footprint depth" 44fr / 380px minmax(0,1fr) 400px }
 section { min-width:0; min-height:0; display:grid; grid-template-rows:34px minmax(0,1fr);
@@ -22,12 +23,11 @@ section { min-width:0; min-height:0; display:grid; grid-template-rows:34px minma
 section.chart { grid-template-rows:minmax(0,1fr) }
 section > div { position:relative; min-height:0 }
 h2 { font-size:12px; font-weight:600; padding:0 10px; justify-content:space-between }
-span, output, footer { font-size:12px; font-weight:400; color:var(--dim) }
-h2 span, output { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+h2 span, footer { font-size:12px; font-weight:400; color:var(--dim) }
+h2 span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
 footer { justify-content:space-between }
 @media (max-width:1180px) {
   body { height:auto; padding:0 8px; grid-template-rows:auto auto auto }
-  header { flex-wrap:wrap; padding:10px 0 }
   main { grid-template:"price price" 440px "footprint footprint" 380px "depth watch" 380px "depth tape" 320px / minmax(0,1fr) minmax(0,1fr) }
 }
 @media (max-width:720px) {
@@ -37,13 +37,14 @@ footer { justify-content:space-between }
 <script defer src="terminal.bc.js"></script>
 </head>
 <body>
-<header>
-  <h1>tradecaml <span>/ Simulated market</span></h1>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Terminal</b><span>Simulated market</span>
   <output id="time">Measuring frames</output>
-  <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
-  <a href="gallery.html">Live BTC gallery</a>
-  <a href="https://github.com/jackoregankenny/tradecaml">Source</a>
-  <button id="commands">Commands&ensp;⌘ / Ctrl K</button>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/README.md#get-started">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/terminal.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+    <button id="commands">Commands&ensp;⌘ / Ctrl K</button>
+  </nav>
 </header>
 <main>
   <section style="grid-area:watch"><h2>Watchlist <span>Shift-click to add a sort key</span></h2><div id="watch"></div></section>

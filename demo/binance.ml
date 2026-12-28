@@ -27,10 +27,14 @@ let interval_code i =
 let num v = Jsx.to_float (Jsx.fun_call (Jsx.get Jsx.global "Number") [| v |])
 let nth a i = Jsx.get a (string_of_int i)
 
+(* What to do when Binance can't be reached. *)
+let failed = ref (fun () -> ())
+
 let get_json url k =
   let p = Jsx.call Jsx.window "fetch" [| Jsx.str url |] in
   let p = Jsx.call p "then" [| Jsx.fn2 (fun r _ -> Jsx.call r "json" [||]) |] in
-  ignore (Jsx.call p "then" [| Jsx.fn1 k |])
+  let read rows = if Jsx.is_nullish (Jsx.get rows "length") then !failed () else k rows in
+  ignore (Jsx.call p "then" [| Jsx.fn1 read; Jsx.fn1 (fun _ -> !failed ()) |])
 
 (* Candles [[openTime, open, high, low, close, volume, ...], ...], oldest first. *)
 let bars_of rows =
@@ -58,19 +62,34 @@ let history ~symbol ~interval ~before ~count k =
   in
   page ~before ~left:count None
 
+(* Call [f] with each message until the returned function is called. *)
+let listen name f =
+  let ws = Jsx.new_ (Jsx.get Jsx.global "WebSocket") [| Jsx.str (stream ^ name) |] in
+  Jsx.set ws "onmessage"
+    (Jsx.fn1 (fun e -> f (Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.get e "data" |])));
+  Jsx.set ws "onclose" (Jsx.fn1 (fun _ -> !failed ()));
+  ws, fun () ->
+    Jsx.set ws "onclose" Jsx.null;
+    ignore (Jsx.call ws "close" [||])
+
 let feed ?(on_trade = fun ~time:_ ~price:_ ~qty:_ ~buy:_ -> ()) () =
-  let subscribe ~symbol ~interval:_ (live : Feed.live) =
-    let ws = Jsx.new_ (Jsx.get Jsx.global "WebSocket")
-        [| Jsx.str (stream ^ String.lowercase_ascii symbol ^ "@aggTrade") |] in
-    Jsx.set ws "onmessage"
-      (Jsx.fn1 (fun e ->
-           let m = Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.get e "data" |] in
-           let time = Jsx.fl m "T" /. 1000. and price = num (Jsx.get m "p") and qty = num (Jsx.get m "q") in
-           (* m: the buyer was the resting order, so the seller hit it. *)
-           let buy = not (Jsx.to_bool (Jsx.get m "m")) in
-           on_trade ~time ~price ~qty ~buy;
-           live.trade_with_side ~time ~price ~volume:qty ~side:(if buy then Buy else Sell)));
-    fun () -> ignore (Jsx.call ws "close" [||])
+  let subscribe ~symbol ~interval (live : Feed.live) =
+    let ws, close = listen (String.lowercase_ascii symbol ^ "@aggTrade") (fun m ->
+        let time = Jsx.fl m "T" /. 1000. and price = num (Jsx.get m "p") and qty = num (Jsx.get m "q") in
+        (* m: the buyer was the resting order, so the seller hit it. *)
+        let buy = not (Jsx.to_bool (Jsx.get m "m")) in
+        on_trade ~time ~price ~qty ~buy;
+        live.trade_with_side ~time ~price ~volume:qty ~side:(if buy then Buy else Sell))
+    in
+    (* Trades went by between the history's answer and the socket opening.
+       Ask again for the newest two candles, which count them. *)
+    Jsx.set ws "onopen" (Jsx.fn1 (fun _ ->
+        history ~symbol ~interval ~before:infinity ~count:2 (fun b ->
+            for i = 0 to Bars.length b - 1 do
+              live.bar ~time:(Bars.time b i) ~open_:(Bars.open_ b i) ~high:(Bars.high b i)
+                ~low:(Bars.low b i) ~close:(Bars.close b i) ~volume:(Bars.volume b i)
+            done)));
+    close
   in
   { Feed.symbols; history; subscribe }
 
@@ -78,8 +97,6 @@ let feed ?(on_trade = fun ~time:_ ~price:_ ~qty:_ ~buy:_ -> ()) () =
    levels into whole dollars. Quantities are in hundred-thousandths of BTC. *)
 let depth ~symbol on_book =
   let d = Depth.create () in
-  let ws = Jsx.new_ (Jsx.get Jsx.global "WebSocket")
-      [| Jsx.str (stream ^ String.lowercase_ascii symbol ^ "@depth20") |] in
   let levels side a =
     for i = 0 to Jsx.to_int (Jsx.get a "length") - 1 do
       let level = nth a i in
@@ -88,8 +105,7 @@ let depth ~symbol on_book =
       Depth.set d ~side ~price ~size:(Depth.size d side price + lots)
     done
   in
-  Jsx.set ws "onmessage" (Jsx.fn1 (fun e ->
-      let m = Jsx.call (Jsx.get Jsx.global "JSON") "parse" [| Jsx.get e "data" |] in
+  ignore (listen (String.lowercase_ascii symbol ^ "@depth20") (fun m ->
       Depth.clear d;
       levels Bid (Jsx.get m "bids");
       levels Ask (Jsx.get m "asks");
