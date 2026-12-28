@@ -74,7 +74,7 @@ let rec report run =
     let n = 1. /. chance in
     let label =
       if chance > 0.95 then "About every time"
-      else if n > 199.5 then "1 time in 200 at most"
+      else if n > 199.5 then "Never in 199 tries"
       else "About 1 time in " ^ Text.fixed (if n < 2. then 1 else 0) n
     in
     let why =
@@ -132,7 +132,7 @@ let load run ~scrambled batch =
 let () =
   Jsx.set (Jsx.get (Jsx.get Jsx.document "documentElement") "dataset") "theme" (Jsx.str theme.name);
   let original = Market.create () and generate = Market.generate () in
-  let active = ref (mount original) and scrambled = ref false and day = ref 0 in
+  let active = ref (mount original) and scrambled = ref false and days = ref [] in
   let choose chart first last =
     let run = !active in
     clear run.charts;
@@ -153,12 +153,17 @@ let () =
       load !active ~scrambled:!scrambled (fun () ->
           let first = Charts.length charts and n = Charts.length original in
           if !scrambled then begin
+            let trades = Array.concat (List.rev !days) in
             text "progress" "Scrambling…";
-            Market.scramble original charts ~first ~stop:(Int.min (first + 5000) n)
+            for i = first to Int.min (first + 5000) n - 1 do
+              Market.add charts (Market.scrambled trades i)
+            done
           end;
           Charts.length charts = n));
   load !active ~scrambled:false (fun () ->
-      incr day;
-      generate original;
-      text "progress" ("Simulating day " ^ string_of_int !day ^ " of " ^ string_of_int Market.days ^ "…");
-      !day = Market.days)
+      let trades = generate () in
+      Array.iter (Market.add original) trades;
+      days := trades :: !days;
+      let day = List.length !days in
+      text "progress" ("Simulating day " ^ string_of_int day ^ " of " ^ string_of_int Market.days ^ "…");
+      day = Market.days)

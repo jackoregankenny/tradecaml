@@ -62,11 +62,11 @@ let range t first last =
 let describe t i =
   let (#{ rows; mean; error; total } : Charts.group) = bar t i in
   let name = Slice.Axis.label t.axis i ^ " · " ^ Text.group (string_of_int rows) ^ " " ^ t.noun in
-  if rows = 0 then name, "Nothing here"
+  if rows = 0 then [ name; "Nothing here" ]
   else
     let fmt x = t.format (Float_u.to_float x) in
     let error = if rows < 2 then "" else " ± " ^ fmt error in
-    name, "Average " ^ fmt mean ^ error ^ " · Total " ^ fmt total
+    [ name; "Average " ^ fmt mean ^ error; "Total " ^ fmt total ]
 
 let values measure (g : Charts.group) =
   let error = if g.#rows < 2 then 0. else Float_u.to_float g.#error in
@@ -189,17 +189,20 @@ let band t first last =
 
 let readout t i =
   let c = t.ctx and p = t.paint and d = dpr t in
-  let a, b = describe t i in
   C.font c p.fonts.(Paint.f_axis_bold);
   let measure = C.measure t.cache c ~font:Paint.f_axis_bold in
-  let w = Float.min (width t) (Float.max (measure a) (measure b) +. 18. *. d) in
+  let room = width t -. 18. *. d in
+  let lines = match describe t i with
+    | [ name; average; total ] when measure (average ^ " · " ^ total) <= room -> [ name; average ^ " · " ^ total ]
+    | lines -> lines
+  in
+  let w = Float.min room (List.fold_left (fun w s -> Float.max w (measure s)) 0. lines) +. 18. *. d in
   let x = if centre t i > width t *. 0.5 then 0. else width t -. w in
   let y = top t -. 6. *. d in
   C.fill_style c p.label_bg;
-  C.round_rect c x y w (44. *. d) (4. *. d);
+  C.round_rect c x y w ((10. +. 17. *. float (List.length lines)) *. d) (4. *. d);
   C.fill_style c p.label_text;
-  C.fill_text c a (x +. 9. *. d) (y +. 13. *. d);
-  C.fill_text c b (x +. 9. *. d) (y +. 30. *. d)
+  List.iteri (fun k s -> C.fill_text c s (x +. 9. *. d) (y +. (13. +. 17. *. float k) *. d)) lines
 
 let draw t measure ~dragging ~filtered ~cursor ~first ~last =
   let c = t.ctx in

@@ -24,6 +24,7 @@ let () =
           Charts.add charts ~outcome:(n +. 1.) [| i; 1 |])
         [| 10.; 2.; -1.; -2. |];
       View.changed view; View.changed view);
+  export "choose" (fun () -> Charts.select charts ~chart:0 ~first:2 ~last:3; View.changed view);
   export "total" (fun () -> View.set_measure view Total);
   export "light" (fun () -> View.set_theme view Theme.light);
   export "destroy" (fun () -> View.destroy view)
