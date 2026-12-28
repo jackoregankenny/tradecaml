@@ -3,7 +3,8 @@
 # `micro`: see what happened around each trade
 
 Find the price just before a trade, see which way it moved afterwards, or measure how
-much buying and selling there was. You can use these calculations without a chart.
+much buying and selling there was. You can use these calculations on [market data](../md/README.md)
+without a chart.
 
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.micro` to
 `libraries` in your `dune` file.
@@ -206,7 +207,7 @@ two existing groups, so the list never shrinks.
 ## Count trades at each price
 
 Use whole lots (units traded) and ticks (the smallest price step). Use `At_price.add`
-per trade **or** `update` with one tape and one instrument per batch. Don’t mix them.
+per trade **or** `update` after each batch with the same tape and instrument. Don’t mix them.
 Unknown sides add only to the total. Each count stops at `max_int`. A faraway price
 costs just one block of 32 ticks. Each reader can check changed prices independently
 as in [`Md.Depth`](../md/depth.mli).

@@ -76,7 +76,7 @@ that can handle the key, innermost first.
 
 | Result | What happened |
 |---|---|
-| `Fired` | An exact match runs straight away |
+| `Fired` | An exact match gives you the action name. Call `Command.invoke` to run it |
 | `Pending` | The keys so far start a longer sequence. Your clock sets the timeout |
 | `Unbound` | Nothing matches. The sequence ends without trying the last key again |
 
@@ -151,14 +151,14 @@ Run `scripts/bench.sh keys_bench`. On the fast cores of an M4 Pro, the
 such as `BTCUSDT` and `AAPL.O`. Each length had 200 searches, half at the start and half
 scattered. Half the searches finished by p50 and 99% by p99.
 
-  | Query length | Mean | p50 | p99 | Worst | Per symbol |
+| Query length | Mean | p50 | p99 | Worst | Per symbol |
   |---|---|---|---|---|---|
-  | 1 | 2.2 ms | 2.1 ms | 4.0 ms | 4.4 ms | 22 ns |
-  | 2 | 2.1 ms | 2.0 ms | 2.9 ms | 2.9 ms | 21 ns |
-  | 3 | 2.0 ms | 1.9 ms | 3.2 ms | 3.3 ms | 20 ns |
-  | 4 | 2.0 ms | 1.9 ms | 2.5 ms | 2.6 ms | 20 ns |
-  | 6 | 1.9 ms | 1.8 ms | 2.2 ms | 2.2 ms | 19 ns |
-  | 8 | 1.8 ms | 1.7 ms | 2.0 ms | 2.0 ms | 18 ns |
+| 1 | 2.2 ms | 2.1 ms | 4.0 ms | 4.4 ms | 22 ns |
+| 2 | 2.1 ms | 2.0 ms | 2.9 ms | 2.9 ms | 21 ns |
+| 3 | 2.0 ms | 1.9 ms | 3.2 ms | 3.3 ms | 20 ns |
+| 4 | 2.0 ms | 1.9 ms | 2.5 ms | 2.6 ms | 20 ns |
+| 6 | 1.9 ms | 1.8 ms | 2.2 ms | 2.2 ms | 19 ns |
+| 8 | 1.8 ms | 1.7 ms | 2.0 ms | 2.0 ms | 18 ns |
 
 Most time goes on checking each name for a possible match. Only matches need full
 scoring. The scan uses no new memory once it has space for the longest name. The query,
