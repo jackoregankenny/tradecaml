@@ -33,6 +33,7 @@ jobs:
       matrix:
         include:
           - os: macos-26
+          - os: macos-15-intel
           # GitHub's own Ubuntu has hundreds of tools added. This one has none.
           - os: ubuntu-24.04
             container: ubuntu:24.04
