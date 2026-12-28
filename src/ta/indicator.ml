@@ -247,6 +247,9 @@ let update t b =
   let n = Bars.length b and org = Bars.origin b in
   let same = t.owner == This b in
   let e = if same then Bars.min_edit_since b t.ver else 0 in
+  (* A custom study may raise halfway. Owning no bars until the end makes the
+     next update start afresh. *)
+  t.owner <- Null;
   if e = 0 then begin
     t.outs <- Array.map (fun _ -> Series.indexed ()) t.outs;
     t.ys <- Array.map Series.unsafe_ys t.outs;
