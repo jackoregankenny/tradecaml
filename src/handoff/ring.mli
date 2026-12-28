@@ -62,8 +62,8 @@ val push : writer -> unit [@@zero_alloc]
 (** {1 Reading} *)
 
 val next : reader -> bool [@@zero_alloc]
-(** Go to the next row, or [false] if there is none yet. The row before it makes room
-    for another. *)
+(** Go to the next row, or [false] if there is none yet. Either way the row you were at
+    makes room for another. *)
 
 val get : reader -> int -> int [@@zero_alloc]
 (** Field [i] of the row you are at. If it was set as a float, use {!get_float}.
