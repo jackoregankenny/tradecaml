@@ -9,6 +9,15 @@ An ordinary 5% test gives you a 5% risk of a false alarm **at one planned look**
 Try again every day and you get many more chances to fool yourself. With `still` the
 5% covers all your looks together. You can stop whenever you like.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="../../docs/img/still-light.png">
+  <img src="../../docs/img/still-dark.png" alt="Made-up daily results against a backtest. The strategy lost its edge on day 101, and the range of possible gaps drifts below zero. The alarm came on day 144" width="100%">
+</picture>
+
+[Try it](https://jackoregankenny.github.io/tradecaml/still.html). Choose what goes wrong and when, and
+see how long it takes to show. [`Still_view`](../web/README.md#is-it-still-working) draws
+the chart.
+
 [Install tradecaml](../../docs/building.md#install) and add `tradecaml.still` and
 `stdlib_upstream_compatible` to `libraries` in your `dune` file. The second comes with
 the compiler and turns the answers into ordinary numbers.

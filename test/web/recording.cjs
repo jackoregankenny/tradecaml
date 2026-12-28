@@ -99,6 +99,199 @@ if (process.argv[2]) {
     console.log("hindsight: a map with no offers shows its bids, an empty one takes input");
     return;
   }
+  if (process.argv[3] === "still_view") {
+    const paths = [], dots = [];
+    let line;
+    Recording.prototype.beginPath = function () { line = [] };
+    Recording.prototype.moveTo = Recording.prototype.lineTo = function (x, y) {
+      assert(Number.isFinite(x) && Number.isFinite(y));
+      line.push([x, y]);
+    };
+    Recording.prototype.stroke = function () { paths.push({line, clip:this.bounds}) };
+    Recording.prototype.arc = function (x, y) { dots.push([x, y]) };
+    require("./still_js.bc.js");
+    let root, base, reading, title, detail, status;
+    const paint = () => {
+      paths.length = dots.length = 0;
+      assert(next, "missing paint request");
+      base.ctx.reset(); frame(1);
+      assert(!next);
+    };
+    const texts = () => base.ctx.texts();
+    const at = label => base.ctx.calls.find(c => c[0] === "text" && c[1] === label)[3];
+    function size(w = 900, h = 620) {
+      [root] = document.body.children;
+      [base,, title, detail, reading, status] = root.children;
+      root.clientWidth = w; root.clientHeight = h; root.resize(); paint();
+    }
+    function restart(mount = mountDay) {
+      destroy();
+      assert.equal(document.body.children.length, 0);
+      assert.equal(observers, 0);
+      assert.equal(root.onkeydown, null);
+      assert.equal(root.onpointermove, null);
+      mount(); size();
+    }
+    size();
+    assert.equal(root.attrs.role, "application");
+    assert.equal(status.attrs.role, "status");
+    assert.equal(title.textContent, "No live results yet.");
+    assert(texts().includes("1 in 20") && texts().includes("Backtest profit gone"));
+    root.key("End"); assert(!next);
+    one(); paint();
+    assert.equal(title.textContent, "No alarm yet.");
+    assert.match(detail.textContent, /Too early/);
+    const early = status.textContent;
+    const zero = () => at("Same as the backtest");
+    const start = zero();
+    five(); paint();
+    assert.equal(zero(), start);
+    assert.equal(status.textContent, early);
+    const scale = () => [zero(), paths[4].line[0][1]].join("/");
+    let scaleChanges = 0, gapChanges = 0, last = scale(), previous;
+    for (let day = 6; day <= 60; day++) {
+      one(); paint(); answers();
+      if (last !== scale()) scaleChanges++;
+      if (previous !== low + "/" + high) gapChanges++;
+      last = scale(); previous = low + "/" + high;
+    }
+    assert(scaleChanges > 0 && scaleChanges * 2 < gapChanges, "scale should move in steps");
+    restart(); unchanged(); paint(); answers();
+    assert.equal(detail.textContent, `Over all 110 days, it looks like ${low} less to ${high} more per day than the backtest.`);
+    assert(!detail.textContent.includes("money"));
+    const stable = status.textContent;
+    const before = zero(), gone = at("Backtest profit gone");
+    for (let i = 0; i < 4; i++) {
+      one(); paint();
+      assert.equal(at("Backtest profit gone"), gone);
+      assert.equal(zero(), before, "scale moved for a small change");
+      assert.equal(status.textContent, stable, "announced another live day");
+    }
+    shock(); paint();
+    const average = paths[1];
+    assert(average.clip && average.line.some(([,y]) => y > average.clip[1] + average.clip[3]));
+    assert.equal(zero(), before);
+    assert.equal(title.textContent, "No alarm yet.");
+    restart(); unchanged(); late(); late(); paint(); answers();
+    assert(title.textContent.includes(`worse, probably around day ${guess}`));
+    assert(detail.textContent.includes(`${low} less to ${high} more`));
+    restart(); worse(); paint(); answers();
+    assert.equal(title.textContent, `It looks like it changed for the worse, probably around day ${guess}.`);
+    assert(detail.textContent.endsWith(`${high} to ${low} less per day than the backtest.`));
+    assert.match(status.textContent, /worse/);
+    assert(status.textContent.endsWith(`First alarm: day ${alarmDay}.`));
+    assert(texts().includes(`Likely start · Day ${guess}`) && texts().includes(`Alarm · Day ${alarmDay}`));
+    const alarm = dots.find(([,y]) => y === at("1 in 20"));
+    assert(Math.abs(alarm[0] - (40 + 1560 * (alarmDay - 1) / 109)) < 0.01);
+    const stair = paths[2].line;
+    assert(stair.length >= 110);
+    stair.slice(1).forEach(([x,y],i) => {
+      const [u,v] = stair[i];
+      assert(x >= u && y <= v && (x === u || y === v));
+    });
+    const key = k => { root.key(k); paint() };
+    key("Home");
+    assert.equal(status.textContent, `Row 1. Day 1. Result  -8.00. Against the backtest: too early to tell. 1 in ${firstOdds} if nothing changed`);
+    key("ArrowRight"); assert.match(status.textContent, /Row 2\./);
+    key("End"); assert(status.textContent.includes(`${high} to ${low} less`));
+    key("ArrowLeft"); assert.match(status.textContent, /Row 109/);
+    for (let day = 109; day > alarmDay; day--) key("ArrowLeft");
+    assert(status.textContent.endsWith(". First alarm"));
+    root.focus(); const outline = root.style.outline;
+    light(); assert.match(root.style.outline, /solid/); assert.notEqual(root.style.outline, outline);
+    root.fire("blur"); paint(); assert(reading.hidden); assert.equal(root.style.outline, "none");
+    root.fire("pointerdown", {pointerType:"touch",clientX:20,clientY:180}); paint();
+    assert(!reading.hidden && reading.textContent.startsWith("Day 1"));
+    assert(!status.textContent.includes("Row"));
+    root.fire("pointermove", {clientX:800,clientY:480}); paint();
+    assert(reading.textContent.startsWith("Day 110"));
+    key("Escape"); assert(reading.hidden);
+    light(); paint(); assert.equal(base.ctx.calls[0][5], "rgba(255,255,255,1.000)");
+    break_format(); redraw(); assert.throws(() => frame(1));
+    break_(); redraw(); paint(); assert(texts().includes("Day 110"));
+    restart(mountDates); worse(); paint(); answers();
+    assert(title.textContent.endsWith(`probably around May ${guess}.`));
+    assert(texts().includes(`Likely start · May ${guess}`));
+    assert(texts().some(s => /^1 in 10*[KMB]$/.test(s)), "large odds in plain figures");
+    break_label(); redraw(); assert.throws(() => frame(1));
+    break_(); redraw(); paint(); assert(texts().includes("May 110"));
+    restart(mountHour); better(); paint(); answers();
+    assert(title.textContent.includes(`better, probably around hour ${guess}`));
+    assert(detail.textContent.endsWith(`${low} to ${high} more per hour than the backtest.`));
+    restart(shortPast); rise(); paint(); answers();
+    assert(detail.textContent.includes(`at least ${low} more per day`));
+    restart(shortPast); fall(); paint(); answers();
+    assert(detail.textContent.includes(`at least ${high} less per day`));
+    restart(noProfit); one(); paint(); assert(!texts().includes("Backtest profit gone"));
+    const repeat = (n, v) => Array(n).fill(v);
+    restart(zeros); live(repeat(40, 0)); paint();
+    assert.equal(detail.textContent, "Over all 40 days, it looks about the same as the backtest.");
+    key("End"); assert(reading.textContent.includes("About the same"));
+    restart(zeros); live([0, 10]); paint();
+    assert.equal(dots.length, 2, "both lines end in view before there's a range");
+    restart(threeZeros); live(repeat(45, 1)); paint();
+    assert.equal(title.textContent, "No alarm yet.");
+    key("End"); assert(reading.textContent.endsWith("1 in 19"));
+    // Stronger evidence for a rise takes over from an alarm about a fall.
+    let turn;
+    Recording.prototype.createLinearGradient = at => (turn = at, {addColorStop() {}});
+    restart(ones); live([...repeat(20, -1), ...repeat(120, 3)]); paint(); answers();
+    assert.match(title.textContent, /better/);
+    assert(guess > alarmDay && Math.abs(turn - (40 + 1560 * (guess - 1) / 139)) < 0.01);
+    // Results that only ever climb fit no single gap, so the band stops.
+    restart(threeZeros); live(Array.from({length:60}, (_, i) => i + 1)); paint();
+    assert.equal(detail.textContent, "No single gap fits all 60 days.");
+    const band = paths[0].line.map(([x]) => x), edge = Math.max(...band);
+    assert(edge > 40 && edge < 1600, "band runs on past the last day that fits");
+    key("End"); assert(status.textContent.includes("Against the backtest: no single gap fits."));
+    restart(); size(320,135); worse(); paint();
+    assert.equal(texts().length, 0); key("Home"); assert(reading.hidden && dots.length === 0);
+    restart(); size(320,260); spike(); paint();
+    const dense = paths[1], [,top,,height] = dense.clip;
+    assert(dense.line.length <= 4 * (dense.clip[2] + 1));
+    assert(dense.line.some(([x,y]) => x > 250 && x < 270 && y > top + height), "missed one loss");
+    restart(longWords); size(320,260); worse(); paint();
+    assert(texts().every(s => s.length < 100));
+    redraw(); destroy(); frame(1);
+    assert.equal(observers, 0); assert.equal(document.body.children.length, 0);
+    console.log("still: gap, alarm, scales, clipping, inspection and teardown passed");
+    return;
+  }
+  if (process.argv[3] === "still") {
+    const html = require("node:fs").readFileSync("../../demo/still.html", "utf8");
+    assert.match(html, /defer src="still\.bc\.js"/);
+    document.getElementById = id => {
+      assert(html.includes('id="' + id + '"'));
+      return nodes[id] ??= new Element("div");
+    };
+    require("../../demo/still.bc.js");
+    const root = nodes.still.children[0];
+    root.clientHeight = 620; root.clientWidth = 1406;
+    root.resize(); frame(0);
+    assert.equal(document.documentElement.dataset.theme, theme);
+    assert.match(nodes.rows.textContent, /Day 250.*day 101.*day 144/);
+    assert.match(root.textContent, /worse, probably around day \d+/);
+    nodes.live.fire("click"); frame(10); frame(20);
+    assert.match(nodes.rows.textContent, /Day 1 /);
+    nodes.live.fire("click"); frame(60); assert(!next);
+    nodes.loss.value = "none"; nodes.loss.fire("change"); frame(90);
+    assert.match(nodes.rows.textContent, /No change/);
+    nodes.live.fire("click"); frame(110);
+    nodes.run.fire("click");
+    let ms = 120, lit = 0;
+    while (next && ms < 100000) {
+      frame(ms += 50);
+      const n = nodes.ordinary.children.filter(e => e.className === "alarm").length;
+      assert(n >= lit); lit = n;
+    }
+    assert(!next);
+    assert.equal(nodes.day.textContent, "Day 250 of 250");
+    assert.equal(lit, 40);
+    assert.equal(nodes["ordinary-count"].textContent, "40 of 100 false alarms");
+    assert.equal(nodes["daily-count"].textContent, "0 of 100 false alarms");
+    console.log("still: replay and both daily checks passed in", theme);
+    return;
+  }
   if (process.argv[3] === "profit_view") {
     const paths = [];
     let line, capture;
