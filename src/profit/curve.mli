@@ -20,7 +20,8 @@
 
     Rows and parts count from zero. A stretch is the rows from [first] to [last],
     both included. What came before [first] doesn't count, so a stretch that
-    starts halfway down a fall measures only the rest of it.
+    starts halfway down a fall measures only the rest of it. Record a row
+    of zeros first, or whatever you had made by the first row is left out.
 
     Count money in cents or ticks. Whole numbers subtract exactly when both
     numbers and their difference are within ±2{^53}.

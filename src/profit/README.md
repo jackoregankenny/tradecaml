@@ -6,8 +6,11 @@ Keep your profit over time and ask about any stretch of it. What did I make? Wha
 worst fall, and how long did it take to get back? Was it good prices, or did I just get
 lucky holding something that went up?
 
+[Try it](https://jackoregankenny.github.io/tradecaml/profit.html) on a made-up week.
+
 To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.profit` to
-`libraries` in your `dune` file. This library does the sums and draws nothing.
+`libraries` in your `dune` file. This library does the sums and draws nothing. For the
+chart itself, use [`Profit_view`](../web/README.md#profit-over-time).
 
 ## Where the money came from
 
@@ -87,6 +90,8 @@ turns the answers into ordinary numbers.)
 ## Good to know
 
 - **Record profit so far, not changes.** Then a row you skip does no harm.
+- **Start with a row of zeros.** A stretch is measured from its first row, so without one,
+  whatever you had made by then is left out.
 - **The parts can be anything that adds up.** Use one for each strategy or each stock if that
   tells you more.
 - **Count in cents or ticks.** Whole numbers add up exactly, to about 4,500 trillion.
