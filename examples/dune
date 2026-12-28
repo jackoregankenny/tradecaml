@@ -2,7 +2,7 @@
 ; `dune test` so it can't go stale.
 (tests
  (modules (:standard \ ouch_example itch_example cores_example fix_example fix_orders handoff_example
-  sweep))
+  slice_example sweep))
  (names
   blind_example cal_example fill_map_example flow_example hindsight_example keys_example ladder_example lob_example md_example
   micro_example session_example stats_example table_example tape_example ticket_example)
@@ -49,3 +49,8 @@
  (modes native)
  (ocamlopt_flags (:standard -O3))
  (libraries blind cores hindsight itch md pure unix))
+
+(test
+ (name slice_example)
+ (modules slice_example)
+ (libraries tradecaml.slice stdlib_upstream_compatible))
