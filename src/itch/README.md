@@ -1,12 +1,17 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `itch` · `tradecaml.itch`
+# `itch`: read a day of Nasdaq orders
 
-Read Nasdaq TotalView-ITCH 5.0 daily files in place. Link
-`(libraries tradecaml.itch)` directly in a native executable on a 64-bit
-host. The browser umbrella excludes this decoder.
+Read Nasdaq’s daily TotalView-ITCH 5.0 files. Follow every visible order for one stock
+or keep a book of waiting orders for each stock. You can also record the day to try
+orders of your own afterwards.
 
-[Example](../../examples/itch_example.ml), beginning with a single add:
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.itch` to
+`libraries` in your `dune` file. It needs a native program, which is what `dune` builds
+by default. It doesn’t work in a browser or in bytecode.
+You need a 64-bit machine.
+
+[This example](../../examples/itch_example.ml) reads one order to buy 100 shares at $12.34.
 
 ```ocaml
 let () =
@@ -23,55 +28,57 @@ let () =
   assert (Itch.side m = 'B' && Itch.next m = String.length frame)
 ```
 
-## Reading a day
-
-Give `Itch.create` a char bigarray in C layout, for example a file mapping.
-Start at offset 0. While the offset is below the array length, call
-`Itch.decode m ~off`. On `Message`, read the fields, then continue at
-`Itch.next m`. Dispatch on `Itch.kind m`, the original type byte.
-`Itch.locate m` indexes a table of instruments for that day. If names
-are needed, copy the eight padded bytes with `String.init 8 (Itch.stock m)`
-once per stock directory entry. Locate zero is for non-stock messages.
-
-A reusable view makes filtering cheap. A reader can inspect the header
-and skip other instruments without copying their payloads. There is no
-callback or per-frame record. Only a successful decode moves the view.
-Read fields before reusing the buffer or moving to the next frame.
-The [interface](decoder.mli) lists the available accessors. Requesting a
-field absent from the current message raises `Invalid_argument`.
-
-The two-byte big-endian prefix counts bytes including the type and
-excluding the prefix. The decoder proves the body fits, then matches
-its length to the type before any field read. Failure results are
-constant constructors:
-
-- `Incomplete` for a missing prefix or body, including a partial final frame.
-- `Unknown` for a complete frame with an unrecognised type.
-- `Wrong_length` for zero length or a complete known frame of the wrong size.
-- `Overflow` if an unsigned eight-byte field being decoded exceeds
-  `max_int` (2⁶² − 1). In particular, neither reference on a replacement
-  can wrap or alias another id.
-
-Prices are integers in $0.0001, quantities in shares, timestamps in
-nanoseconds since midnight Eastern. Layouts follow Nasdaq's
-[TotalView-ITCH 5.0 specification](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf),
-data types and message formats on pages 4–20.
-
-| Type | Fields available |
+| Name | What it does |
 |---|---|
-| A F E C X D U | Adds, executions, partial cancels, deletes and replacements |
-| P Q B | Trades, crosses and broken trades |
-| S R H h I | System events, stock directory, trading action, operational halt and NOII |
-| Y L V W K J N O | Checked size and common header only |
+| [`Itch`](decoder.mli) | Reads one message from the file and gives you its fields and the next position |
+| [`Itch.Stock`](stock.mli) | Follows orders in one stock and optionally records them for [`Hindsight`](../hindsight/README.md) |
 
-The decoder does no matching, feed recovery, code validation, transport
-framing or decompression.
+## Read a day
+
+1. Give `Itch.create` a C-layout `char` bigarray, for example a file mapped into memory.
+   Decompress it yourself first. Start at byte 0.
+2. While the position is below the array length, call `Itch.decode m ~off`. On `Message`,
+   check the type (`Itch.kind m`) and the stock’s number for that day (`Itch.locate m`).
+   Zero means the message isn’t about one stock.
+3. Read the fields you need, then move to `Itch.next m`. To keep names, copy the eight
+   space-padded characters with `String.init 8 (Itch.stock m)` once per directory entry.
+
+**Read before moving on or reusing the bytes.** Only a successful read moves the view.
+It reuses the same memory, so you can skip other stocks without copying anything.
+Asking for a field that isn’t there raises `Invalid_argument`.
+
+Prices count units of $0.0001, amounts count shares and times count nanoseconds since
+midnight US Eastern time. See pages 4–20 of the
+[Nasdaq specification](https://www.nasdaqtrader.com/content/technicalsupport/specifications/dataproducts/NQTVITCHSpecification.pdf).
+
+| Type | What you can read |
+|---|---|
+| A F E C X D U | New orders, trades against orders, partial cancellations, deletions and replacements |
+| P Q B | Trades, crosses (orders matched together at one price) and trades later cancelled |
+| S R H h I | System events, stock names, trading status, pauses and the imbalance between buys and sells before an auction (NOII) |
+| Y L V W K J N O | Size check and common header only |
+
+## When a message won’t read
+
+The first two bytes give the length, highest byte first. It includes the type but
+excludes those two bytes. The decoder checks the whole message fits and the length
+matches the type before reading any fields.
+
+| Result | Reason |
+|---|---|
+| `Incomplete` | Missing length or body, including a partial last message |
+| `Unknown` | Complete message with an unknown type |
+| `Wrong_length` | Zero length or a complete known type with the wrong size |
+| `Overflow` | An unsigned eight-byte field being read exceeds `max_int` (2⁶² − 1). Neither id in a replacement can wrap into another id |
+
+The decoder doesn’t match orders, recover missing messages, validate codes or unpack
+messages from a network connection.
 
 ## Following a stock
 
-[`Itch.Stock`](stock.mli) applies a stock's messages to its order book, a
-[`Md.Orders`](../md/orders.mli), and can keep a
-[`Hindsight`](../hindsight/README.md) record of them at the same time:
+Pick out one stock’s messages yourself, in file order. `Itch.Stock` updates its
+[`Md.Orders` book](../md/orders.mli). Give it an empty `Hindsight` record to keep the
+history too. Here’s the outline of the loop in [the example](../../examples/itch_example.ml).
 
 ```ocaml
 let h = Hindsight.create () in
@@ -80,83 +87,79 @@ let s = Itch.Stock.create ~tick:100 ~hindsight:h () in
 if Itch.Stock.apply s m then (* an event: note Itch.timestamp m *)
 ```
 
-The record keeps every displayed size change, even during halts. A trade
-at a different price still removes shares where they were shown. On a
-coarser grid, bids round down and offers round up. When matching resumes,
-a large waiting order can meet several levels, so the recorder reports
-the whole remaining book once.
+`apply` returns true for an event to record. The book keeps the original prices.
+`~tick:100` records history in cents. A tick is the smallest price step you choose.
+Between ticks, buy prices round down and sell prices up. Every visible size change
+counts, even while trading is paused. A trade at another price still removes shares
+where they were shown. When trading resumes, one big order can meet several prices,
+so the recorder reports the whole remaining book once.
 
-It knows three things about Nasdaq that a naive reading gets wrong, all found
-by checking `Hindsight` against real orders:
+## What affects your place in the queue
 
-- **Orders keep their place by entry, not by when they were shown.** An order
-  can be held back and shown later. Order numbers are given out in entry order,
-  so they say who is ahead. Of 229,461 trades at the price their order showed,
-  none passed an order at that price with a lower number.
-- **A trade away from the shown price (message C) is not a trade in the queue
-  at that price.** There were 3,836 of these. Leaving out those stamped with
-  an auction's own time, 3,791 of 3,795 were one tick worse for the resting
-  order than it showed and the other four half a tick. That fits orders
-  displayed a tick back from where they can trade, to comply with a better
-  quote on another exchange, though the feed gives no reason.
-- **A halted stock's book can be crossed.** Orders rest without trading, and
-  nothing placed then is marketable. A reopening comes as some of the auction's
-  executions, its print, the trading action, and then the other executions, a
-  millisecond or so later with new orders among them. Until they are in, the
-  book shows orders already sold. Those priced through the print should all go,
-  so trading resumes with the first ordinary message to find none of them left.
-  Late reports fill nothing placed after the print.
+These checks used AAPL, AMD, INTC, MSFT, SPY and TSLA on 30 December 2019.
 
-Those counts are AAPL, AMD, INTC, MSFT, SPY and TSLA through 30 December 2019.
+**An order can appear late.** Its number tells you when it joined the queue relative
+to other orders. It can be ahead of one you saw first. Of 229,461 trades at the displayed price, none jumped past
+a lower order number at that price.
 
-What it cannot know:
+**An order can trade at a different price.** A type C trade away from the displayed price
+doesn’t tell you the queue there traded. There were 3,836 such trades. Excluding those
+at an auction’s exact time, 3,791 of 3,795 were one cent worse for the waiting order
+and four were half a cent worse. This fits orders displayed one cent back to respect a
+better price on another exchange. The file gives no reason.
 
-- **Orders entered but not yet shown.** One entered before a hypothetical order
-  and shown after it should be ahead. If its number is above every one shown
-  for the stock so far, nothing gives it away and it is placed behind, so
-  `Hindsight` can report a fill too early. `unseen.exe` estimates how many from
-  other stocks' numbers, taking those to be in entry order too: 0.15% of SPY's
-  orders and 0.26% of TSLA's. It cannot say for most stocks, whose numbers come
-  from a different sequence.
-- **Orders at exactly the auction's price.** Some trade in it and some don't.
-  If trading resumes before one is reported taken, it looks available. That
-  happened to no order in the reopenings checked below.
-- **When trading is back.** An order waiting through a halt meets the book at
-  the first ordinary message, not at the trading action, and misses what that
-  message removes. An order priced through the print that the auction left over
-  holds trading up until it goes. Part of an MBOT order did, for three messages.
-- **Hidden trades (P)** name no side, so they are left out. A fill inside the
-  spread can be missed.
-- **Reused numbers.** Nasdaq promises a new number for every order each day.
-  Reuse is refused when the number was once the highest shown, and otherwise
-  goes unnoticed.
+**Buy prices can exceed sell prices during a halt.** Orders wait without trading.
+An auction matches orders at one price to reopen the stock. Some trades arrive before
+the announcement of that price, others about a millisecond after it and the trading
+status update, mixed with new orders. Until then the book can show shares already sold.
+
+After the auction, the recorder waits until trading is allowed, the best buy price is below
+the best sell price and no orders are left that should have traded in the auction. It starts
+again at the first ordinary order message that finds all three true. Late reports can’t fill
+an order placed after the auction price was announced.
+
+## What the file can’t tell you
+
+- **An unseen order may be ahead.** If its number exceeds every one seen for that
+  stock so far, it looks as though it joined later. `Hindsight` may say you traded too
+  early. Assuming other stocks share the same numbering, `unseen.exe` estimates 0.15%
+  of SPY orders and 0.26% of TSLA orders. Most stocks use another sequence, so it can’t
+  estimate theirs.
+- **At the auction price some orders trade and some don’t.** Until a late report
+  arrives an order can look available after trading resumes. This affected none of
+  the reopenings checked below.
+- **The restart time is approximate.** A waiting order misses anything the first
+  ordinary message removes. A better-priced order left over from the auction delays
+  the restart until it goes. Part of an MBOT order delayed it by three messages.
+- **Hidden trades (`P`) don’t say which side was waiting.** `Itch.Stock` ignores them because it
+  can’t tell which displayed orders would have traded. It can miss a trade between the
+  best buy and sell prices.
+- **Reused ids can slip through.** Nasdaq promises a fresh number for each order that
+  day. `Itch.Stock` refuses a number that was once the highest shown, and one that a waiting
+  order still has. Other reuse can go unnoticed.
 
 ## Tests and measurement
 
-`scripts/build.sh @test/itch/runtest @examples/runtest` checks the example,
-random round trips from a sequential encoder, every truncation, corrupt
-lengths, wide fields and random bytes ending at the array boundary.
-Run `scripts/fetch-data.sh itch-head` before testing to include the
-30 December 2019 sample. The optional replay checks live ids, remaining
-shares, spreads for trading stocks during system hours, and all final
-levels against summed live orders. The sample ends before regular hours.
+Run `scripts/build.sh @test/itch/runtest @examples/runtest`. It checks the example,
+random messages written by a separate encoder, every cut-short version, bad lengths,
+large numbers and random bytes ending exactly at the array boundary.
 
-`Itch.Stock` is tested on 400 made-up days with late-shown orders, slid orders,
-halts and reopenings, and on the real sample. Both compare `Hindsight` with
-[a slow follower](../../test/itch/ghost.ml) that keeps no index and none of the
-library's books. It follows partial fills and checks past sizes and
-the order of levels against the orders it saw. It does share the rules
-above, so reopenings are also checked
-[against the outcome](../../test/itch/auction.ml), knowing the whole day.
-Wherever in the halt it was placed, an order better than the printed price must
-fill by the print and a worse one must not. From then to the last late report,
-no order may fill without an ordinary trade, or an opposite order the auction
-did not take, to account for it. After that an order must be marketable exactly
-when one opposite would meet it. All 24 reopenings on 30 December 2019, in 12
-stocks, pass.
+Run `scripts/fetch-data.sh itch-head` first to include the 30 December 2019 sample.
+It ends before regular hours. The replay checks ids, remaining shares, gaps between
+the best prices for stocks trading during system hours, and all final price totals.
 
-To repeat the whole-day checks, download the day (3.5 GB) and cut out some
-stocks:
+On that sample and 400 made-up days with delayed displays, price changes, halts and
+reopenings, [a slower reader](../../test/itch/ghost.ml) follows even partial trades.
+It checks past amounts and price order without using the library’s books or index.
+
+It shares the same rules, so [another test](../../test/itch/auction.ml) uses the whole
+day to check what really happened. An order placed during a halt at a better price must
+trade by the auction announcement. A worse one mustn’t. Until the last late report,
+every further match needs an ordinary trade or an opposite order left by the auction.
+Afterwards an order must trade immediately exactly when an opposite order would match it.
+All 24 reopenings in 12 stocks that day passed.
+
+To repeat the full check, download the day (3.5 GB) and pick out the stocks.
 
 ```sh
 scripts/fetch-data.sh itch-day
@@ -169,9 +172,11 @@ TRADECAML_DATA="$PWD/data" JOBS=2 scripts/build.sh @test/itch/whole_day
 gunzip -c $day | $bin/unseen.exe SPY TSLA
 ```
 
-`JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, over the sample's
-2,299,781 messages and a book for every stock, including making and growing
-the books. Times are the mean of two runs.
+## Speed
+
+`JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, average of two runs over
+2,299,781 messages. It includes making and growing a book for every stock, excluding
+mapping the file and the stock table. Times are nanoseconds per message.
 
 | | ns/message | words/message |
 |---|---:|---:|
@@ -180,10 +185,7 @@ the books. Times are the mean of two runs.
 | and follow with `Itch.Stock` instead | 73.09 | 3.0369 |
 | and record `Hindsight` too | 218.99 | 19.9238 |
 
-Of those messages, 2,066,551 were stock events. Subtracting the run
-with just `Stock`, recording cost about 162 ns per event, allocated
-150.34 bytes and kept 99.85 bytes live after collection. This includes
-creating the records and growing their buffers. File mapping and the
-table of stocks are outside the timing. With no file, or with
-`--generated`, the benchmark makes adds, partial fills and deletes up
-first.
+Of those messages 2,066,551 were stock events. Compared with `Stock` alone, recording
+took about 162 ns per event and used 150.34 bytes, with 99.85 still in use after memory
+cleanup. That includes creating records and growing buffers. Without a file or with
+`--generated`, the test first makes up new orders, partial trades and deletions.
