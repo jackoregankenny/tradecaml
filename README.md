@@ -11,7 +11,7 @@
 
 <p align="center">
   <b>Building blocks for trading software.</b><br>
-  I built these for my own trading tools. Now they’re yours too.<br>
+  The pieces I use in my own trading tools, now open for you to use too.<br>
   Fast charts, live tables, order books, backtests and broker connections. Take one piece, or all of them.
 </p>
 
