@@ -16,7 +16,7 @@ brew install opam autoconf automake pkgconf
 On Ubuntu or Debian, run this, then [install opam](https://opam.ocaml.org/doc/Install.html) 2.6:
 
 ```sh
-sudo apt install build-essential git autoconf pkg-config bubblewrap unzip
+sudo apt install build-essential git curl autoconf pkg-config bubblewrap unzip
 ```
 
 **2. Get tradecaml and install it.** This takes about half an hour the first time, nearly
@@ -136,6 +136,9 @@ It goes in `data/`, which git ignores. Set `TRADECAML_DATA` to keep it somewhere
 are Nasdaq’s own public samples. We use them for testing and don’t pass them on.
 
 ## If something goes wrong
+
+**The install stopped partway.** Run `scripts/install.sh` again. Once the compiler is built, it
+keeps it and carries on from there.
 
 **Builds crash on a Mac.** If your Xcode is newer than your macOS, OCaml can be built to use
 a system call, `pipe2`, that your Mac doesn’t have. Then `dune` crashes. The install steps

@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - scripts/install.sh
+      - scripts/fetch-source.sh
       - scripts/build.sh
       - scripts/env.sh
       - dune-project
@@ -21,31 +22,42 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   install:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - os: macos-15
+          # GitHub's own Ubuntu has hundreds of tools added. This one has none.
+          - os: ubuntu-24.04
+            container: ubuntu:24.04
+    name: install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     timeout-minutes: 150
     steps:
-      - uses: actions/checkout@v6
-
       - name: Get what the compiler needs (Mac)
         if: runner.os == 'macOS'
         run: brew install opam autoconf automake pkgconf
 
-      # The machine has no sandbox for opam to use, so turn that off.
+      # A container has no sandbox for opam to use, so turn that off.
       - name: Get what the compiler needs (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git autoconf pkg-config bubblewrap unzip
+          apt-get update
+          apt-get install -y build-essential git curl autoconf pkg-config bubblewrap unzip
           curl -fsSL --retry 3 https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux -o "$RUNNER_TEMP/opam"
           echo "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d  $RUNNER_TEMP/opam" | sha256sum -c -
-          sudo install "$RUNNER_TEMP/opam" /usr/local/bin/opam
+          install "$RUNNER_TEMP/opam" /usr/local/bin/opam
           opam init --bare --no-setup --yes --disable-sandboxing
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v6
 
       - name: Install tradecaml
         run: scripts/install.sh
