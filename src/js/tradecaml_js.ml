@@ -445,7 +445,6 @@ let layouts =
     ("1-3", [ "a a a"; "b c d" ]); ("4", [ "a b"; "c d" ]); ("6", [ "a b c"; "d e f" ]);
     ("8", [ "a b c d"; "e f g h" ]) ]
 
-let same_interval a b = Float.equal (Interval.seconds a) (Interval.seconds b)
 
 let styles el = List.iter (fun (k, v) -> Jsx.style el k v)
 
@@ -553,21 +552,18 @@ let widget opts =
     cl.symbol <- sym;
     cl.interval <- res;
     cl.after_load <- f :: cl.after_load;
-    if !connected then begin
-      Chart.set_interval cl.chart res;
-      Chart.set_symbol cl.chart sym
-    end
+    if !connected then Chart.set_symbol cl.chart sym ~interval:res
   in
   (* ... and in every linked chart: [f] runs for each chart that changed. *)
   let change cl ?sym ?res f =
     let sym = Option.value sym ~default:cl.symbol and res = Option.value res ~default:cl.interval in
     let sym_changed = not (String.equal sym cl.symbol) in
-    let res_changed = not (same_interval res cl.interval) in
+    let res_changed = not (Interval.equal res cl.interval) in
     reload cl sym res (fun () -> f cl);
     others cl (fun o ->
         let sym = if sym_changed && !link_symbol then sym else o.symbol in
         let res = if res_changed && !link_interval then res else o.interval in
-        if not (String.equal sym o.symbol && same_interval res o.interval) then
+        if not (String.equal sym o.symbol && Interval.equal res o.interval) then
           reload o sym res (fun () -> f o))
   in
   let save_chart cl =

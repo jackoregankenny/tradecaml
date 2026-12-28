@@ -20,7 +20,6 @@ let label = function
   | Week -> "W"
 
 let of_label s = List.find_opt (fun i -> String.equal (label i) s) all
-let equal a b = Float.equal (seconds a) (seconds b)
 
 (* 1970-01-01 was a Thursday: Monday 00:00 of that week was 3 days before. *)
 let monday = -3. *. 86400.
@@ -30,6 +29,9 @@ let bar_start i t =
   match i with
   | Week -> (Float.floor ((t -. monday) /. seconds Week) *. seconds Week) +. monday
   | _ -> Float.floor (t /. seconds i) *. seconds i
+
+(* Weeks start on Monday, and so many hours on a Thursday, like the epoch. *)
+let equal a b = Float.equal (seconds a) (seconds b) && Float.equal (bar_start a 0.) (bar_start b 0.)
 
 (* Merge consecutive bars falling in the same interval bar: first open,
    highest high, lowest low, last close, summed volume, at the bar start. *)

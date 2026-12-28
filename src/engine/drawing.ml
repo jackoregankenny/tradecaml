@@ -177,14 +177,13 @@ let translate m d ~a0 ~b0 ~dx ~dy =
 
 (* ---- Saving ---- *)
 
-(* One drawing per line: "kind time price time price". *)
+(* One drawing per line: "kind time price time price". Numbers read back exactly. *)
 let to_string ds =
   String.concat "\n"
     (List.map
        (fun d ->
          String.concat " "
-           [ name d.kind; Text.fixed 3 d.a.time; Text.fixed 8 d.a.price; Text.fixed 3 d.b.time;
-             Text.fixed 8 d.b.price ])
+           [ name d.kind; Text.exact d.a.time; Text.exact d.a.price; Text.exact d.b.time; Text.exact d.b.price ])
        ds)
 
 let of_string s =

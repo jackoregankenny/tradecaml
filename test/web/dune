@@ -15,6 +15,12 @@
    (run node recording.cjs dark bids)
    (run node recording.cjs dark slice_view))))
 
+(rule
+ (alias runtest)
+ (enabled_if (= %{profile} release))
+ (deps ../../src/js/tradecaml_js.bc.js recording.cjs)
+ (action (run node recording.cjs dark feed)))
+
 (alias
  (name js)
  (enabled_if (= %{profile} release))

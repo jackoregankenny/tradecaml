@@ -71,12 +71,12 @@ type track_view = {
 }
 
 type stats = {
-  work : Stats.t;
-  geom : Stats.t;
-  series : Stats.t;
-  axes : Stats.t;
-  overlay : Stats.t;
-  interval : Stats.t;
+  work : Frame_stats.t;
+  geom : Frame_stats.t;
+  series : Frame_stats.t;
+  axes : Frame_stats.t;
+  overlay : Frame_stats.t;
+  interval : Frame_stats.t;
 }
 
 type t = {
@@ -1335,7 +1335,7 @@ let coast t ts =
 let timed st f t =
   let t0 = Jsx.now () in
   f t;
-  Stats.add st (Jsx.now () -. t0)
+  Frame_stats.add st (Jsx.now () -. t0)
 
 let redraw t ~geom ~ui =
   let st = t.stats in
@@ -1358,9 +1358,9 @@ let notify_view t =
 
 (* Every gap counts during continuous animation; otherwise idle gaps don't. *)
 let record_frame t ts ~start =
-  Stats.add t.stats.work (Jsx.now () -. start);
+  Frame_stats.add t.stats.work (Jsx.now () -. start);
   if t.prev_frame > 0. && (t.animating || ts -. t.prev_frame < 100.) then
-    Stats.add t.stats.interval (ts -. t.prev_frame);
+    Frame_stats.add t.stats.interval (ts -. t.prev_frame);
   t.prev_frame <- ts
 
 let frame t ts dirty =
@@ -1382,7 +1382,7 @@ let layout t =
 
 let reset_stats t =
   let s = t.stats in
-  List.iter Stats.clear [ s.work; s.geom; s.series; s.axes; s.overlay; s.interval ]
+  List.iter Frame_stats.clear [ s.work; s.geom; s.series; s.axes; s.overlay; s.interval ]
 
 (* WebGPU starts asynchronously, on a fresh canvas swapped in when ready;
    it falls back to Canvas 2D when unavailable. A device that is lost
@@ -1653,7 +1653,7 @@ let warm_later t =
 
 let make ?(theme = Theme.dark) ?(renderer = Webgpu) ?(name = "") ?on_ready ~default_bars ~parent data =
   let surface = Surface.create ~min_css:50. ~parent 3 in
-  let mk () = Stats.create 1200 in
+  let mk () = Frame_stats.create 1200 in
   let model = Model.create_data data in
   let t =
     {
@@ -1693,7 +1693,12 @@ let create ?theme ?renderer ?name ?on_ready ~parent series =
 let create_candles ?theme ?renderer ?name ?on_ready ?(visible_bars = 150) ~parent bars =
   make ?theme ?renderer ?name ?on_ready ~default_bars:visible_bars ~parent (Model.Bars bars)
 
+let disconnect t =
+  Option.iter Feed.close t.session;
+  t.session <- None
+
 let destroy t =
+  disconnect t;
   t.renderer_gen <- t.renderer_gen + 1;
   (match t.backend with Gpu (g, _) -> Gpu.destroy g | _ -> ());
   t.backend <- Pending;
@@ -1749,10 +1754,6 @@ let set_series t s =
   repane t;
   refresh t
 
-let disconnect t =
-  Option.iter Feed.close t.session;
-  t.session <- None
-
 let set_bars t b =
   disconnect t;
   Model.set_data t.source (Model.Bars b);
@@ -1798,7 +1799,9 @@ let reload t f =
   | Some s -> f s
   | None -> invalid_arg "Chart: no feed connected"
 
-let set_symbol t symbol = reload t (fun s -> Feed.load s ~symbol ~interval:(Feed.interval s))
+let set_symbol ?interval t symbol =
+  reload t (fun s -> Feed.load s ~symbol ~interval:(Option.value interval ~default:(Feed.interval s)))
+
 let set_interval t interval = reload t (fun s -> Feed.load s ~symbol:(Feed.symbol s) ~interval)
 let session t = t.session
 let set_on_feed_event t f = t.on_feed <- f

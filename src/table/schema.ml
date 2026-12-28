@@ -43,13 +43,13 @@ let check ~nums ~texts c =
   let ok_kind = match c.kind with Text -> not (is_num c) | Custom _ -> true | _ -> is_num c in
   if not (ok_field && ok_kind) then invalid_arg ("Schema.check: column " ^ c.name)
 
-(* The fewest decimals that write the tick exactly (0.25 -> 2). *)
+(* The fewest decimals that write the tick exactly (0.25 -> 2), up to nine. *)
 let tick_decimals tick =
   let rec go d =
     let x = tick *. (10. ** Float.of_int d) in
-    if d >= 9 || Float.abs (x -. Float.round x) <= 1e-9 *. Float.max 1. (Float.abs x) then d else go (d + 1)
+    if d >= 9 || Float.abs (x -. Float.round x) <= 1e-9 *. x then d else go (d + 1)
   in
-  go 0
+  if tick > 0. then go 0 else 0
 
 let fixed ~plain d v = if plain then Scale.Text.fixed d v else Scale.Text.number ~decimals:d v
 
@@ -60,4 +60,4 @@ let format ~plain kind v =
     | Number { decimals } -> fixed ~plain decimals v
     | Price { tick } -> fixed ~plain (tick_decimals tick) (if tick > 0. then Float.round (v /. tick) *. tick else v)
     | Change { decimals } -> (if v > 0. then "+" else "") ^ fixed ~plain decimals v
-    | Text | Bar | Spark | Custom _ -> Exact.to_string v
+    | Text | Bar | Spark | Custom _ -> Scale.Text.exact v

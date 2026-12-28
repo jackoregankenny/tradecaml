@@ -38,7 +38,7 @@ would have had and that rises to 980 ms.
 | [`Ewm`](ewm.mli) | Tracks averages, spread and how two sets of readings move together, giving newer ones more weight |
 | [`Realised`](realised.mli) | Estimates a year’s worth of price swings from a run of price bars |
 
-These keep no sample history. The chart’s `Engine.Stats` keeps recent samples separately.
+These keep no sample history. The chart’s `Engine.Frame_stats` keeps recent samples separately.
 
 ## Count the long waits
 
