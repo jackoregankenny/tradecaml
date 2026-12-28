@@ -149,6 +149,7 @@ ticket](examples/ticket_example.ml) that checks every limit is 44 lines, and
 | To send orders | [`working`](src/working/README.md) | Turns the prices you want into new, moved and cancelled orders, and keeps your position inside a limit while messages cross |
 | To reach a broker | [`fix`](src/fix/README.md) | A FIX 4.2, 4.4 or 5.0 session that asks for what it missed, resends what they did, and carries on after a crash |
 | Every core you have | [`cores`](src/cores/README.md) | A parallel `map` that can't share mutable data by accident |
+| To get data from one core to another | [`handoff`](src/handoff/README.md) | Every trade in order, or the newest quote for each instrument that changed, without locks |
 | Real exchange data | [`itch`](src/itch/README.md) | Nasdaq's full order feed, decoded in place, with each stock's true queue order |
 | To know how you traded | [`micro`](src/micro/README.md) | Markouts, order flow, sweeps, session VWAP, volume at price, as-of joins |
 | Latency and volatility | [`stats`](src/stats/README.md) | Latency histograms that don't hide stalls, moving averages, realised volatility |
@@ -211,6 +212,7 @@ Measured on an M4 Pro. Run any of these yourself with `scripts/bench.sh <name>`.
 | Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
 | Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
 | Checking a FIX execution report and reading six fields | 0.75 µs | `bench_fix` |
+| Getting a row of numbers to another core | 83 ns | `bench_handoff` |
 | Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
 | Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
@@ -305,6 +307,7 @@ graph LR
   md --> itch
   pure --> cal --> fix
   colstore --> fix
+  colstore --> handoff
   engine --> web
   ui --> web
   table --> web
@@ -326,6 +329,8 @@ in 18 stocks over a real Nasdaq day. `working` also trades against a pretend
 exchange that delays, refuses and disconnects, and never once passes its limit.
 `fix` has [a test for each rule](test/fix/rules.md) of a FIX session, and
 [trades with QuickFIX](src/fix/README.md#how-its-tested), an engine it shares nothing with.
+`handoff` runs small cases in [every order](test/handoff/README.md) in which two cores
+could take their steps.
 
 ## Status
 

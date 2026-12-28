@@ -13,7 +13,7 @@ module Shared : sig
   val create : int -> t
 
   val alone : int -> t
-  (* On a cache line of its own, which takes 128 bytes or more. *)
+  (* On a cache line of its own, 64 bytes on x86 and 128 on Arm. *)
 
   val get : t -> int [@@zero_alloc]
   val set : t -> int -> unit [@@zero_alloc]
