@@ -2,52 +2,89 @@
 
 # `fix` · `tradecaml.fix`
 
-One FIX 4.2, FIX 4.4 or FIXT 1.1 session. It numbers messages, checks
-what comes in and recovers gaps across connections. You write the fields
-the exchange wants. From the [tests](../../test/fix/test_session.ml):
+One FIX session, so that both sides get every message, once and in order, however
+often the connection drops. FIX 4.2, FIX 4.4, and FIXT 1.1 for FIX 5.0. It frames
+and checks what arrives, numbers what you send, finds what went missing, keeps the
+connection alive and carries on after a crash. You write the fields your broker
+wants. From [the tests](../../test/fix/test_session.ml):
 
 ```ocaml
 open Fix
-open Session
 
 let order (w @ local) =
   Writer.string w 11 "42"; Writer.string w 55 "AAPL"; Writer.char w 54 '1';
   Writer.int w 38 100; Writer.char w 40 '2'; Writer.scaled w 44 10125 ~places:2
 
-let trade s ~now =
-  if state s = Ready then ignore (send s ~now "D" order : int)
+(* Call this when there is something to read, and by [Session.tick_at]. *)
+let step s socket file ~readable ~now f =
+  if readable then Session.receive s ~now (Unix.read socket) f;
+  Session.tick s ~now;
+  Session.save s (Unix.write file);
+  Session.flush s (Unix.write socket);
+  if Session.state s = Over then (Unix.close socket; Session.disconnected s)
 ```
 
-## Connecting
+Then `Session.send s ~now "D" order` sends an order, and `f` gets each message
+that is for you. TLS, the clock, the file and the event loop are yours, so it fits
+whichever you use.
 
-Use one domain. Supply the socket, TLS, credentials and clock. Times
-are UTC nanoseconds since 1970. Call `connected` when you open the
-connection or `accepted` when they do. Call `flush` with `Unix.write fd`
-when writable, `receive` with `Unix.read fd` and your handler when readable,
-and `tick` at `tick_at`. Each call does at most one read or write. On
-`Over`, finish flushing, close and call `disconnected`. Reuse the session
-when you reconnect.
+## Reading and writing
 
-Read what you need from a [message](message.mli) before acting. Neither
-the message nor the [writer](writer.mli) can outlive its callback.
-A missing or unreadable field raises `Message.Invalid`. Let it escape
-to send a Reject. You decide which orders are still worth resending
-and how to reconcile orders the exchange might already have.
+A [message](message.mli) is read where it arrived, and only lent to `f`: the
+compiler won't let you keep it. A field that is missing or can't be read raises, and
+the session turns the message down for you, with the reason and the tag. So read what
+you need first, then act on it.
 
-## Recovery
+Prices are whole numbers all the way. `Message.scaled m 44 ~places:2` reads
+`101.25` as `10125`, and never rounds.
 
-Before each `flush`, use `save` to write the outgoing bytes durably.
-Keep `expected` with your application state after handling a message.
-After a crash, give both to `restore`. A partial last message is dropped.
-Use the offset given to the next `save` as the file offset too, truncating
-any stale tail there. Start a new file when resetting both sides to 1.
-Protect the file like the connection itself. It includes the Logon.
+## Orders
+
+[An example](../../examples/fix_example.ml) sends what
+[`working`](../working/README.md) decides, and tells it what comes back. It covers what
+is easy to get wrong:
+
+- Every change has a ClOrdID of its own, and names the last one that wasn't refused.
+- A broker can refuse a second change before it answers the first.
+- An order the other side missed isn't sent again. By then its price may be wrong, so
+  it asks what became of it.
+
+## After a crash
+
+Keep two things: the bytes you sent, by calling `save` before each `flush`, and
+`expected` once you have dealt with a message. `restore` takes both, and returns how
+much of the file to keep, as the last write may have been cut short. Once you use
+`save`, `flush` offers nothing that hasn't been saved.
+
+The file has your `Logon` in it, password and all, so look after it.
 
 ## How it works
 
-The parser records the ends of each field as it arrives, skipping binary
-data by its own length. It checks BodyLength and CheckSum at the trailer.
-One growing buffer holds every transmission, including replays. An array
-maps each sequence number to its first transmission. On recovery only
-originals advance the counter. See the [interface](session.mli) and
-[session rules](../../test/fix/rules.md).
+Incoming bytes are split at the separators, not by the length a message claims, so a
+damaged one can't swallow the next. The length and checksum are checked once the end is
+found. Only a data field, which may contain anything, is taken at its length.
+
+What you sent is one growing buffer, which is also the file. An array says where each
+number starts. To send a message again is to copy its fields under a new header. All of
+it stays in memory until both sides start again from 1, usually once a day.
+
+[The rules](../../test/fix/rules.md) are listed case by case, under the numbers of FIX's
+own test cases. Two things are left out: `NextExpectedMsgSeqNum` (789), and starting
+again from 1 while logged on.
+
+## How it's tested
+
+There is a test for each rule, for all three versions, from both ends. They were written
+from the rules, without looking at this code, against a plain second implementation.
+Random runs then compare everything the two would send, damage messages, cut connections
+mid-message, and restart from files that were cut short.
+
+## Measurements
+
+`scripts/bench.sh bench_fix` on an Apple M4 Pro on mains power. The
+[benchmark](../../bench/bench_fix.ml) sends and receives a million of each.
+
+| Operation | Time | Minor words |
+|---|---:|---:|
+| Receive a 220-byte `ExecutionReport`, check it and read six fields | 0.80 µs | 0 |
+| Write a `NewOrderSingle` of seven fields | 0.38 µs | 0 |
