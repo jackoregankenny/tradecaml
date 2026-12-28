@@ -64,7 +64,8 @@ and request f =
   end
 
 (* A widget's exception doesn't stop the others: the first is re-raised
-   once they have drawn, so it still reaches the console. *)
+   once they have drawn, so it still reaches the console. It may have stopped
+   halfway, so that widget's next frame draws everything. *)
 and run ts =
   pending := false;
   let q = !queue and n = !n_queued in
@@ -76,7 +77,9 @@ and run ts =
     let f = q.(i) in
     q.(i) <- idle;
     f.queued <- false;
-    try draw_now f ts with e -> if Option.is_none !failed then failed := Some e
+    try draw_now f ts with e ->
+      f.dirty <- -1;
+      if Option.is_none !failed then failed := Some e
   done;
   Option.iter raise !failed
 
@@ -98,5 +101,4 @@ let driving f = match f.drivers with [] -> false | _ :: _ -> true
 
 let cancel f =
   f.live <- false;
-  f.dirty <- 0;
   f.drivers <- []

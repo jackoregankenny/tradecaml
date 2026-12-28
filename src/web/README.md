@@ -191,6 +191,40 @@ Call `Slice_view.changed` after you add trades. [Try it](https://jackoregankenny
 read [the demo](../../demo/slice.ml), or see [every function](slice_view.mli) and
 [how to add the trades, and tell whether it is just luck](../slice/README.md).
 
+## Profit over time
+
+How much did you make, and how bad did it get along the way? Give the view a box with
+a width and a height. Name the parts if you want to see where the money came from.
+
+```ocaml
+let mount ~theme ~parent =
+  let curve = Tradecaml.Profit.Curve.create ~parts:4 in
+  let names = [| "At the trade"; "First 5 seconds"; "Holding"; "Fees" |] in
+  let view = Profit_view.create ~theme ~names ~parent curve in
+  curve, view
+```
+
+Record the running totals in the curve and call `Profit_view.changed view` after each
+batch. The line shows the high and low in each pixel, so even a brief plunge shows up.
+Rows sit equally far apart. The clock still counts nights and weekends.
+
+Drag across the line. The figures and bars now cover just that stretch, starting at
+its first row. The shading shows how far you were below a high. The dots mark the
+worst fall. “Back in” counts from that high until you reached it again. A smaller
+fall may have taken longer to make up.
+
+| To do this | Do this |
+|---|---|
+| Change the stretch | Drag either edge, or the middle to move it |
+| Go back to measuring everything in view | Click or press Escape |
+| Inspect a row | Point at it, or use Left and Right. Hold Shift to select |
+| Zoom | Scroll, pinch, or press + and − |
+| Move through time | Scroll sideways, or press Home or End to jump |
+
+The view follows new rows until you move back. A selection stays on the rows you picked.
+[Try it](https://jackoregankenny.github.io/tradecaml/profit.html), read
+[the demo](../../demo/profit.ml), or see [every function](profit_view.mli).
+
 ## A map of past orders
 
 Time runs left to right and price runs up. Every point is an order you could have placed

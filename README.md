@@ -52,6 +52,9 @@ your project.
   Press Cmd-K, type a few letters, press Enter.
 - **Tiny line charts**, called [`Spark`](src/web/README.md#a-tiny-line-chart). Small enough
   for a table cell.
+- **A profit curve you can question**, called
+  [`Profit_view`](src/web/README.md#profit-over-time). Drag across any stretch to see its
+  worst fall, how long it took to get back, and where the money went.
 - **Linked charts that show where a strategy loses money**, called
   [`Slice_view`](src/web/README.md#linked-charts-of-your-trades). Pick some trades in one
   chart, and the others follow.
@@ -80,6 +83,8 @@ your project.
   order placed on Nasdaq in a day, in every stock.
 - **A report card for your trades**, called [`micro`](src/micro/README.md). What the price
   did after each one, who was pushing the market, and the day’s average price.
+- **A record of your profit**, called [`profit`](src/profit/README.md). It splits what you
+  made into good prices, what happened just after, holding on and fees.
 - **A check on your luck**, called [`slice`](src/slice/README.md). Find the trades that lose
   money, then see how often luck alone would look as bad.
 - **Indicators**, called [`ta`](src/ta/README.md). Moving averages, RSI, MACD, Bollinger
