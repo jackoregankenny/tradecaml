@@ -1,0 +1,8 @@
+(executable
+ (name screen)
+ (modes js)
+ (libraries tradecaml tradecaml-web))
+
+(alias
+ (name default)
+ (deps index.html screen.bc.js))
