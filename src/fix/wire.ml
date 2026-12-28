@@ -2,6 +2,7 @@
 
 open Pure
 module Grow = Colstore.Grow
+module Civil = Cal.Civil
 
 (* A message being written: the first [pos] bytes. *)
 type writer = { mutable bytes : bytes; mutable pos : int }
@@ -24,8 +25,11 @@ external size : bytes -> int @@ stateless = "%bytes_length"
 external length : string -> int @@ stateless = "%string_length"
 external at : string -> int -> char @@ stateless = "%string_safe_get"
 external code : char -> int @@ stateless = "%identity"
+external of_code : int -> char @@ stateless = "%identity"
 external allocate : int -> bytes @@ stateless = "caml_create_bytes"
 external freeze : bytes -> string @@ stateless = "%bytes_to_string"
+external four : bytes -> int -> int32 @@ stateless = "%caml_bytes_get32"
+external of_int32 : int32 -> int @@ stateless = "%int32_to_int"
 external unsafe_blit : bytes -> int -> bytes -> int -> int -> unit @@ stateless
   = "caml_blit_bytes" [@@noalloc]
 
@@ -37,12 +41,21 @@ let copy b i n log =
   freeze dst
 
 (* Where the field is in [fields], from [i] on, or -1. *)
-let rec find (m : message @ local) k i =
-  if i >= m.stop then -1 else if m.fields.(i) = k then i else find m k (i+3)
+let find (m : message @ local) k i =
+  let fields = m.fields and stop = m.stop and i = ref i in
+  while !i < stop && fields.(!i) <> k do i := !i + 3 done;
+  if !i < stop then !i else -1
 
 (* Whether the bytes at [i] are the first [n] of [s]. *)
-let rec matches b i s n =
-  n = 0 || (get b (i+n-1) = at s (n-1) && matches b i s (n-1))
+let matches b i s n =
+  let j = ref 0 in
+  while !j < n && get b (i + !j) = at s !j do incr j done;
+  !j = n
+
+(* Whether [s] is at [i], and before [limit]. Few fields get past its first
+   character. *)
+let[@inline] starts b i limit s =
+  i + length s <= limit && get b i = at s 0 && matches b i s (length s)
 
 let check_text s =
   if length s = 0 then invalid_arg "Fix: empty value";
@@ -57,17 +70,6 @@ let check_tag = function
 
 let check_places n = if n < 0 || n > 18 then invalid_arg "Fix: places must be from 0 to 18"
 
-(* {1 Dates} Days are since 1970. *)
-
-let month_days y = function
-  | 2 -> if y mod 4 = 0 && (y mod 100 <> 0 || y mod 400 = 0) then 29 else 28
-  | 4 | 6 | 9 | 11 -> 30
-  | _ -> 31
-
-let january year =
-  let y = year - 1 in
-  365 * y + y / 4 - y / 100 + y / 400 - 719162
-
 (* {1 Writing} *)
 
 (* The blit is inside both: [pos] <= [size w.bytes] <= [size bytes]. *)
@@ -76,19 +78,27 @@ let[@zero_alloc assume] [@inline never] grow (w : writer @ local) need =
   unsafe_blit w.bytes 0 bytes 0 w.pos;
   w.bytes <- bytes
 
-let reserve (w : writer @ local) n = if w.pos + n > size w.bytes then grow w (w.pos+n)
-let add (w : writer @ local) c = reserve w 1; put w.bytes w.pos c; w.pos <- w.pos + 1
+let[@inline] reserve (w : writer @ local) n = if w.pos + n > size w.bytes then grow w (w.pos+n)
+let[@inline] add (w : writer @ local) c = reserve w 1; put w.bytes w.pos c; w.pos <- w.pos + 1
 let separator (w @ local) = add w '\001'
 let text (w @ local) s =
   reserve w (length s);
   for i = 0 to length s - 1 do put w.bytes (w.pos+i) (at s i) done;
   w.pos <- w.pos + length s
 
-(* At least [width] digits, without the sign. [n] stays negative on the way
-   down, because [-min_int] doesn't fit. *)
-let rec digits (w @ local) n width =
-  if width > 1 || n <= -10 || n >= 10 then digits w (n/10) (width-1);
-  add w (at "0123456789" (abs (n mod 10)))
+(* At least [width] digits, without the sign. A negative [n] stays so until each
+   digit is alone, because [-min_int] doesn't fit. *)
+let digits (w : writer @ local) n width =
+  let count = ref 1 and rest = ref (n/10) in
+  while !rest <> 0 do incr count; rest := !rest/10 done;
+  let count = Int.max !count width in
+  reserve w count;
+  rest := n;
+  for i = w.pos + count - 1 downto w.pos do
+    put w.bytes i (of_code (48 + abs (!rest mod 10)));
+    rest := !rest/10
+  done;
+  w.pos <- w.pos + count
 
 let number (w @ local) n = if n < 0 then add w '-'; digits w n 1
 let tag (w @ local) n = digits w n 1; add w '='
@@ -101,20 +111,25 @@ let timestamp (w @ local) k ns =
   let ms = floor ns 1_000_000 in
   let day = floor ms 86_400_000 in
   let t = ms - day * 86_400_000 in
-  (* Within a year of the right one. *)
-  let y = 1970 + floor (4 * day) 1461 in
-  let y = if january y > day then y-1 else if january (y+1) <= day then y+1 else y in
-  let m = ref 1 and d = ref (day - january y + 1) in
-  while !d > month_days y !m do d := !d - month_days y !m; incr m done;
-  tag w k; digits w y 4; digits w !m 2; digits w !d 2;
+  let #(year, month, date) = Civil.civil day in
+  tag w k; digits w year 4; digits w month 2; digits w date 2;
   add w '-'; digits w (t/3600000) 2; add w ':'; digits w (t/60000 mod 60) 2;
   add w ':'; digits w (t/1000 mod 60) 2; add w '.'; digits w (t mod 1000) 3; separator w
 
 (* {1 Reading} *)
 
+(* The sum of the bytes, modulo 256. Takes four at a time, in two lanes of 16 bits
+   so that they can't carry into each other. *)
 let checksum b start stop =
-  let sum = ref 0 in
-  for i = start to stop-1 do sum := !sum + code (get b i) done;
+  let lanes = 0x00FF00FF in
+  let sum = ref 0 and i = ref start in
+  while !i + 4 <= stop do
+    let x = of_int32 (four b !i) in
+    sum := (!sum + (x land lanes) + ((x lsr 8) land lanes)) land lanes;
+    i := !i + 4
+  done;
+  sum := !sum + !sum lsr 16;
+  while !i < stop do sum := !sum + code (get b !i); incr i done;
   !sum land 255
 
 (* The number these digits make, or -1 if they aren't all digits, there are none
@@ -123,9 +138,10 @@ let unsigned b start stop =
   let n = ref 0 in
   for i = start to stop-1 do
     let d = code (get b i) - 48 in
-    n := if d < 0 || d > 9 || !n < 0 || !n > (max_int-d)/10 then -1 else 10 * !n + d
+    (* Past max_int it turns negative, and stays so. *)
+    n := if d < 0 || d > 9 || !n < 0 || !n > max_int/10 then -1 else 10 * !n + d
   done;
-  if stop = start then -1 else !n
+  if stop = start || !n < 0 then -1 else !n
 
 (* The data field that follows this length, or 0. Every pair of FIX 5.0 SP2,
    which has those of the versions before it. *)
@@ -145,21 +161,17 @@ let data_after = function
 let longest = 1_000_000
 
 (* The place of one message in a buffer. It starts at [start], and the fields
-   before [pos] have been read. When the next one hasn't all arrived, [equals] and
-   [scanned] are how far we looked for its [=] and its end, so as not to look
-   there again. *)
-type cursor = {
-  m : message; mutable start : int; mutable pos : int;
-  mutable equals : int; mutable scanned : int;
-}
+   before [pos] have been read. When the next one hasn't all arrived, [scanned] is
+   how far we looked for its end, so as not to look there again. *)
+type cursor = { m : message; mutable start : int; mutable pos : int; mutable scanned : int }
 
 let cursor buf =
   { m = { buf; fields = Grow.ints 96; first = 0; stop = 0; kind = ""; seq = 0;
           sent = 0; again = false };
-    start = 0; pos = 0; equals = 0; scanned = 0 }
+    start = 0; pos = 0; scanned = 0 }
 
 let restart c off =
-  c.start <- off; c.pos <- off; c.equals <- off; c.scanned <- off; c.m.stop <- 0
+  c.start <- off; c.pos <- off; c.scanned <- off; c.m.stop <- 0
 
 (* Whether the next field, if its tag is [k], is data whose length we have just
    read. *)
@@ -181,12 +193,13 @@ let data_stop m start =
 let[@zero_alloc] read_field c limit =
   let m = c.m and p = c.pos in
   let b = m.buf and i = m.stop in
-  let eq = ref (Int.max p c.equals) in
-  while !eq < limit && get b !eq <> '=' && get b !eq <> '\001' do incr eq done;
-  c.equals <- !eq;
-  if !eq = limit then false else
-  let k = if get b !eq = '=' then Int.max 0 (unsigned b p !eq) else 0 in
-  let start = if k = 0 then p else !eq+1 in
+  let tag = ref 0 and at = ref p in
+  while !at < limit && get b !at >= '0' && get b !at <= '9' && !tag < max_int/10 do
+    tag := 10 * !tag + code (get b !at) - 48; incr at
+  done;
+  if !at = limit then false else
+  let k = if get b !at = '=' then !tag else 0 in
+  let start = if k = 0 then p else !at+1 in
   let data = k > 0 && is_data m k in
   let stop = ref (if data then data_stop m start else -1) in
   let measured = !stop >= 0 in
@@ -223,8 +236,8 @@ let sound c p =
 
 (* Whether a checksum of more than three digits, or without its separator, starts
    at [p]. What follows may be the next message. *)
-let overlong b p limit =
-  p+7 <= limit && matches b p "10=" 3 &&
+let[@inline] overlong b p limit =
+  starts b p (limit-4) "10=" &&
   get b (p+3) <> '\001' && get b (p+4) <> '\001' && get b (p+5) <> '\001' &&
   get b (p+6) <> '\001'
 
@@ -233,7 +246,7 @@ let overlong b p limit =
    when that is wrong it must not swallow the message after. *)
 let[@zero_alloc] rec frame c limit =
   let p = c.pos and b = c.m.buf in
-  if p > c.start && p+5 <= limit && matches b p "8=FIX" 5 then skip c p
+  if p > c.start && starts b p limit "8=FIX" then skip c p
   else if overlong b p limit then skip c (if get b (p+6) = '8' then p+6 else p+7)
   else if not (read_field c limit) then
     if limit - c.start >= longest then skip c limit else More
