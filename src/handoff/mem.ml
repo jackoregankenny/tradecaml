@@ -4,8 +4,10 @@ module Shared = struct
   let create n = Atomic.make n
   let alone n = Atomic.make_contended n
   let[@inline] get t = Atomic.get t
-  let[@inline] set t n = Atomic.set t n
-  let[@inline] exchange t n = Atomic.exchange t n
+
+  (* Saying [int] here is what lets the compiler use one instruction on x86. *)
+  let[@inline] set t (n : int) = Atomic.set t n
+  let[@inline] exchange t (n : int) = Atomic.exchange t n
 end
 
 module Words = struct

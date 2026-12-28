@@ -81,3 +81,25 @@ clashes behaves the same on real hardware as it does there, by OCaml's
 put in on purpose, which are listed there. Longer runs go through both on two real cores.
 
 That covers small cases, not every case. Nor does it cover the compiler.
+
+## Measurements
+
+`scripts/bench.sh bench_handoff` on an Apple M4 Pro on mains power, middle of three runs.
+The [benchmark](../../bench/bench_handoff.ml) does the same jobs with a `Mutex`, around a
+`Queue` or an array with a list of what changed.
+
+| | `handoff` | `Mutex` |
+|---|---:|---:|
+| `Ring`, rows of 4 fields, both sides flat out | 33 million/s | 5.8 million/s |
+| One row across, half of there and back, median | 83 ns | 3.6 µs |
+| The same, 99.9th percentile | 0.15 µs | 24 µs |
+| `Latest`, publish one of 10,000 keys, read 120 times a second | 11 ns | 14 ns |
+| `Latest`, publish while the reader never stops | 20 ns | 31 ns |
+| `Latest`, read one key that changed | 25 ns | 260 ns |
+
+Neither side allocates. The lock publishes faster in one case, a single key with a reader
+that never stops: 24 ns against 57. It does so by hardly letting the reader in, which gets
+a fiftieth of the updates.
+
+Pushing rows in batches would be two to three times faster again. It isn't offered,
+because a row somebody forgot to send off would sit there unseen.

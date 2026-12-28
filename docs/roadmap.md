@@ -737,7 +737,9 @@ Ranked by how much the rest of the suite gains.
 3. **`ring`: handoff between threads.** A single-producer single-consumer
    ring buffer and a seqlock snapshot cell, for feed handler → strategy →
    UI. This is where OxCaml's modes (portable, contended) earn their keep,
-   and it is a standard interview topic.
+   and it is a standard interview topic. Done, as
+   [`handoff`](../src/handoff/README.md). Instead of the seqlock it has a table that
+   says which keys changed, where the reader never has to try again.
 4. **`oe`: order entry.** The order state machine (new, partially filled,
    pending cancel, rejected…) as a checked core, plus a FIX 4.4 session and
    Nasdaq OUCH. Paired with `sim`, a strategy runs unchanged live or
