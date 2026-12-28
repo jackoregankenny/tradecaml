@@ -6,7 +6,9 @@ module View = Profit_view
 let parent = Jsx.get Jsx.document "body"
 let export name f = Jsx.set Jsx.global name (Jsx.fn0 f)
 let curve = Curve.create ~parts:2
-let view = View.create ~parent ~names:[| "Trades"; "Holding" |] curve
+let broken = ref false
+let format v = if !broken then failwith "format" else Text.number ~decimals:0 v
+let view = View.create ~parent ~format ~names:[| "Trades"; "Holding" |] curve
 let updates = ref 0
 let report () =
   Jsx.set Jsx.global "firstRow" (Jsx.int (View.first view));
@@ -37,12 +39,13 @@ let () =
   export "earlier" (fun () -> View.show view ~from:2. ~until:5.);
   export "clear" (fun () -> View.clear view);
   export "all" (fun () -> View.show_all view);
+  export "toggleFormat" (fun () -> broken := not !broken);
   export "light" (fun () -> View.set_theme view Theme.light);
   export "destroy" (fun () -> View.destroy view);
   export "dense" (fun () ->
       let curve = Curve.create ~parts:1 and row = [| -10. |] in
       let view = View.create ~parent curve in
-      let record () = Curve.record curve ~time:50. row in
+      let record () = Curve.record curve ~time:50.25 row in
       for _ = 1 to 100 do record () done;
       View.changed view;
       export "dropOne" (fun () ->
@@ -51,6 +54,6 @@ let () =
             record ()
           done;
           View.changed view;
-          View.show view ~from:50. ~until:50.;
+          View.show view ~from:50.25 ~until:50.25;
           assert (View.first view = 0 && View.last view = 999_999));
       export "destroyDense" (fun () -> View.destroy view))

@@ -153,6 +153,12 @@ let choose_unit ~span ~px_per_sec ~min_px =
 
 let pad2 = Text.pad2
 
+(* The time of day, [sod] seconds after midnight. *)
+let clock ~seconds sod =
+  pad2 (sod / 3600) ^ ":" ^ pad2 (sod / 60 mod 60) ^ (if seconds then ":" ^ pad2 (sod mod 60) else "")
+
+let clock_for unit_ sod = clock ~seconds:(match unit_ with Seconds s -> s < 60. | _ -> false) sod
+
 let label_for ~unit_ t =
   let dd = days_of_time t in
   let sod = int_of_float (t -. time_of_days dd) in
@@ -160,14 +166,7 @@ let label_for ~unit_ t =
   if sod = 0 && d = 1 && m = 1 then { t; label = string_of_int y; weight = 3 }
   else if sod = 0 && d = 1 then { t; label = get month_names (m - 1); weight = 2 }
   else if sod = 0 then { t; label = string_of_int d; weight = 1 }
-  else
-    let hh = sod / 3600 and mm = sod / 60 mod 60 and ss = sod mod 60 in
-    let label =
-      match unit_ with
-      | Seconds s when s < 60. -> pad2 hh ^ ":" ^ pad2 mm ^ ":" ^ pad2 ss
-      | _ -> pad2 hh ^ ":" ^ pad2 mm
-    in
-    { t; label; weight = 0 }
+  else { t; label = clock_for unit_ sod; weight = 0 }
 
 (* Every tick of [unit_] in [x0, x1], in time order. *)
 let ticks_of_unit ~unit_ ~x0 ~x1 =
@@ -228,12 +227,7 @@ let label_at ~unit_ ~weight t =
   | 3 -> string_of_int y
   | 2 -> get month_names (m - 1)
   | 1 -> string_of_int d
-  | _ ->
-      let sod = int_of_float (t -. time_of_days dd) in
-      let hh = sod / 3600 and mm = sod / 60 mod 60 and ss = sod mod 60 in
-      (match unit_ with
-      | Seconds s when s < 60. -> pad2 hh ^ ":" ^ pad2 mm ^ ":" ^ pad2 ss
-      | _ -> pad2 hh ^ ":" ^ pad2 mm)
+  | _ -> clock_for unit_ (int_of_float (t -. time_of_days dd))
 
 let bars ~i0 ~i1 ~time ~index_at ~px_per_bar ~min_px =
   if i0 < 0 then invalid_arg "Ticks.bars: negative index";
@@ -283,6 +277,4 @@ let format_time ~with_time t =
     wd ^ " " ^ string_of_int d ^ " " ^ get month_names (m - 1) ^ " '" ^ pad2 (((y mod 100) + 100) mod 100)
   in
   if not with_time then date
-  else
-    let sod = int_of_float (t -. time_of_days dd) in
-    date ^ "  " ^ pad2 (sod / 3600) ^ ":" ^ pad2 (sod / 60 mod 60)
+  else date ^ "  " ^ clock ~seconds:false (int_of_float (t -. time_of_days dd))

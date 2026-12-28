@@ -179,6 +179,24 @@ if (process.argv[2]) {
     root.key("End"); root.key("+"); frame(11); rows(4, 10);
     root.key("Home"); frame(12); rows(0, 6);
     root.key("-"); frame(13); rows(0, 10);
+    // The keyboard's place goes when its row leaves the view, so a new
+    // selection never starts on a row nobody can see.
+    root.key("End"); earlier(); root.key("ArrowRight", {shiftKey:true}); frame(13); rows(2, 3);
+    assert.match(status.textContent, /^Row 4\. .*00:00:03\. .*Selected .*00:00:02 to .*00:00:03\. Profit -3\. Worst fall -3$/);
+    root.key("Escape"); frame(13);
+    assert.match(status.textContent, /^Row 4\. .*Nothing selected$/);
+    // Shift with a jump keeps the end that stays put.
+    root.key("End", {shiftKey:true}); frame(13); rows(3, 10);
+    root.key("Escape"); all(); frame(13); rows(0, 10);
+    // A formatter that fails leaves the figures whole, and one frame mends the rest.
+    const before = facts().concat(parts());
+    selectRows(); toggleFormat(); assert.throws(() => frame(13));
+    assert.deepEqual(facts().concat(parts()), before);
+    toggleFormat(); base.ctx.reset(); root.fire("pointermove", point(0.5)); frame(13);
+    assert.deepEqual(facts(), ["+2", "-3", "2s", "2s"]);
+    assert.deepEqual(parts(), ["+6", "-4"]);
+    assert(base.ctx.texts().includes("-3"));
+    clear(); frame(13); rows(0, 10);
     // Compare each stretch with a direct walk from its first row. No
     // earlier high counts, even when the stretch begins during a fall.
     const values = [0, 10, 5, 2, 7, 12, 6, 9, 11, 13, 16];
@@ -218,6 +236,10 @@ if (process.argv[2]) {
     root.fire("pointermove", point(0.75, 2));
     root.fire("pointerup", point(0.75, 2)); root.fire("pointerup", point(0.25));
     frame(22); rows(8, 12);
+    all(); root.key("End"); root.key("+"); frame(22); rows(6, 16);
+    for (let i = 0; i < 6; i++) append();
+    root.key("ArrowRight"); frame(22); rows(18, 28);
+    assert.match(status.textContent, /^Row 20\./);
     const bg = base.ctx.calls[0].at(-1);
     base.ctx.reset(); light(); frame(23);
     assert.notEqual(base.ctx.calls[0].at(-1), bg);
@@ -234,6 +256,8 @@ if (process.argv[2]) {
     const ys = curve.map(p => p[1]);
     assert(Math.max(...ys) - Math.min(...ys) > 400, "one-row drop lost");
     assert(curve.some(([x,y]) => Math.abs(x - 403) < 3 && y > 840));
+    tiny.fire("pointermove", {clientX:100, clientY:180}); frame(25);
+    assert.match(tiny.children[1].ctx.texts().join(" "), /00:00:50\.250/);
     tiny.clientWidth = tiny.clientHeight = 1; tiny.resize(); frame(26);
     assert(!next);
     base.ctx.reset(); root.resize(); destroy(); destroyDense(); frame(27);

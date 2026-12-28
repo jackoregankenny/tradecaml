@@ -20,6 +20,8 @@ type t = {
   footer : Jsx.t;
   bars : bar array;
   status : Jsx.t;
+  mutable said : string;
+  mutable selection : string;
   mutable paint : Paint.t;
   mutable weight : float;
   mutable lo : int;
@@ -84,7 +86,7 @@ let create surface theme curve format names =
   attr status "role" "status";
   styles status ["position", "absolute"; "width", "1px"; "height", "1px"; "overflow", "hidden"; "clipPath", "inset(50%)"];
   { surface; ctx = C.get (Surface.layer surface 0); overlay = C.get (Surface.layer surface 1);
-    cache = C.measure_cache (); curve; format; header; title = titles.(0); facts; footer; bars; status;
+    cache = C.measure_cache (); curve; format; header; title = titles.(0); facts; footer; bars; status; said = ""; selection = "";
     paint = Paint.make theme 1.; weight = theme.line_width; lo = 0; hi = Curve.length curve - 1;
     low = 0.; high = 0.; highs = [||]; points = Float.Array.create 0 }
 
@@ -137,36 +139,45 @@ let duration seconds =
   else if seconds > 0. && seconds < 1. then Text.fixed 0 (seconds *. 1000.) ^ " ms"
   else Text.fixed 0 seconds ^ "s"
 
-let summary t (theme : Theme.t) ~first ~last (fall : Curve.fall) =
-  let elapsed a b = duration (time t b -. time t a) in
-  let spell = Curve.longest_below t.curve ~first ~last in
-  let made = value t last -. value t first and drop = Float_u.to_float fall.#drop in
-  let back = if drop = 0. then "—" else if fall.#back < 0 then "Not back yet" else elapsed fall.#peak fall.#back in
-  let write el s = content el s; attr el "title" s in
-  write t.facts.(0) (signed t made);
-  write t.facts.(1) (t.format (-.drop));
-  write t.facts.(2) back;
-  write t.facts.(3) (elapsed spell.#from spell.#until);
-  let colour v = Theme.css (if v > 0. then theme.up else if v < 0. then theme.down else theme.text_strong) in
-  Jsx.style t.facts.(0) "color" (colour made);
-  let part part i = Float_u.to_float (Curve.part t.curve ~part i) in
-  let delta k = part k last -. part k first in
-  let limit = ref 0. in
-  for k = 0 to Array.length t.bars - 1 do limit := Float.max !limit (Float.abs (delta k)) done;
-  Array.iteri (fun k bar ->
-      let v = delta k in
-      let length = if !limit > 0. then v /. !limit *. 50. else 0. in
-      let percent x = Text.fixed 3 x ^ "%" in
-      styles bar.strip ["width", percent (Float.abs length); "left", percent (50. +. Float.min 0. length);
-                        "background", colour v];
-      write bar.amount (signed t v)) t.bars
-
 let calendar time = Float.abs time <= 86400e9
 let timestamp time =
   if not (calendar time) then Text.number ~decimals:0 time ^ "s"
   else
-    let seconds = int_of_float (Float.rem (Float.floor time) 60.) in
-    Ticks.format_time ~with_time:true time ^ ":" ^ Text.pad2 ((seconds + 60) mod 60)
+    let ms = Float.round (time *. 1000.) in
+    let second = Float.floor (ms /. 1000.) in
+    let part = int_of_float (ms -. second *. 1000.) in
+    Ticks.format_time ~with_time:true second ^ ":" ^ Text.pad2 ((int_of_float (Float.rem second 60.) + 60) mod 60)
+    ^ (if part = 0 then "" else "." ^ Text.zero_pad 3 part)
+
+(* Every string comes first. If [format] raises, the old figures stay whole. *)
+let summary t (theme : Theme.t) ~first ~last ~selected (fall : Curve.fall) =
+  let elapsed a b = duration (time t b -. time t a) in
+  let spell = Curve.longest_below t.curve ~first ~last in
+  let made = value t last -. value t first and drop = Float_u.to_float fall.#drop in
+  let back = if drop = 0. then "—" else if fall.#back < 0 then "Not back yet" else elapsed fall.#peak fall.#back in
+  let part part i = Float_u.to_float (Curve.part t.curve ~part i) in
+  let deltas = Array.mapi (fun k _ -> part k last -. part k first) t.bars in
+  let facts = [| signed t made; t.format (-.drop); back; elapsed spell.#from spell.#until |] in
+  let amounts = Array.map (signed t) deltas in
+  let write el s = content el s; attr el "title" s in
+  Array.iter2 write t.facts facts;
+  content t.title (if selected then "Selected profit" else "Profit in view");
+  attr t.header "aria-label" (if selected then "Selection" else "In view");
+  t.selection <-
+    (if selected then
+       String.concat "" ["Selected "; timestamp (time t first); " to "; timestamp (time t last);
+                         ". Profit "; facts.(0); ". Worst fall "; facts.(1)]
+     else "Nothing selected");
+  let colour v = Theme.css (if v > 0. then theme.up else if v < 0. then theme.down else theme.text_strong) in
+  Jsx.style t.facts.(0) "color" (colour made);
+  let limit = Array.fold_left (fun m v -> Float.max m (Float.abs v)) 0. deltas in
+  Array.iteri (fun k bar ->
+      let v = deltas.(k) in
+      let length = if limit > 0. then v /. limit *. 50. else 0. in
+      let percent x = Text.fixed 3 x ^ "%" in
+      styles bar.strip ["width", percent (Float.abs length); "left", percent (50. +. Float.min 0. length);
+                        "background", colour v];
+      write bar.amount amounts.(k)) t.bars
 
 let axes t =
   let c = t.ctx and p = t.paint and d = dpr t in
@@ -229,8 +240,9 @@ let series t ~first ~last =
   let columns = Int.min (rows t) (int_of_float (span t)) in
   if Array.length t.highs < columns then begin
     let capacity = int_of_float (span t) in
+    let points = Float.Array.create (8 * capacity) in
     t.highs <- Array.make capacity 0.;
-    t.points <- Float.Array.create (8 * capacity)
+    t.points <- points
   end;
   let start k =
     if k = columns then t.hi + 1
@@ -340,8 +352,6 @@ let draw t theme ~first ~last ~selected =
   let c = t.ctx in
   C.fill_style c t.paint.bg; C.fill_rect c 0. 0. (width t) (height t);
   Jsx.set t.footer "hidden" (Jsx.bool (first < 0 || Array.length t.bars = 0));
-  content t.title (if selected then "Selected profit" else "Profit in view");
-  attr t.header "aria-label" (if selected then "Selection" else "In view");
   if first < 0 then begin
     Array.iter (fun el -> content el "—") t.facts;
     C.text_align c t.paint.center;
@@ -350,7 +360,7 @@ let draw t theme ~first ~last ~selected =
     C.fill_text c "No rows yet" (width t *. 0.5) ((height t +. head t *. dpr t) *. 0.5)
   end else begin
     let fall = Curve.worst_fall t.curve ~first ~last in
-    summary t theme ~first ~last fall;
+    summary t theme ~first ~last ~selected fall;
     if bottom t > top t then begin
       let range = Curve.range t.curve ~first:t.lo ~last:t.hi in
       let low = Float_u.to_float range.#low and high = Float_u.to_float range.#high in
@@ -366,8 +376,8 @@ let draw t theme ~first ~last ~selected =
 let inspect t ~first ~last ~cursor ~keyboard ~dragging =
   let c = t.overlay and p = t.paint and d = dpr t in
   C.clear c (width t) (height t);
-  if cursor < t.lo || cursor > t.hi || bottom t <= top t then content t.status ""
-  else begin
+  let row = ref "" in
+  if cursor >= t.lo && cursor <= t.hi && bottom t > top t then begin
     let at = x t cursor and v = value t cursor in
     C.line_width c 1.; C.stroke_style c p.crosshair;
     C.begin_path c; C.vline c at (top t) (bottom t); C.stroke c;
@@ -377,7 +387,8 @@ let inspect t ~first ~last ~cursor ~keyboard ~dragging =
       let high = Float_u.to_float (Curve.range t.curve ~first:start ~last:cursor).#high in
       let lines = [timestamp (time t cursor); "Profit  " ^ t.format v;
                    if high = v then "At the high" else t.format (high -. v) ^ " below the high"] in
-      content t.status (if keyboard then String.concat ". " lines else "");
+      if keyboard then
+        row := String.concat ". " (("Row " ^ Text.group (string_of_int (cursor + 1))) :: lines) ^ ". ";
       C.font c p.fonts.(Paint.f_axis_bold);
       let measure = C.measure t.cache c ~font:Paint.f_axis_bold in
       let w = List.fold_left (fun w s -> Float.max w (measure s)) 0. lines +. 22. *. d in
@@ -391,4 +402,6 @@ let inspect t ~first ~last ~cursor ~keyboard ~dragging =
       C.text_baseline c p.middle; C.text_align c p.left; C.fill_style c p.label_text;
       List.iteri (fun k s -> C.fill_text c s (pos +. 11. *. d) (top +. (16. +. 17. *. float k) *. d)) lines
     end
-  end
+  end;
+  let words = !row ^ t.selection in
+  if not dragging && not (String.equal words t.said) then (t.said <- words; content t.status words)

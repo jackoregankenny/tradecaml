@@ -96,8 +96,11 @@ let[@zero_alloc] trade t ~time ~stock ~lots ~price ~fee =
   check_time t time;
   let mid = Float.Array.get t.mids stock in
   if Float.is_nan mid then invalid_arg "Ledger.trade: this stock has no price yet";
+  (* Grow first, as it can run out of memory. An oldest trade about to leave makes room. *)
+  if t.queued = Array.length t.stock
+     && (t.queued = 0 || Float.Array.get t.times t.head +. t.clock.after >= time)
+  then grow t;
   advance t time;
-  if t.queued = Array.length t.stock then grow t;
   let i = (t.head + t.queued) land (Array.length t.stock - 1) in
   Float.Array.set t.times i time;
   Float.Array.set t.lots i lots;

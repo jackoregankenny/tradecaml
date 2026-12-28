@@ -7,14 +7,18 @@
 
     - {b Edge}: how much better than the market price you traded. Buy at 99 when the
       price is 100 and you are 1 up at once. Pay 101 and you are 1 down.
-    - {b After}: what the price did in the first few seconds after each trade. If it
-      often moves against you here, the people you trade with know something you
-      don't.
-    - {b Holding}: what the price did after that, on whatever you still held.
+    - {b After}: what the price did in the first few seconds after each trade, on the lots
+      you traded. If it often moves against you here, the people you trade with may know
+      something you don't.
+    - {b Holding}: every other price move, on what you held.
     - {b Fees}: what you paid, as a negative number.
 
-    Traders call the first three spread capture, markout (or adverse selection) and
-    inventory profit.
+    Each trade is followed on its own, even one that closes a position. Hold five lots, sell
+    eight, and see the price rise by 2 at once: that is 16 lost in [After] on the eight,
+    and 10 made in [Holding] on the five.
+
+    Traders call the first three spread capture, adverse selection and inventory profit.
+    [Edge] and [After] together are a trade's markout.
 
     {[
       (* One stock, counted in cents. The first 10 seconds count as "after". *)
@@ -43,8 +47,9 @@ type part = Edge | After | Holding | Fees
 
 val create : after:float -> worth:float array -> t
 (** One stock for each entry of [worth], which is the money one lot makes when the price
-    goes up by 1. A price move belongs to [After] up to and including [after] seconds from
-    the trade. O(stocks).
+    goes up by 1. A move counts as [After] if the new price comes at most [after] seconds
+    after the trade. The first price later than that counts as [Holding] in full, however
+    long the gap was, so a jump overnight is [Holding]. O(stocks).
     @raise Invalid_argument for no stocks, an [after] that is negative or not
     finite, or a [worth] that isn't above zero and at most 1e100. *)
 
