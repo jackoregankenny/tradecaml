@@ -252,7 +252,8 @@ let synthetic_history () =
     feed.history ~symbol ~interval ~before:infinity ~count:1000 (fun b -> page := b);
     !page
   in
-  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> ());
+  let live = Feed.{ trade_with_side = (fun ~side:_ ~time:_ ~price:_ ~volume:_ -> assert false);
+                    trade = (fun ~time:_ ~price:_ ~volume:_ -> ());
                     bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
   let cancel = feed.subscribe ~symbol ~interval:Interval.Day live in
   let check interval =
@@ -282,7 +283,8 @@ let cancelled_trade () =
   let every _ f = callback := f; ignore in
   let feed = Feed.synthetic ~minutes:2 ~now:2_200_000_000. ~defer:(fun f -> f ()) ~every Feed.samples in
   let interval = Interval.Minutes 1 and symbol = "DAP" in
-  let live = Feed.{ trade = (fun ~time:_ ~price:_ ~volume:_ -> incr calls);
+  let live = Feed.{ trade_with_side = (fun ~side:_ ~time:_ ~price:_ ~volume:_ -> assert false);
+                    trade = (fun ~time:_ ~price:_ ~volume:_ -> incr calls);
                     bar = (fun ~time:_ ~open_:_ ~high:_ ~low:_ ~close:_ ~volume:_ -> ()) } in
   let volume () =
     let v = ref 0. in
@@ -330,11 +332,15 @@ let first_trade () =
     subscribe = (fun ~symbol:_ ~interval:_ live -> callback := Some live; ignore)
   } in
   let model = Model.create_data (Model.Bars (Bars.create ())) in
-  let session = Feed.session feed model in
+  let tape = Md.Trades.create () in
+  let on_trade ~side ~time ~price ~volume = Md.Trades.append tape ~time ~price ~size:volume ~side in
+  let session = Feed.session ~on_trade feed model in
   Feed.load session ~symbol:"X" ~interval:(Minutes 1);
   let live = Option.get !callback in
   live.trade ~time:61. ~price:7. ~volume:2.;
-  live.trade ~time:119. ~price:9. ~volume:1.;
+  live.trade_with_side ~side:Sell ~time:119. ~price:9. ~volume:1.;
+  live.trade ~time:0. ~price:8. ~volume:999.;
+  assert (Md.Trades.length tape = 2 && Md.Trades.side tape 0 = Unknown && Md.Trades.side tape 1 = Sell);
   let b = Model.bars model in
   assert (Bars.length b = 1 && Bars.time b 0 = 60. && Bars.open_ b 0 = 7. && Bars.close b 0 = 9. && Bars.volume b 0 = 3.)
 

@@ -13,6 +13,8 @@
 type symbol = { name : string; description : string }
 
 type live = {
+  trade_with_side : side:Md.Trades.side -> time:float -> price:float -> volume:float -> unit;
+      (** Like [trade], with the side that crossed the spread. *)
   trade : time:float -> price:float -> volume:float -> unit;
       (** A trade: folded into the forming bar, or opening the next. *)
   bar : time:float -> open_:float -> high:float -> low:float -> close:float -> volume:float -> unit;
@@ -68,8 +70,11 @@ type event =
 
 type session
 
-val session : ?page:int -> t -> Model.t -> session
-(** [page] (default 2000) bars per request. *)
+val session : ?page:int ->
+  ?on_trade:(side:Md.Trades.side -> time:float -> price:float -> volume:float -> unit) ->
+  t -> Model.t -> session
+(** [page] (default 2000) bars per request. [on_trade] sees each accepted trade
+    before it changes the bar. [trade] supplies Unknown. Whole bars never call it. *)
 
 val load : session -> symbol:string -> interval:Interval.t -> unit
 (** Switch to a symbol and interval: request its latest page, which then

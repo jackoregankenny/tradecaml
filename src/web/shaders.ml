@@ -223,7 +223,7 @@ struct H {
   rows : f32,
   lg : f32,  // 1: the view's y is log price
   slots : f32,
-  _pad : f32,
+  peak : f32,
   stops : array<vec4f, 6>,
 };
 @group(0) @binding(0) var<uniform> h : H;
@@ -258,6 +258,6 @@ fn ramp(v : f32) -> vec4f {
   if (r < 0.0 || r >= h.rows) { discard; }
   let v = textureLoad(tex, vec2i(i32(r), i32(slot)), 0).r;
   if (v <= 0.0) { discard; }
-  return premul(ramp(v));
+  return premul(ramp(exp2((round(v * 255.0) - h.peak) / 8.0)));
 }
 |}
