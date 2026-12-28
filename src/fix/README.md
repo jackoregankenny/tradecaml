@@ -1,12 +1,18 @@
-[← all libraries](../../README.md#libraries)
+[← everything in tradecaml](../../README.md#libraries)
 
-# `fix` · `tradecaml.fix`
+# `fix`: talk to a broker and catch up after a disconnect
 
-One FIX session, so that both sides get every message, once and in order, however
-often the connection drops. FIX 4.2, FIX 4.4, and FIXT 1.1 for FIX 5.0. It frames
-and checks what arrives, numbers what you send, finds what went missing, keeps the
-connection alive and carries on after a crash. You write the fields your broker
-wants. From [the tests](../../test/fix/test_session.ml):
+FIX is a way to send orders and get reports from a broker. This library checks and
+numbers messages, keeps one connection alive and asks for missing messages in order.
+You supply the broker’s fields, the secure connection (TLS), a clock, two files and
+the loop that waits for work.
+
+To use it, [install tradecaml](../../docs/building.md#install) and add `tradecaml.fix` to
+`libraries` in your `dune` file. It only runs outside the browser.
+
+From [the socket tests](../../test/fix/test_session.ml), an order to buy 100 shares of
+AAPL at up to 101.25 and one step of the loop. Call `step` when there’s data to read
+and by `Session.tick_at`. `now` counts nanoseconds since 1970.
 
 ```ocaml
 open Fix
@@ -30,94 +36,95 @@ let step s socket ~sent ~expected ~readable ~now f =
   if Session.state s = Over then (Unix.close socket; Session.disconnected s)
 ```
 
-Then `Session.send s ~now "D" order` queues an order, and `f` gets each message
-that is for you. TLS, the clock, the two files and the event loop are yours, so it
-fits whichever you use.
+`Session.send s ~now "D" order` queues the order. `f` gets each message meant for you.
 
-## Reading and writing
+| Name | What it does |
+|---|---|
+| [`Session`](session.mli) | Logs on, sends and receives messages, tracks missing numbers and restores a saved session |
+| [`Message`](message.mli) | Reads fields by tag, the number FIX gives each field |
+| [`Writer`](writer.mli) | Writes the fields your broker expects |
 
-A [message](message.mli) is read where it arrived, and only lent to `f`: the
-compiler won't let you keep it. A field that is missing or can't be read raises, and
-the session turns the message down for you, with the reason and the tag. So read what
-you need first, then act on it.
+## Read the fields before acting
 
-Prices are whole numbers all the way. `Message.scaled m 44 ~places:2` reads
-`101.25` as `10125`, and never rounds.
+The message borrows the bytes that arrived. The compiler won’t let you keep it after
+`f` returns. Reading a missing or invalid field raises `Message.Invalid`. If you let that
+leave `f`, the session rejects the message with the reason and tag, unless the message is
+itself a rejection. Any other exception comes back to you.
 
-## Orders
+Keep prices as whole numbers. `Message.scaled m 44 ~places:2` reads `101.25` as `10125`
+and never rounds.
 
-[An example](../../examples/fix_orders.ml), to copy and adapt, sends what
-[`working`](../working/README.md) decides, and tells it what comes back.
-[Another](../../examples/fix_example.ml) goes through it step by step. It covers what is
-easy to get wrong:
+## Follow an order through changes
 
-- Every change has a ClOrdID of its own, and names the last one that wasn't refused.
-- A broker can refuse a second change before it answers the first.
-- An order the other side missed isn't sent again. By then its price may be wrong, so
-  it asks what became of it, and sends nothing until it knows.
-- If a change never got there, the order it was to change is still working.
-- An order can trade before the broker accepts it, and a status can count trades you have
-  yet to hear of.
-- The same fill can come twice. If one is cancelled, it stops for a person to look.
+[Copy this example](../../examples/fix_orders.ml) to send orders from
+[`working`](../working/README.md) and pass replies back. [See each step](../../examples/fix_example.ml).
+These are the rules the example follows.
 
-[A test](../../test/fix/test_orders.ml) runs it against an exchange that fills, refuses,
-delays, repeats and disconnects at random. Nothing takes the position past its limit, and
-both sides agree in the end.
+- Give every change its own client order id (`ClOrdID`). Refer to the last one the
+  broker didn’t refuse. A broker can refuse a second change before answering the first.
+- Your `resend` function decides what to send again. The example skips missed orders
+  because the price may now be wrong. It asks what happened and sends nothing until
+  it knows. If a change never arrived, the previous order is still active.
+- A fill (a trade on your order) can arrive before acceptance. A status report can
+  include fills you haven’t heard about. The same fill can arrive twice. If a fill is
+  cancelled, the example stops for a person to check.
 
-## After a crash
+## Recover after a crash
 
-Keep two things: the bytes you sent, and `expected`, the number of the next message
-from the other side. The order in `step` matters. Deal with the messages, `save` your
-answers, store `expected`, then `flush`. Stop anywhere in between and no
-message is lost, but the last ones may come again, marked `Message.again`. So keep the
-`ExecID` of each fill with your position, and count each once. An answer that wasn't
-saved was never sent. So work out what to send from where you stand, as `working` does,
-not from the message that comes in.
+**Keep this order or you can lose messages or replies.**
 
-`Unix.write` writes everything or raises. If yours may stop short, go on until nothing
-is `unsaved` before you store `expected`.
+1. Receive the messages and store what they changed.
+2. `save` the outgoing bytes to the first file. The example uses `Unix.write`, which
+   writes everything or raises. For a writer that can stop short, repeat until `unsaved`
+   is zero.
+3. Store `expected`, the next incoming message number, in the second file.
+4. If the machine could lose power, `fsync` both files. Then `flush` to the connection.
 
-`restore` takes both, and returns how much of the file to keep, as the last write may
-have been cut short. When both sides start again from 1, start both files again too.
+**Protect the first file. It contains the `Logon` password.** Keep both files together.
+On restart, call `restore` with both before doing anything else. Cut the first file to
+the length it returns in case the last write stopped halfway. When both sides restart
+at 1, start a new pair of files too. Keep the old pair until `Ready`.
 
-That covers your program stopping. If the machine may lose power, `fsync` both files
-before you `flush`. The first has your `Logon` in it, password and all, so look after
-it.
+`Message.again` means the sender may have sent this before, perhaps under another number.
+It can’t tell you if you already acted.
+Store each fill’s `ExecID` with your position (how much you hold) and count it once.
+An unsaved reply never went out. Decide what to send from your saved position and orders.
 
-## How it works
+## Limits
 
-Incoming bytes are split at the separators, not by the length a message claims, so a
-damaged one can't swallow the next. The length and checksum are checked once the end is
-found. Only a data field is taken at its length. It may contain anything, even another
-message, so after damage to one the session trusts nothing more on that connection. It
-hangs up, and asks for the message on the next.
+It supports FIX 4.2, FIX 4.4 and FIXT 1.1 for FIX 5.0. It leaves out
+`NextExpectedMsgSeqNum` (789) and restarting at 1 while logged on.
+**It hasn’t been used with a real broker.**
 
-What you sent is one growing buffer, which is also the file. An array says where each
-number starts. To send a message again is to copy its fields under a new header. All of
-it stays in memory until both sides start again from 1, usually once a day.
+Everything you send stays in memory until both sides restart at 1, usually daily.
+To send again it finds the saved fields by number and gives them a fresh header.
 
-[The rules](../../test/fix/rules.md) are listed case by case, under the numbers of FIX's
-own test cases. Two things are left out: `NextExpectedMsgSeqNum` (789), and starting
-again from 1 while logged on.
+The reader finds separators before checking message length and checksum, a number that
+helps detect damage. A bad length can’t swallow the next message. One exception is a
+data field, which can contain anything, even a whole message. The reader has to trust
+its length. If that message is damaged it disconnects and asks again on the next connection.
 
 ## How it's tested
 
-There is a test for each rule, for all three versions, from both ends. They were written
-from the rules, without looking at this code, against a plain second implementation.
-Random runs then compare everything the two would send, damage messages, cut connections
-mid-message, and restart from files that were cut short. The code above runs over real
-sockets, crashes included.
+[Each rule](../../test/fix/rules.md) has tests for all three versions at both ends.
+A second version written independently from the rules provides the expected replies.
+Random runs compare every outgoing message, damage messages, disconnect halfway through
+and restart from short files. The example above runs over real sockets, crashes included.
 
-`scripts/check-quickfix.sh` connects it to
-[QuickFIX/Go](https://github.com/quickfixgo/quickfix), an engine it shares nothing with.
-In 42 runs they trade a thousand orders and reports, lose the connection mid-message,
-restart from a file, skip orders that shouldn't be sent again, start from 1, go quiet, and
-send each other wrong names and numbers. Both sides check every message.
+[The order test](../../test/fix/test_orders.ml) trades with a simulated exchange that
+randomly fills, refuses, delays, repeats and disconnects. Both sides must agree at the
+end and the position must stay within its limit throughout.
 
-## Measurements
+`scripts/check-quickfix.sh` connects to [QuickFIX/Go](https://github.com/quickfixgo/quickfix).
+In 42 runs they exchange a thousand orders and reports, disconnect mid-message, restart
+from a file, skip outdated orders, start from 1, go quiet and send wrong names and
+numbers. Both sides check every message.
 
-`scripts/bench.sh bench_fix` on an Apple M4 Pro on mains power. The
-[benchmark](../../bench/bench_fix.ml) sends and receives a million of each.
+## Speed
+
+Run `scripts/bench.sh bench_fix`. On an Apple M4 Pro on mains power, the
+[test](../../bench/bench_fix.ml) sent and received a million of each. Times are
+microseconds per message. The last column counts new memory for small objects.
 
 | Operation | Time | Minor words |
 |---|---:|---:|
