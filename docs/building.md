@@ -4,10 +4,22 @@
 
 <a id="install"></a>
 
-You need a Mac or Linux, [Git](https://git-scm.com) and [opam](https://opam.ocaml.org/doc/Install.html) 2.6,
-OCaml’s package manager. On a Mac, `brew install opam` gets it.
+You need a Mac or Linux.
 
-**1. Get tradecaml and install it.** This takes about half an hour the first time, nearly
+**1. Get what the compiler needs.** opam is OCaml’s package manager. The others help build
+the compiler. On a Mac with [Homebrew](https://brew.sh):
+
+```sh
+brew install opam autoconf automake pkgconf
+```
+
+On Ubuntu or Debian, run this, then [install opam](https://opam.ocaml.org/doc/Install.html) 2.6:
+
+```sh
+sudo apt install build-essential git autoconf pkg-config bubblewrap unzip
+```
+
+**2. Get tradecaml and install it.** This takes about half an hour the first time, nearly
 all of it building the OxCaml compiler.
 
 ```sh
@@ -20,14 +32,14 @@ The [script](../scripts/install.sh) is short, so you can read it first. The comp
 `.oxcaml` inside this folder, apart from any other OCaml you have. If you don’t need the pieces
 for the browser, use `scripts/install.sh native`.
 
-**2. Point your terminal at the new compiler.** Do this in each new terminal, from the
+**3. Point your terminal at the new compiler.** Do this in each new terminal, from the
 `tradecaml` folder. After that you can go to any folder.
 
 ```sh
 eval "$(opam env --switch=./.oxcaml --set-switch)"
 ```
 
-**3. Make something.** Start with one of these.
+**4. Make something.** Start with one of these.
 
 - [Build your first trading screen](guides/first-screen.md): a live price, a ladder, and
   buttons to buy and sell.

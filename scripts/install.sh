@@ -7,8 +7,18 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-if ! command -v opam >/dev/null; then
-  echo "You need opam first, OCaml's package manager: https://opam.ocaml.org/doc/Install.html" >&2
+# Look for what the compiler needs now, before the slow part.
+need="opam git make autoconf pkg-config"
+[ "$(uname)" != Darwin ] || need="$need automake"
+missing=
+for tool in $need; do
+  command -v "$tool" >/dev/null || missing="$missing $tool"
+done
+if [ -n "$missing" ]; then
+  echo "Install these first:$missing" >&2
+  echo "  On a Mac:            brew install opam autoconf automake pkgconf" >&2
+  echo "  On Ubuntu or Debian: sudo apt install build-essential git autoconf pkg-config" >&2
+  echo "  opam on Linux:       https://opam.ocaml.org/doc/Install.html" >&2
   exit 1
 fi
 [ -f "${OPAMROOT:-$HOME/.opam}/config" ] || opam init --bare --no-setup --yes
