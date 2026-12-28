@@ -1,0 +1,77 @@
+# Follows the install page on a clean machine, then builds the starter from
+# the first guide in a folder of its own.
+name: install
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/install.sh
+      - scripts/fetch-source.sh
+      - scripts/build.sh
+      - scripts/env.sh
+      - dune-project
+      - "*.opam"
+      - starter/**
+      - .github/workflows/install.yml
+
+concurrency:
+  group: install-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+          - os: macos-15-intel
+          # GitHub's own Ubuntu has hundreds of tools added. This one has none.
+          - os: ubuntu-24.04
+            container: ubuntu:24.04
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 150
+    steps:
+      - name: Get what the compiler needs (Mac)
+        if: runner.os == 'macOS'
+        run: brew install opam autoconf automake pkgconf
+
+      # A container has no sandbox for opam to use, so turn that off.
+      - name: Get what the compiler needs (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          apt-get update
+          apt-get install -y build-essential git curl autoconf pkg-config rsync bubblewrap unzip
+          curl -fsSL --retry 3 https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux -o "$RUNNER_TEMP/opam"
+          echo "b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d  $RUNNER_TEMP/opam" | sha256sum -c -
+          install "$RUNNER_TEMP/opam" /usr/local/bin/opam
+          opam init --bare --no-setup --yes --disable-sandboxing
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: actions/checkout@v6
+
+      - name: Install tradecaml
+        run: scripts/install.sh
+
+      - name: Build the starter somewhere else
+        run: |
+          eval "$(opam env --switch=./.oxcaml --set-switch)"
+          cp -R starter "$RUNNER_TEMP/my-screen"
+          cd "$RUNNER_TEMP/my-screen"
+          dune build
+          test -s _build/default/screen.bc.js
+
+      - name: Run the strategy test from the second guide
+        run: |
+          scripts/build.sh examples/honest_test.exe
+          _build/default/examples/honest_test.exe | diff examples/honest_test.expected -

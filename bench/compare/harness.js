@@ -1,4 +1,4 @@
-// Lines: the same five scripted phases as demo/main.ml against uPlot or
+// Lines: the same five scripted phases as demo/speed.ml against uPlot or
 // TradingView Lightweight Charts (runner and report in run.js). uPlot
 // renders synchronously inside the step, Lightweight Charts on its own
 // animation frame, so for LWC the frame interval is the honest metric.
@@ -67,7 +67,7 @@ if (lib === 'uplot') {
 }
 const loadMs = performance.now() - t0;
 
-// ---- Phases (mirror demo/main.ml) ----
+// ---- Phases (mirror demo/speed.ml) ----
 const pan = f => { const [a, b] = A.span(); const d = (b - a) * f; A.view(a + d, b + d); };
 const zoom = f => { const [a, b] = A.span(); const c = a + (b - a) * 0.6; A.view(c + (a - c) * f, c + (b - c) * f); };
 // The OCaml bench pans 2.4% of the plot width in CSS px, applied as device px.

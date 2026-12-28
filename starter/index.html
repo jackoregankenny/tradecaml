@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ALP · My first trading screen</title>
+<style>
+:root { color-scheme:dark; --bg:#080b10; --surface:#0c0f15; --line:#222936; --ink:#d8dfeb; --dim:#99a5b8 }
+* { box-sizing:border-box }
+body { margin:0; padding:0 12px 12px; background:var(--bg); color:var(--ink);
+       font:13px system-ui; font-variant-numeric:tabular-nums }
+header, h2, .buttons { display:flex; align-items:center; justify-content:space-between; gap:8px }
+header { min-height:52px; flex-wrap:wrap; padding:8px 0 }
+h1, h2 { margin:0; font-size:15px; font-weight:600 }
+h2 { height:34px; padding:0 10px; font-size:12px }
+small { color:var(--dim); font-size:12px; font-weight:400 }
+main { display:grid; gap:8px; min-height:calc(100dvh - 64px);
+       grid-template:"price orders" minmax(280px, 1fr) "result orders" 440px / minmax(0, 1fr) 340px }
+section { display:grid; grid-template-rows:auto minmax(0, 1fr); min-width:0; overflow:hidden;
+          background:var(--surface); border:1px solid var(--line); border-radius:6px }
+.price { grid-area:price }
+.orders { grid-area:orders; grid-template-rows:auto minmax(0, 1fr) auto auto }
+.result { grid-area:result }
+.buttons { padding:10px 10px 0 }
+button { flex:1; min-height:44px; background:var(--bg); border:1px solid var(--line);
+         border-radius:5px; font:inherit; font-weight:600; cursor:pointer }
+button:hover, button:focus-visible { border-color:currentColor }
+button:active { background:var(--line) }
+#buy { color:#2ebd85 }
+#sell { color:#f0616d }
+@media (max-width:800px) {
+  body { padding:0 8px 8px }
+  main { grid-template:"price" 260px "orders" 400px "result" 460px / minmax(0, 1fr) }
+}
+</style>
+<script defer src="screen.bc.js"></script>
+</head>
+<body>
+<header>
+  <h1>ALP <small>/ Prices in cents</small></h1>
+  <small>All prices and trades are made up.</small>
+</header>
+<main>
+  <section class="price">
+    <h2>Middle price <output id="mid"></output></h2>
+    <div id="chart"></div>
+  </section>
+  <section class="orders">
+    <h2>Waiting to trade <small>Shares at each price</small></h2>
+    <div id="ladder"></div>
+    <div class="buttons">
+      <button id="buy">Buy</button>
+      <button id="sell">Sell</button>
+    </div>
+    <h2>One share per click <span>Position <output id="position">0</output></span></h2>
+  </section>
+  <section class="result">
+    <h2>Your profit in cents <small>Drag to measure a stretch</small></h2>
+    <div id="profit"></div>
+  </section>
+</main>
+</body>
+</html>

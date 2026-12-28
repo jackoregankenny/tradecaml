@@ -27,8 +27,8 @@ jobs:
         with:
           node-version: 24
 
-      - name: Check the links in the docs
-        run: python3 scripts/check-links.py
+      - name: Check the links and guides in the docs
+        run: python3 scripts/check-links.py && python3 scripts/check-guides.py
 
       - name: Install opam and system dependencies
         run: |

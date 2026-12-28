@@ -11,6 +11,7 @@
 
 <p align="center">
   <b>Building blocks for trading software.</b><br>
+  The pieces I use in my own trading tools, now open for you to use too.<br>
   Fast charts, live tables, order books, backtests and broker connections. Take one piece, or all of them.
 </p>
 
@@ -22,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://jackoregankenny.github.io/tradecaml/terminal.html"><b>See it live</b></a> ·
+  <a href="https://jackoregankenny.github.io/tradecaml/"><b>Try the demos</b></a> ·
   <a href="#libraries"><b>What’s inside</b></a> ·
   <a href="#get-started"><b>Get started</b></a> ·
   <a href="#how-fast-is-it">How fast is it?</a>
@@ -30,7 +31,7 @@
 
 ---
 
-The screen above is [one file of code](demo/terminal.ml). It runs in your browser,
+The screen above is [about 200 lines of code](demo/terminal.ml). It runs in your browser,
 with a made-up market behind it. [Try it](https://jackoregankenny.github.io/tradecaml/terminal.html).
 
 <a id="libraries"></a><a id="the-kit"></a>
@@ -72,8 +73,8 @@ your project.
   inside your limit.
 - **A broker connection**, called [`fix`](src/fix/README.md). It speaks FIX, the language
   most brokers use, and catches up by itself when the line drops.
-- **A backtester that can’t cheat**, called [`blind`](src/blind/README.md). Test a
-  strategy on a past day. Code that peeks at the future won’t compile.
+- **A backtester that catches you cheating**, called [`blind`](src/blind/README.md). Test a
+  strategy on a past day. Reading ahead in an array of prices won’t compile.
 - **A time machine for orders**, called [`hindsight`](src/hindsight/README.md). Place any
   order in a past day and see if, and when, it would have traded.
 
@@ -88,8 +89,8 @@ your project.
 - **A record of your profit**, called [`profit`](src/profit/README.md). It splits what you
   made into good prices, what happened just after, holding on and fees.
 - **A check that your strategy still works**, called [`still`](src/still/README.md).
-  Compare live days with the backtest as often as you like. At most 1 in 20 gives a
-  false alarm, ever.
+  Compare live days with the backtest as often as you like. Looking more often doesn’t
+  add [false alarms](src/still/README.md#good-to-know).
 - **A check on your luck**, called [`slice`](src/slice/README.md). Find the trades that lose
   money, then see how often luck alone would look as bad.
 - **Indicators**, called [`ta`](src/ta/README.md). Moving averages, RSI, MACD, Bollinger
@@ -120,10 +121,26 @@ uses.
 ## Get started
 
 tradecaml is written in [OxCaml](https://oxcaml.org), a version of OCaml made by Jane
-Street. You need its compiler, which takes about half an hour to build the first time.
-[Set it up here](docs/building.md).
+Street. This gets everything, compiler included, and takes about half an hour the first
+time. It’s for a Mac with [Homebrew](https://brew.sh). [On Linux](docs/building.md#install), only
+the first line is different.
 
-Then name the piece you want in your `dune` file:
+```sh
+brew install opam autoconf automake pkgconf
+git clone https://github.com/jackoregankenny/tradecaml.git
+cd tradecaml
+scripts/install.sh
+eval "$(opam env --switch=./.oxcaml --set-switch)"
+```
+
+Then pick a guide.
+
+- **[Build your first trading screen](docs/guides/first-screen.md).** A live price, a ladder
+  and your profit, with buttons to buy and sell. It’s 74 lines, one step at a time.
+- **[Test a strategy without fooling yourself](docs/guides/honest-test.md).** Run a rule on
+  past days. Then find out if it was good or just lucky.
+
+To use a piece in your own project, name it in your `dune` file:
 
 ```lisp
 (executable
@@ -132,7 +149,7 @@ Then name the piece you want in your `dune` file:
  (libraries tradecaml tradecaml-web))
 ```
 
-And use it. This is a chart with 5,000 made-up bars, an average line and a live price:
+This is a chart with 5,000 made-up bars, an average line and a live price:
 
 ```ocaml
 open Tradecaml
@@ -171,7 +188,7 @@ that ten seconds after it traded, the price had moved its way. Red means it hadn
 
 [Try it](https://jackoregankenny.github.io/tradecaml/hindsight.html), and point at any order
 to follow its life. The answers come from [`hindsight`](src/hindsight/README.md). On a real
-Nasdaq day we checked 120,000 random orders one message at a time, and
+Nasdaq day I checked 120,000 random orders one message at a time, and
 [every answer matched](src/hindsight/README.md#on-real-orders).
 
 ## Where does it lose money?
@@ -186,7 +203,7 @@ Nasdaq day we checked 120,000 random orders one message at a time, and
 </p>
 
 Each chart shows the same 60,000 made-up trades in a different way. Drag across one, and the
-others follow at once. Here we picked the trades made when few orders were waiting on our
+others follow at once. Here I picked the trades made when few orders were waiting on our
 side, and they lose money whatever the time of day.
 
 Look for long enough and you will always find something that seems to lose. So the page also
@@ -197,10 +214,10 @@ the results”. That gives every trade another one’s result. See what you can 
 It is made with [`Slice_view`](src/web/README.md#linked-charts-of-your-trades) and
 [`slice`](src/slice/README.md).
 
-## Backtests that can’t cheat
+## A backtester that catches you cheating
 
 It is easy to write a test that looks at tomorrow’s price by mistake. It makes a bad
-strategy look brilliant, and nothing crashes. With [`blind`](src/blind/README.md), it
+strategy look brilliant, and nothing crashes. With [`blind`](src/blind/README.md), this
 doesn’t compile:
 
 ```ocaml
@@ -230,8 +247,8 @@ Error: This value is "immutable"
 </p>
 
 Luck is the other way to fool yourself, and no compiler can catch it. In the picture, 80
-trading rules run each morning and we keep the best one. By the afternoon it is worth about
-nothing. We also tried [540 rules](examples/sweep.ml) on six real stocks. The best one made
+trading rules run each morning and only the best one is kept. By the afternoon it is worth about
+nothing. I also tried [540 rules](examples/sweep.ml) on six real stocks. The best one made
 money in all six that morning, and in only one that afternoon.
 
 [Try to cheat](https://jackoregankenny.github.io/tradecaml/blind.html). There is also
@@ -249,14 +266,14 @@ Against TradingView’s Lightweight Charts, on the same page with the same milli
 | Memory | 148–166 MB | 0.9–2.3 GB |
 
 With 10,000 candles or fewer, both are perfectly smooth.
-[How we measured, and the full table](docs/performance.md#against-lightweight-charts-candles).
+[How I measured it, and the full table](docs/performance.md#against-lightweight-charts-candles).
 
 And some of the parts:
 
 | | Time | To check it, run |
 |---|---|---|
-| One order through the matching engine, with 100,000 already waiting | 58 ns | `scripts/bench.sh lob_bench` |
-| One Nasdaq message, keeping the books of all 8,906 stocks | 63 ns | `scripts/bench.sh itch_bench` |
+| One order through the matching engine, with about 169,000 already waiting | 58 ns | `scripts/bench.sh lob_bench 4000000` |
+| One Nasdaq message, keeping the books of all 8,906 stocks | 63 ns | `scripts/fetch-data.sh itch-head`, then `scripts/bench.sh itch_bench` |
 | Passing a number from one core to another | 83 ns | `scripts/bench.sh bench_handoff` |
 | Checking and reading a message from a broker | 0.75 µs | `scripts/bench.sh bench_fix` |
 | Trying 540 strategies on 1.35 million market events, on 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
@@ -267,16 +284,16 @@ A nanosecond (ns) is a billionth of a second. All of this was measured on an M4 
 
 <table>
   <tr>
-    <td width="50%"><a href="docs/chart-types.md#footprint"><img src="docs/img/footprint.png" alt="Footprint chart"></a><br><b>Footprint.</b> Bid × ask per price, delta shading, POC and diagonal imbalances.</td>
-    <td width="50%"><a href="docs/chart-types.md#liquidity-heatmap"><img src="docs/img/heatmap.png" alt="Liquidity heatmap"></a><br><b>Liquidity heatmap.</b> Order-book depth over time, with walls, prints and the live book.</td>
+    <td width="50%"><a href="docs/chart-types.md#footprint"><img src="docs/img/footprint.png" alt="Footprint chart"></a><br><b>Footprint.</b> How much was bought and sold at each price, inside each bar.</td>
+    <td width="50%"><a href="docs/chart-types.md#liquidity-heatmap"><img src="docs/img/heatmap.png" alt="Liquidity heatmap"></a><br><b>Liquidity heatmap.</b> How much was waiting at each price as the day went on. Brighter is more.</td>
   </tr>
   <tr>
-    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/tpo.png" alt="TPO"></a><br><b>TPO.</b> Time at price per session, coloured early to late.</td>
-    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/svp.png" alt="Session volume profile"></a><br><b>Session volume profile.</b> Value area and POC per day.</td>
+    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/tpo.png" alt="TPO"></a><br><b>TPO.</b> When the price was at each level in a day, coloured from early to late.</td>
+    <td><a href="docs/chart-types.md#session-volume-profile-and-tpo"><img src="docs/img/svp.png" alt="Session volume profile"></a><br><b>Session volume profile.</b> How much traded at each price, each day.</td>
   </tr>
   <tr>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi</b> (compatibility). Yang and yin thickness from shoulders and waists.</td>
-    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko</b> (compatibility). Bricks that form live from the tick stream.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/kagi.png" alt="Kagi"></a><br><b>Kagi.</b> A line that turns only when the price has moved far enough.</td>
+    <td><a href="docs/chart-types.md#renko-line-break-kagi-point--figure"><img src="docs/img/renko.png" alt="Renko"></a><br><b>Renko.</b> A new brick each time the price moves by a set amount.</td>
   </tr>
 </table>
 
@@ -286,28 +303,29 @@ A nanosecond (ns) is a billionth of a second. All of this was measured on an M4 
 
 It looks like OCaml, and the compiler checks more for you.
 
-- **It can tell when code looks at something it shouldn’t.** That is how `blind` stops a
-  test from peeking.
+- **It can tell when code looks at something it shouldn’t.** That is how `blind` catches a
+  test peeking.
 - **It can promise that code makes no garbage.** Most programs stop now and then to clean up
-  memory. Over 220 of our functions are checked to make none, so they don’t cause those
-  pauses.
-- **It stops two cores changing the same thing at once.** That mistake is hard to find in a
-  running program. Here it’s an error before you can run it.
+  memory. Over 220 functions here are checked to make none, except when a list runs out of
+  room and has to grow.
+- **It can stop two cores changing the same thing at once.** That mistake is hard to find in
+  a running program. With `cores` and `handoff`, it’s an error before you can run it.
 - **It runs in both places.** The same code makes a fast program on your machine and a page
   in the browser.
 
 ## Can I trust it?
 
 Most pieces are tested against a second version, written to be simple instead of fast.
-Thousands of random steps go through both, and every answer must match. We also test against
-real data and other people’s software: `blind` agrees with a separate replay on
-[1.18 million real trades](src/blind/README.md#how-its-tested), and `fix` trades with
-[QuickFIX](src/fix/README.md#how-its-tested), a well-known FIX engine.
+Thousands of random steps go through both, and every answer must match. They are also tested
+against real data and other people’s software. `blind` agrees with a second simulator on
+[1.18 million pretend trades](src/blind/README.md#how-its-tested) over a real Nasdaq day, and `fix`
+trades with [QuickFIX](src/fix/README.md#how-its-tested), a well-known FIX engine.
 
 It is still young. Names and functions may change. It isn’t on opam, OCaml’s package site,
 so you install it from here. There are no ready-made exchange connections: you write a small
-adapter, and [here are two to copy](test/md/binance_spot.ml). `fix` has never been connected
-to a real broker. [Everything we know is missing](docs/known-gaps.md).
+adapter, and there are two to copy, for [Binance](test/md/binance_spot.ml) and
+[OKX](test/md/okx_books.ml). `fix` has never been connected to a real broker.
+[Everything I know is missing](docs/known-gaps.md).
 
 ## More to read
 
@@ -317,7 +335,7 @@ to a real broker. [Everything we know is missing](docs/known-gaps.md).
 [What’s next](docs/roadmap.md) · [Help out](CONTRIBUTING.md)
 
 The demos use made-up market data. [The gallery](https://jackoregankenny.github.io/tradecaml/gallery.html) also
-shows live Bitcoin prices, trades and orders from Binance. We have no connection to TradingView, Binance or
+shows live Bitcoin prices, trades and orders from Binance. tradecaml has no connection to TradingView, Binance or
 Jane Street.
 
 Free to use under the [MIT licence](LICENSE). The copy of [`ppx_css`](.oxcaml/vendor/ppx_css)

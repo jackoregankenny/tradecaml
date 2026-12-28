@@ -30,6 +30,15 @@
  (enabled_if (= %{profile} release))
  (deps (alias runtest)))
 
+(alias
+ (name runtest)
+ (deps (alias starter)))
+
+(rule
+ (alias starter)
+ (deps recording.cjs ../../starter/index.html ../../starter/screen.bc.js)
+ (action (run node recording.cjs dark starter)))
+
 (rule
  (alias js)
  (deps recording.cjs ../../demo/terminal.bc.js)

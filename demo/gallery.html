@@ -3,94 +3,97 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tradecaml gallery</title>
+<title>Gallery · tradecaml</title>
+<meta name="description" content="Indicators, footprints and heatmaps, on live Bitcoin prices.">
+<meta property="og:title" content="What can the charts show?">
+<meta property="og:description" content="Indicators, footprints and heatmaps, on live Bitcoin prices.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
 <style>
-  :root { --bg:#0b0e14; --panel:#10141c; --fg:#cdd3de; --strong:#eef1f6; --muted:#7c869a; --border:rgba(255,255,255,.07); --accent:#7c83ff; }
-  :root[data-theme="light"] { --bg:#f6f7f9; --panel:#fff; --fg:#2a3140; --strong:#0f1420; --muted:#6b7385; --border:rgba(15,23,42,.09); --accent:#4f55e0; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.55 -apple-system, BlinkMacSystemFont, Inter, "Segoe UI", Roboto, sans-serif; }
-  main { max-width:1180px; margin:0 auto; padding:40px 24px 80px; }
-  header h1 { margin:0 0 6px; font-size:28px; letter-spacing:-.01em; color:var(--strong); }
-  header p { margin:0; color:var(--muted); max-width:760px; }
-  header a { color:var(--accent); }
-  section { margin-top:36px; background:var(--panel); border:1px solid var(--border); border-radius:12px; overflow:hidden; }
-  .head { padding:18px 20px 14px; display:grid; grid-template-columns:1fr; gap:4px; }
-  .lib { font:600 11px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); }
-  h2 { margin:2px 0 0; font-size:18px; color:var(--strong); }
-  .head p { margin:4px 0 0; max-width:860px; }
-  .chart { height:420px; position:relative; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
-  .stat { padding:10px 20px; color:var(--muted); font:12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; min-height:38px; }
-  pre { margin:10px 0 0; padding:12px 14px; background:var(--bg); border:1px solid var(--border); border-radius:8px; overflow:auto; font:12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color:var(--fg); }
-  .card { padding:18px 20px 20px; }
-  table { border-collapse:collapse; margin-top:10px; font:12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
-  td { padding:3px 18px 3px 0; } td:first-child { color:var(--muted); }
-  @media (max-width:640px) { main { padding:24px 16px 60px; } .chart { height:340px; } }
+body { max-width:1180px }
+#offline { margin-top:14px; padding:10px 14px; border:1px solid var(--line); border-radius:6px; background:var(--selected) }
+section { margin-top:34px }
+h2 { margin:0 0 3px; font-size:19px; letter-spacing:-.01em }
+section > p { max-width:780px; color:var(--dim); font-size:14px }
+section > p b { color:var(--ink) }
+.chart { position:relative; height:420px; margin:12px 0 7px; background:var(--surface);
+         border:1px solid var(--line); border-radius:6px; overflow:hidden }
+section > .hint { min-height:19px; font-size:12px }
+pre { margin:12px 0 0; padding:12px 14px; overflow:auto; background:var(--surface); border:1px solid var(--line);
+      border-radius:6px; font:12px/1.5 ui-monospace,Menlo,monospace }
+@media (max-width:740px) { .chart { height:340px } }
 </style>
 </head>
 <body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Gallery</b><span>Live Bitcoin prices from Binance</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/docs/chart-types.md">All 21 kinds</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#a-chart">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/gallery.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
 <main>
-  <header>
-    <h1>tradecaml gallery</h1>
-    <p>The BTC/USDT charts use live Binance data. The separate worked example uses made-up data. On the live charts you get history paged in as you scroll left, live trades over a websocket. The libraries don't know where the data comes from; this page plugs in a small feed adapter. Drag to pan, wheel to zoom, drag the axes to scale. The stat lines read the engine as it runs. <a href="index.html">Full demo →</a></p>
-  </header>
+  <h1>What can the charts show?</h1>
+  <p class="intro">These are moving right now. Drag to move, scroll to zoom, and drag the prices to stretch them.</p>
+  <p id="offline" hidden>The live prices from Binance have stopped. Reload the page to try again. The made-up examples still work.</p>
 
   <section>
-    <div class="head"><span class="lib">colstore · downsample · engine</span><h2>Candles at any zoom</h2>
-      <p>Bars live in chunked columns, so history arriving on the left costs only the new bars. Only bars in view are drawn. Zoomed out, bars merge into groups of 2, 4, 8 and so on, cached per level with min/max pyramids, so a million bars pan as cheaply as a hundred.</p></div>
-    <div class="chart" id="candles"></div><div class="stat" id="candles-stat"></div>
+    <h2>Candles, as far back as you like</h2>
+    <p>Each candle is a minute: where the price opened and closed, and how high and low it went. Scroll left and older ones load. Zoom out and neighbours join up, so it stays quick.</p>
+    <div class="chart" id="candles"></div><p class="hint" id="candles-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">ta</span><h2>Studies from a few cores</h2>
-      <p>Most indicators are variations of a few kernels: rolling windows, exponential and Wilder smoothing, rolling extremes, true range, running sums. Each is incremental and allocation-free. The built-ins run on them, and a study of your own is a few kernel calls. The ATR below is built this way:</p>
-<pre>Indicator.Custom { name = "ATR 14"; outputs = [| ("ATR", Line) |]; hidden = 1; ...
-  compute = (fun b ~outs ~hidden ~from ~n ->
-    Kernel.true_range ~high ~low ~close ~dst:hidden.(0) ~from ~n;
-    Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p:14 ~from ~n) }</pre></div>
-    <div class="chart" id="studies"></div><div class="stat" id="studies-stat"></div>
+    <h2>Indicators, and your own</h2>
+    <p>Averages, bands and the other usual ones come with the library. The bottom one isn’t from there. It’s ATR, how far the price moves in a typical candle, and these few lines are all of it:</p>
+<pre>let atr p =
+  Indicator.Custom
+    { name = "ATR " ^ string_of_int p; outputs = [| ("ATR", Indicator.Line) |]; hidden = 1;
+      overlay = false; range = None; levels = [||]; warmup = p;
+      compute =
+        (fun b ~outs ~hidden ~from ~n ->
+          Kernel.true_range ~high:(Bars.unsafe_high b) ~low:(Bars.unsafe_low b)
+            ~close:(Bars.unsafe_close b) ~dst:hidden.(0) ~from ~n;
+          Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n) }</pre>
+    <div class="chart" id="studies"></div><p class="hint" id="studies-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">engine · Track</span><h2>Your own data on the chart</h2>
-      <p>Tracks take points with times, not bar numbers, and place each inside the bar whose interval holds it. Here every live trade is a dot coloured by which side crossed the spread, and the pane below is the running buy minus sell volume. The same API takes fills, inventory or P&amp;L.</p></div>
-    <div class="chart" id="tracks"></div><div class="stat" id="tracks-stat"></div>
+    <h2>Your own numbers on top</h2>
+    <p>Give the chart anything with a time and a value: your trades, your position, your profit. Here each dot is a live trade, coloured by whether the buyer or the seller was in a hurry. The line below adds up buying minus selling.</p>
+    <div class="chart" id="tracks"></div><p class="hint" id="tracks-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">market · Footprint</span><h2>Footprint</h2>
-      <p>Volume at each price inside the bar, bid against ask, with delta shading, the point of control and diagonal imbalances. Binance tells us who bought or sold first by crossing the spread. Until a trade arrives you see ordinary candles.</p></div>
-    <div class="chart" id="footprint"></div><div class="stat" id="footprint-stat"></div>
+    <h2>Who bought and sold at each price</h2>
+    <p>A <b>footprint</b> opens up each candle. Every row is a price, with how much was sold and bought there. The outlined row is where the most traded.</p>
+    <div class="chart" id="footprint"></div><p class="hint" id="footprint-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">market · Book</span><h2>Live liquidity heatmap</h2>
-      <p>Each minute shows the largest amount seen at each price in Binance’s top 20 bids and asks. The bars at the right show the latest snapshot. Recording starts when you open this page.</p></div>
-    <div class="chart" id="depth"></div><div class="stat" id="depth-stat"></div>
+    <h2>Orders waiting to trade</h2>
+    <p>A <b>heatmap</b> of the order book. The brighter the row, the more Bitcoin was waiting at that price. It shows the nearest 20 prices on each side, added up by the dollar. It starts recording when you open this page, so give it a few minutes.</p>
+    <div class="chart" id="depth"></div><p class="hint" id="depth-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">market · Gen</span><h2>A worked example with made-up data</h2>
-      <p>These two charts use the same made-up bars and trades. The heatmap also has made-up orders, so you can see a full history without waiting for the live feed.</p></div>
+    <h2>The same two, with some history</h2>
+    <p>Both of these use one made-up market, so you can see a full screen without the wait.</p>
     <div class="chart" id="example-book"></div>
     <div class="chart" id="example-trades"></div>
   </section>
 
   <section>
-    <div class="head"><span class="lib">engine · Sessions</span><h2>Session volume profile</h2>
-      <p>Volume at price for each UTC day, with the 70% value area and the point of control. Profiles follow the view incrementally rather than rebuilding.</p></div>
-    <div class="chart" id="sessions"></div><div class="stat" id="sessions-stat"></div>
+    <h2>Where each day’s trading happened</h2>
+    <p>A <b>volume profile</b> turns each day on its side. The longer the bar, the more traded at that price. The brighter part holds 70% of the day.</p>
+    <div class="chart" id="sessions"></div><p class="hint" id="sessions-stat"></p>
   </section>
 
   <section>
-    <div class="head"><span class="lib">downsample · Lod</span><h2>Long lines, lossless</h2>
-      <p>A line is reduced to at most four vertices per pixel column (first, min, max, last), which draws exactly like every point. Bins are cached at power-of-two widths, so panning only computes what scrolls into view.</p></div>
-    <div class="chart" id="lines"></div><div class="stat" id="lines-stat"></div>
-  </section>
-
-  <section>
-    <div class="card"><span class="lib">lob</span><h2>Order book and matching engine</h2>
-      <p>Limit, market, IOC, FOK, cancel and amend with price-time priority, over object pools and open addressing. It runs natively, with no allocation in steady state. Run <code>bench/bench.exe</code> to see it:</p>
-      <table><tr><td>steady state</td><td>76 ns/order, 0 words allocated</td></tr><tr><td>resting orders</td><td>169,000</td></tr></table></div>
+    <h2>One very long line</h2>
+    <p>Twenty thousand prices, drawn with only as many points as your screen can show. It looks exactly the same as drawing them all.</p>
+    <div class="chart" id="lines"></div><p class="hint" id="lines-stat"></p>
   </section>
 </main>
 <script src="gallery.bc.js"></script>
