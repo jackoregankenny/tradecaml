@@ -69,7 +69,7 @@ still counts towards your position.
 
 ## Measurements
 
-Two runs of `scripts/bench.sh bench_working` on an Apple M4 Pro on battery.
+Two runs of `scripts/bench.sh bench_working` on an Apple M4 Pro on mains power.
 Each run measures a million iterations after warming the pools. The
 [benchmark](../../bench/bench_working.ml) includes five calls to `want`
 for both ladder cases. Moving a tick keeps four orders in place. Moves
@@ -77,6 +77,6 @@ and replacements include taking and acknowledging the message.
 
 | Operation | Run 1 (ns/op) | Run 2 (ns/op) | Minor words/op |
 |---|---:|---:|---:|
-| Five bids unchanged | 24.7 | 25.0 | 0.00000 |
-| Five bids move one tick | 189.0 | 189.3 | 0.00000 |
-| Fill and replace one bid | 135.6 | 135.6 | 0.00000 |
+| Five bids unchanged | 17.0 | 15.8 | 0.00000 |
+| Five bids move one tick | 126.0 | 124.6 | 0.00000 |
+| Fill and replace one bid | 97.4 | 94.9 | 0.00000 |

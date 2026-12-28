@@ -146,8 +146,8 @@ _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSL
 ```
 
 On an M4 Pro's 12 cores the 540 runs over SPY's 1.35 million morning events
-take about 7 seconds, most of it for the half that work three prices. It takes longer
-if the machine is doing anything else.
+take 4.3 seconds, most of it for the half that work three prices. On battery, or
+with the machine doing anything else, it can take twice that.
 
 ## How orders trade
 
