@@ -232,6 +232,6 @@ scripts/build.sh ./examples/sweep.exe
 _build/default/examples/sweep.exe data/itch/busy.itch AAPL SPY INTC MSFT AMD TSLA
 ```
 
-On 12 cores of an M4 Pro, 540 runs over SPY’s 1.35 million morning events took 4.3 seconds.
+On 12 cores of an M4 Pro, 540 runs over SPY’s 1.35 million morning events took 3.9 seconds.
 Most of that went on the half using three prices. On battery or with other work running
 it can take twice as long.

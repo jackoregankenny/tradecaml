@@ -277,13 +277,13 @@ running. A nanosecond (ns) is a billionth of a second and a microsecond (µs) a 
 
 | | Time | Name |
 |---|---|---|
-| Matching engine, one operation with 100,000 resting orders | 58 ns | `lob_bench` |
-| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 63 ns | `itch_bench` |
-| Checking a FIX execution report and reading six fields | 0.75 µs | `bench_fix` |
+| Matching engine, one operation with 169,000 resting orders | 47 ns | `lob_bench` |
+| Decoding a Nasdaq message, and keeping the book for all 8,906 stocks | 60 ns | `itch_bench` |
+| Checking a FIX execution report and reading six fields | 0.41 µs | `bench_fix` |
 | Getting a number to another core, half of there and back | 83 ns | `bench_handoff` |
-| Recording a market event with fills and displayed sizes | 148 ns | `hindsight_bench` |
+| Recording a market event with fills and displayed sizes | 87 ns | `hindsight_bench` |
 | Colouring a 1,400 × 200 map over 1M events | 8.2 ms | `fill_map_bench` |
-| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 4.3 s | [`sweep`](../examples/sweep.ml) |
+| Trying 540 strategies on SPY's morning, 1.35M events, 12 cores | 3.9 s | [`sweep`](../examples/sweep.ml) |
 | Matching a trade to the latest quote, joining two sorted columns | 2.9 ns | `micro_bench` |
 | Moving a selection in one of six linked charts, 1M trades | 7.5 µs | `slice_bench` |
 | Adding a row to a profit curve with four parts | 39 ns | `profit_bench` |
