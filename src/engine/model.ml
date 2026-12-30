@@ -16,6 +16,7 @@ type scale = Linear | Log | Percent | Indexed
 type t = {
   mutable data : data;
   mutable scale : scale;
+  mutable zone : Cal.Zone.t;
   view : View.t;
   plot : View.rect;  (* price pane, renderer pixels *)
   volume : View.rect;  (* volume pane; zero height for lines *)
@@ -32,6 +33,7 @@ let create_data data =
   {
     data;
     scale = Linear;
+    zone = Cal.Zone.utc;
     view = View.create ();
     plot = View.rect ();
     volume = View.rect ();
@@ -249,16 +251,42 @@ let interval m =
     | Line _ -> data_span m /. float_of_int (n - 1)
     | Bars b -> Bars.time b (n - 1) -. Bars.time b (n - 2)
 
-let x_ticks m ~px_per_x ~min_px =
-  let v = m.view in
+(* Bars half a day apart or less. Take the smallest of the last few gaps: the
+   last one alone may be a weekend. *)
+let intraday m =
   match m.data with
-  | Line _ -> Ticks.time ~x0:v.x0 ~x1:v.x1 ~px_per_sec:px_per_x ~min_px
+  | Line _ -> interval m < 86400.
+  | Bars b ->
+      let n = Bars.length b in
+      let rec go i = i > 0 && i > n - 9 && (Bars.time b i -. Bars.time b (i - 1) <= 43200. || go (i - 1)) in
+      n < 2 || go (n - 1)
+
+let time_zone m = m.zone
+let set_time_zone m zone = m.zone <- zone
+
+(* A daily bar stands for a date, which a time zone must not move. *)
+let label_zone m = if intraday m then m.zone else Cal.Zone.utc
+let to_local zone t = Float_u.to_float (Cal.Zone.to_local zone (Float_u.of_float t))
+let of_local zone t = Float_u.to_float (Cal.Zone.boundary zone (Float_u.of_float t))
+let time_label m i = Ticks.format_time ~with_time:(intraday m) (to_local (label_zone m) (time_at m i))
+
+(* [Ticks] only knows UTC, so it sees local times read as UTC. *)
+let x_ticks m ~px_per_x ~min_px =
+  let v = m.view and zone = label_zone m in
+  match m.data with
+  | Line _ ->
+      let ticks = Ticks.time ~x0:(to_local zone v.x0) ~x1:(to_local zone v.x1) ~px_per_sec:px_per_x ~min_px in
+      (* Clocks that go forward skip an hour, and no tick may name it. *)
+      Array.to_list ticks
+      |> List.filter_map (fun (k : Ticks.time_tick) ->
+             if Cal.Zone.is_skipped zone (Float_u.of_float k.t) then None else Some { k with t = of_local zone k.t })
+      |> Array.of_list
   | Bars b ->
       let n = Bars.length b in
       let i0 = Int.max 0 (int_of_float (Float.ceil v.x0)) in
       let i1 = Int.min (n - 1) (int_of_float (Float.floor v.x1)) in
-      Ticks.bars ~i0 ~i1 ~time:(Bars.time b) ~index_at:(Bars.index_at_or_after b)
-        ~px_per_bar:px_per_x ~min_px
+      Ticks.bars ~i0 ~i1 ~time:(fun i -> to_local zone (Bars.time b i))
+        ~index_at:(fun t -> Bars.index_at_or_after b (of_local zone t)) ~px_per_bar:px_per_x ~min_px
 
 (* Prepare geometry for drawing: autoscale (if enabled) then LOD. The
    optional arguments are filled in by [update]; this is the checked part. *)

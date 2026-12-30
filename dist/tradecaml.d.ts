@@ -10,6 +10,9 @@ declare namespace tradecaml {
     | "candles" | "hollow" | "volume-candles" | "heikin-ashi" | "bars" | "high-low" | "columns"
     | "line" | "line-markers" | "step-line" | "area" | "hlc-area" | "baseline" | "svp" | "tpo"
     | "footprint" | "heatmap" | "renko" | "line-break" | "kagi" | "point-figure";
+  type TimeZone =
+    | "UTC" | "America/New_York" | "America/Chicago" | "Europe/London" | "Europe/Berlin"
+    | "Asia/Tokyo" | "Asia/Hong_Kong" | "Australia/Sydney";
   type Tool = "trend" | "ray" | "hline" | "vline" | "rect" | "fib";
   type Numbers = ArrayLike<number>;
 
@@ -27,6 +30,8 @@ declare namespace tradecaml {
     setCrosshair(x: number, y: number): void;
     clearCrosshair(): void;
     setTheme(theme: Theme): void;
+    /** Label times in this zone. Times you pass in stay in UTC. Throws for a zone that isn't in `TimeZone`. */
+    setTimeZone(zone: TimeZone): void;
     fit(): void;
     destroy(): void;
   }
@@ -65,7 +70,7 @@ declare namespace tradecaml {
     setData(x: Numbers, y: Numbers): void;
   }
 
-  interface ChartOptions { theme?: Theme; renderer?: Renderer; name?: string }
+  interface ChartOptions { theme?: Theme; timeZone?: TimeZone; renderer?: Renderer; name?: string }
 
   // ---- TradingView compatibility: the subset of the Charting Library's
   // datafeed and widget API that tradecaml implements. ----

@@ -221,6 +221,11 @@ val reset : t -> unit
 val theme : t -> Theme.t
 val set_theme : t -> Theme.t -> unit
 val set_name : t -> string -> unit
+
+val set_time_zone : t -> Zone.t -> unit
+(** Label times in this zone, such as [Zone.new_york], instead of UTC. The times
+    you pass in stay in UTC. See {!Model.set_time_zone}. *)
+
 val kind : t -> renderer_kind
 val set_renderer : ?on_ready:(renderer_kind -> unit) -> t -> renderer_kind -> unit
 

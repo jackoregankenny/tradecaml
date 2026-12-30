@@ -1,7 +1,7 @@
 (executable
  (name test_engine)
  (modes exe byte js)
- (libraries engine market colstore scale))
+ (libraries cal engine market colstore scale))
 
 (rule
  (alias runtest)

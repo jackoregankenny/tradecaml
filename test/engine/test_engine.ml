@@ -559,3 +559,46 @@ let () =
     let s = Style.closes d b in
     List.iter (fun j -> assert (Series.y s j = Bars.close b j)) [0; i; i + 4095; i + 4096]
   done
+
+(* Hourly bars across the night New York's clocks went forward, 10 March 2024.
+   Labels must read as a wall clock there: no 02:00, and midnight is the day. *)
+let () =
+  let utc day hour = (float_of_int (Cal.Civil.days 2024 3 day) *. 86400.) +. (float_of_int hour *. 3600.) in
+  let labels m =
+    let v = Model.view m in
+    v.x0 <- 0.;
+    v.x1 <- 23.;
+    Array.to_list (Array.map (fun (k : Scale.Ticks.time_tick) -> int_of_float k.t, k.label) (Model.x_ticks m ~px_per_x:100. ~min_px:90.))
+  in
+  let b = Bars.create () in
+  for hour = 0 to 23 do append b (utc 10 hour) done;
+  let m = Model.create_data (Bars b) in
+  assert (List.assoc 0 (labels m) = "10" && List.assoc 5 (labels m) = "05:00");
+  assert (Model.time_label m 0 = "Sun 10 Mar '24  00:00");
+  Model.set_time_zone m Cal.Zone.new_york;
+  let l = labels m in
+  assert (List.assoc 0 l = "19:00" && List.assoc 5 l = "10");
+  assert (List.assoc 6 l = "01:00" && List.assoc 7 l = "03:00");
+  assert (not (List.exists (fun (_, label) -> String.equal label "02:00") l));
+  assert (Model.time_label m 0 = "Sat 9 Mar '24  19:00");
+  (* The same hours as a line, where x is the time itself. *)
+  let line = Series.create () in
+  for hour = 0 to 23 do Series.append line (utc 10 hour) 1. done;
+  let m = Model.create ~series:line () in
+  Model.set_time_zone m Cal.Zone.new_york;
+  let v = Model.view m in
+  v.x0 <- utc 10 0;
+  v.x1 <- utc 10 23;
+  let ticks = Model.x_ticks m ~px_per_x:(100. /. 3600.) ~min_px:90. in
+  let at t = Array.find_map (fun (k : Scale.Ticks.time_tick) -> if k.t = t then Some k.label else None) ticks in
+  assert (at (utc 10 5) = Some "10" && at (utc 10 7) = Some "03:00");
+  Array.iteri (fun i (k : Scale.Ticks.time_tick) -> assert (i = 0 || k.t > ticks.(i - 1).t)) ticks;
+  (* A daily bar keeps its date, and a weekend before the last bar isn't an interval. *)
+  let daily = Bars.create () in
+  List.iter (fun day -> append daily (utc day 0)) [ 7; 8; 11 ];
+  let m = Model.create_data (Bars daily) in
+  Model.set_time_zone m Cal.Zone.new_york;
+  assert (Model.time_label m 2 = "Mon 11 Mar '24");
+  let gap = Bars.create () in
+  List.iter (fun t -> append gap t) [ utc 8 19; utc 8 20; utc 11 13 ];
+  assert (Model.time_label (Model.create_data (Bars gap)) 2 = "Mon 11 Mar '24  13:00")
