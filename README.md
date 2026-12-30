@@ -10,9 +10,9 @@
 <h1 align="center">tradecaml</h1>
 
 <p align="center">
-  <b>Building blocks for trading software.</b><br>
-  The pieces I use in my own trading tools, now open for you to use too.<br>
-  Fast charts, live tables, order books, backtests and broker connections. Take one piece, or all of them.
+  <b>Extremely fast building blocks for trading software.</b><br>
+  Charts, live tables, order books, backtests and broker connections.<br>
+  Take one piece, or all of them.
 </p>
 
 <p align="center">
@@ -33,6 +33,20 @@
 
 The screen above is [about 200 lines of code](demo/terminal.ml). It runs in your browser,
 with a made-up market behind it. [Try it](https://jackoregankenny.github.io/tradecaml/terminal.html).
+
+## Why I made this
+
+I was building my own tools for quantitative finance, and for watching what my systems are
+doing. It started as a chart like TradingView’s. Then I kept needing the pieces around it: a
+price ladder, an order book, a table that keeps up, a backtest I could believe. I couldn’t
+find good ones that were also fast, so I made them.
+
+You can’t see my tools, but a lot of this is running inside them. These are the pieces I
+think other people could use.
+
+**Fast is the point.** With a million candles loaded, the chart draws 120 frames a second while
+prices change. TradingView’s free library, Lightweight Charts, manages 2 or 3.
+[See the numbers](#how-fast-is-it).
 
 <a id="libraries"></a><a id="the-kit"></a>
 
@@ -120,6 +134,27 @@ uses.
 
 ## Get started
 
+### Just the chart, in any web page
+
+There’s nothing to install. Save this as a file and open it in your browser.
+
+```html
+<div id="chart" style="height: 400px"></div>
+<script src="https://jackoregankenny.github.io/tradecaml/tradecaml.js"></script>
+<script>
+  tradecaml.candleChart(document.getElementById("chart"), {
+    datafeed: tradecaml.syntheticFeed(), symbol: "UREA", interval: "15m",
+    timeZone: "America/New_York",
+  });
+</script>
+```
+
+Those are made-up prices. [Put in your own](docs/api.md#javascript). For a real site, download
+[the file](https://jackoregankenny.github.io/tradecaml/tradecaml.js) and serve your own copy,
+because the one at that address changes when I update it.
+
+### Everything, in OxCaml
+
 tradecaml is written in [OxCaml](https://oxcaml.org), a version of OCaml made by Jane
 Street. This gets everything, compiler included, and takes about half an hour the first
 time. It’s for a Mac with [Homebrew](https://brew.sh). [On Linux](docs/building.md#install), only
@@ -167,7 +202,6 @@ let trade price = Chart.tick chart ~price ~volume:5.
 under 90 lines. There is [a small working program](examples) for the other pieces too.
 They run with the tests, so they can’t go out of date.
 
-**Prefer JavaScript?** The chart is also [one script file](docs/api.md#javascript).
 **Using TradingView’s Charting Library?** `tradecaml.widget` takes the same settings and
 data for [the calls people use most](docs/api.md#tradingview-compatibility).
 **Using Bonsai?** There is [a chart component](bonsai/README.md).

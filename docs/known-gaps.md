@@ -29,8 +29,10 @@ the front rebuilds every brick. We keep these for compatibility and
 use the automatic reconnect in [`md`](../src/md/README.md) or the trading calendars in
 [`cal`](../src/cal/README.md).
 
-**Times always show UTC.** The chart doesn’t know about holidays, shade trading hours
-or leave space for missing times. It puts consecutive bars next to each other however
+**Time zones change only the labels.** [Eight zones](api.md#time-zones) come ready to use.
+Session profiles and VWAP still start each day at midnight UTC, and the Bonsai component
+always shows UTC. The chart doesn’t know about holidays, shade trading hours or leave
+space for missing times. It puts consecutive bars next to each other however
 long the market was closed.
 
 ## Settings and drawing tools
