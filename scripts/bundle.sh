@@ -35,10 +35,10 @@ fi
 # creeps back in.
 pretty=$tmp/pretty.js
 js_of_ocaml --pretty --opt 3 -o "$pretty" _build/default/src/js/tradecaml_js.bc-for-jsoo
-bad=$(grep -o "function caml_\(compare_val\|format_float\|parse_format\)\b" "$pretty" | sort -u)
+bad=$(grep -o "function caml_\(compare_val\|format_float\|parse_format\|ml_output\)\b" "$pretty" | sort -u)
 if [ -n "$bad" ]; then
   echo "error: heavyweight runtime linked into the bundle:" >&2
   echo "$bad" >&2
   exit 1
 fi
-echo "guard: no polymorphic compare, no Printf"
+echo "guard: no polymorphic compare, no Printf, no printing"

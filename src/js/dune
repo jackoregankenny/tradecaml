@@ -3,7 +3,9 @@
 (executable
  (name tradecaml_js)
  (modes js)
- (js_of_ocaml (flags (:standard --opt 3)))
+ (js_of_ocaml
+  (javascript_files no_files.js)
+  (flags (:standard --opt 3 --no-extern-fs -w no-overriding-primitive)))
  (libraries tradecaml tradecaml-web))
 
 (install
