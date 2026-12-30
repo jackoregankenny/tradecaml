@@ -71,9 +71,11 @@ Chart.append chart x y   (* the view follows the latest point *)
 
 ## JavaScript
 
-Run `scripts/bundle.sh` to make `dist/tradecaml.js`. Load it with a script tag to get
-the global `tradecaml`, or use `import tradecaml from "tradecaml"` with a bundler.
-[TypeScript definitions](../dist/tradecaml.d.ts).
+Download [tradecaml.js](https://jackoregankenny.github.io/tradecaml/tradecaml.js) and
+its [TypeScript definitions](https://jackoregankenny.github.io/tradecaml/tradecaml.d.ts).
+You don’t need OxCaml. Load the file with a script tag to get the global `tradecaml`.
+It isn’t on npm yet. To build it yourself, run `scripts/bundle.sh`, which makes
+`dist/tradecaml.js`.
 
 Here `el` is your box. Choose either chart. Use arrays when you create a chart or call
 `setData` and single values when you add a trade, bar or point.
@@ -95,6 +97,25 @@ Here `el` is your box. Choose either chart. Use arrays when you create a chart o
 `fit` shows everything. `reset` on a candle chart returns to the latest bars.
 An indicator is a calculation such as a moving average. `addIndicator` returns the id
 to remove it later. [What each indicator shows](chart-types.md#indicators-and-panes).
+
+## Time zones
+
+Labels show UTC until you choose a zone. This changes only the labels. Keep giving
+the chart UTC times.
+
+```ocaml
+Chart.set_time_zone chart Zone.new_york
+```
+
+```js
+tradecaml.candleChart(el, { ...bars, timeZone: "America/New_York" });
+candles.setTimeZone("Europe/London");
+```
+
+In JavaScript you can use `UTC`, `America/New_York`, `America/Chicago`, `Europe/London`,
+`Europe/Berlin`, `Asia/Tokyo`, `Asia/Hong_Kong` and `Australia/Sydney`. Any other name
+raises an error. In OCaml you can [make your own zone](../src/cal/README.md). Clock changes
+are handled. Daily and weekly bars keep their own dates.
 
 ## Trades and orders
 
@@ -241,6 +262,7 @@ widget.onChartReady(() => {
 | `interval` | Minutes such as `"1"`, `"5"`, `"60"` or `"240"`, or `"1D"` or `"1W"` |
 | `theme` | `"Dark"` or `"Light"` |
 | `renderer` | `"webgpu"` or `"canvas"` |
+| `timezone` | [One of these names](#time-zones), or `"Etc/UTC"`. For any other the chart shows UTC and leaves a warning in the console |
 | `layout` and `sync` | tradecaml’s own options for arranging and linking charts |
 
 ### Calls to your feed
@@ -323,5 +345,5 @@ Link `symbol` or `interval` to change it everywhere. On a chart, `setSymbol` fir
 ### Limits
 
 Set layouts and links in code. There’s no toolbar, header, symbol search, time zone
-choice, alerts or translations. There are no study overrides, settings windows,
+menu, alerts or translations. There are no study overrides, settings windows,
 `createShape` or drawing styles.
