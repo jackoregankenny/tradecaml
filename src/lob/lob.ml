@@ -1,9 +1,13 @@
 (* Limit order book: see the interface.
 
-   - The order arrays have one length. A slot is either on the free list
-     through o_next, or in one level's doubly linked FIFO and the id table.
-     Links and table entries are slots or nil. The table is a power of two,
-     at most a quarter full; every probe wraps by its mask.
+   - [orders] packs each order into 5 consecutive ints: id, qty, level_side,
+     prev, next. Slot offsets are multiples of 5; nil (-1) marks an empty link.
+     A slot is either on the free list through next, or in one level's doubly
+     linked FIFO and the id table. [level_side] holds [level] for buys and
+     [lnot level] for sells (nonnegative iff buy).
+   - [slots] is a linear-probing id table of [mask + 1] buckets (a power of
+     two, at most half full), each storing two ints: [id] and slot offset
+     (or nil if empty). Every probe wraps by [mask].
    - Each side uses prices in priority order (bids unchanged, asks negated).
      Larger is better. Neither extreme can rest, so negation is safe and
      min_int means empty. [best] is the largest live price.
@@ -20,10 +24,11 @@ type side = Buy | Sell
 type tif = Day | Ioc | Fok
 
 let nil = -1
+let stride = 5
 let page_bits = 4
 let page_size = 1 lsl page_bits
 let page_mask = page_size - 1
-let cache_mask = 63
+let cache_mask = 255
 
 type ladder = {
   mutable head : int array;
@@ -38,16 +43,12 @@ type ladder = {
 }
 
 type t = {
-  mutable o_id : int array;
-  mutable o_qty : int array;
-  mutable o_level : int array;
-  mutable o_buy : int array;
-  mutable o_next : int array;
-  mutable o_prev : int array;
+  mutable orders : int array;
   mutable free : int;
   bids : ladder;
   asks : ladder;
   mutable slots : int array;
+  mutable mask : int;
   mutable used : int;
   mutable t_taker : int array;
   mutable t_maker : int array;
@@ -74,9 +75,15 @@ let create ?(orders = 4096) () =
   let n = ref 16 in
   while !n < orders do n := 2 * !n done;
   let n = !n in
-  { o_id = Array.make n 0; o_qty = Array.make n 0; o_level = Array.make n 0; o_buy = Array.make n 0;
-    o_next = Array.init n (fun i -> if i + 1 < n then i + 1 else nil); o_prev = Array.make n nil; free = 0;
-    bids = ladder (); asks = ladder (); slots = Array.make (4 * n) nil; used = 0;
+  let buf = Array.make (stride * n) 0 in
+  for i = 0 to n - 1 do
+    let off = stride * i in
+    Array.unsafe_set buf (off + 3) nil;
+    Array.unsafe_set buf (off + 4) (if i + 1 < n then off + stride else nil)
+  done;
+  { orders = buf; free = 0;
+    bids = ladder (); asks = ladder ();
+    slots = Array.make (4 * n) nil; mask = (2 * n) - 1; used = 0;
     t_taker = Array.make 256 0; t_maker = Array.make 256 0; t_price = Array.make 256 0;
     t_qty = Array.make 256 0; nt = 0 }
 
@@ -86,74 +93,84 @@ let[@inline] hash mask id =
   let x = id * 0x4f6cdd1d in
   (x lxor (x lsr 16)) land mask
 
-let[@zero_alloc] find t id =
-  let mask = Array.length t.slots - 1 in
-  let i = ref (hash mask id) in
-  let s = ref (Array.unsafe_get t.slots !i) in
-  while !s <> nil && Array.unsafe_get t.o_id !s <> id do
-    i := (!i + 1) land mask;
-    s := Array.unsafe_get t.slots !i
+(* Bucket index in [0 .. t.mask]. Present iff [slots.(2*b + 1) <> nil]. *)
+let[@zero_alloc] [@inline] find_bucket t id =
+  let slots = t.slots and mask = t.mask in
+  let b = ref (hash mask id) in
+  let s = ref (Array.unsafe_get slots ((!b lsl 1) + 1)) in
+  while !s <> nil && Array.unsafe_get slots (!b lsl 1) <> id do
+    b := (!b + 1) land mask;
+    s := Array.unsafe_get slots ((!b lsl 1) + 1)
   done;
-  !s
+  !b
 
-let[@zero_alloc] put t id slot =
-  let mask = Array.length t.slots - 1 in
-  let i = ref (hash mask id) in
-  while Array.unsafe_get t.slots !i <> nil do i := (!i + 1) land mask done;
-  Array.unsafe_set t.slots !i slot
+let[@zero_alloc] [@inline] find t id =
+  Array.unsafe_get t.slots ((find_bucket t id lsl 1) + 1)
+
+let[@zero_alloc] put t id off =
+  let slots = t.slots and mask = t.mask in
+  let b = ref (hash mask id) in
+  while Array.unsafe_get slots ((!b lsl 1) + 1) <> nil do b := (!b + 1) land mask done;
+  let k = !b lsl 1 in
+  Array.unsafe_set slots k id;
+  Array.unsafe_set slots (k + 1) off
 
 (* Shift back any entry whose probe from home would stop at the hole. *)
-let[@zero_alloc] remove t slot =
-  let mask = Array.length t.slots - 1 in
-  let hole = ref (hash mask (Array.unsafe_get t.o_id slot)) in
-  while Array.unsafe_get t.slots !hole <> slot do hole := (!hole + 1) land mask done;
-  let j = ref ((!hole + 1) land mask) in
-  while Array.unsafe_get t.slots !j <> nil do
-    let s = Array.unsafe_get t.slots !j in
-    let home = hash mask (Array.unsafe_get t.o_id s) in
+let[@zero_alloc] remove_bucket t hole =
+  let slots = t.slots and mask = t.mask in
+  let hole = ref hole and j = ref ((hole + 1) land mask) in
+  let s = ref (Array.unsafe_get slots ((!j lsl 1) + 1)) in
+  while !s <> nil do
+    let id = Array.unsafe_get slots (!j lsl 1) in
+    let home = hash mask id in
     if ((!hole - home) land mask) < ((!j - home) land mask) then begin
-      Array.unsafe_set t.slots !hole s;
+      let hk = !hole lsl 1 in
+      Array.unsafe_set slots hk id;
+      Array.unsafe_set slots (hk + 1) !s;
       hole := !j
     end;
-    j := (!j + 1) land mask
+    j := (!j + 1) land mask;
+    s := Array.unsafe_get slots ((!j lsl 1) + 1)
   done;
-  Array.unsafe_set t.slots !hole nil
+  Array.unsafe_set slots ((!hole lsl 1) + 1) nil
+
+let[@zero_alloc] remove_slot t off =
+  let id = Array.unsafe_get t.orders off in
+  remove_bucket t (find_bucket t id)
 
 (* ---- Orders ---- *)
 
 (* Allocate everything before storing any of it: if memory runs out, the
    pool still matches its arrays. *)
 let[@zero_alloc] [@inline never] grow_pool t =
-  let n = Array.length t.o_id in
+  let n = Array.length t.orders / stride in
   let m = 2 * n in
-  let g a = Grow.ints_keep a m ~fill:0 in
-  let id = g t.o_id and qty = g t.o_qty and level = g t.o_level in
-  let buy = g t.o_buy and prev = g t.o_prev and next = g t.o_next in
+  let orders = Grow.ints_keep t.orders (stride * m) ~fill:0 in
   let slots = Grow.ints_keep [||] (4 * m) ~fill:nil in
-  t.o_id <- id;
-  t.o_qty <- qty;
-  t.o_level <- level;
-  t.o_buy <- buy;
-  t.o_prev <- prev;
-  t.o_next <- next;
   for i = n to m - 1 do
-    Array.unsafe_set t.o_next i (if i + 1 < m then i + 1 else nil)
+    let off = stride * i in
+    Array.unsafe_set orders (off + 3) nil;
+    Array.unsafe_set orders (off + 4) (if i + 1 < m then off + stride else nil)
   done;
-  t.free <- n;
+  t.orders <- orders;
+  t.free <- stride * n;
   (* Only called when the pool is full, so every old slot is live. *)
   t.slots <- slots;
-  for s = 0 to n - 1 do put t (Array.unsafe_get t.o_id s) s done
+  t.mask <- (2 * m) - 1;
+  for i = 0 to n - 1 do
+    let off = stride * i in
+    put t (Array.unsafe_get orders off) off
+  done
 
 (* [day] has made sure a slot is free. *)
-let[@zero_alloc] alloc t =
+let[@zero_alloc] [@inline] alloc t =
   let s = t.free in
-  t.free <- Array.unsafe_get t.o_next s;
+  t.free <- Array.unsafe_get t.orders (s + 4);
   t.used <- t.used + 1;
   s
 
-let[@zero_alloc] release t s =
-  remove t s;
-  Array.unsafe_set t.o_next s t.free;
+let[@zero_alloc] [@inline] release_free t s =
+  Array.unsafe_set t.orders (s + 4) t.free;
   t.free <- s;
   t.used <- t.used - 1
 
@@ -164,6 +181,10 @@ let[@inline] priority buy p = if buy then p else -p
 let[@inline] page i = i lsr page_bits
 let[@inline] first j = j lsl page_bits
 let[@inline] price l i = Array.unsafe_get l.base (page i) + (i land page_mask)
+
+let[@inline] page_key base =
+  let x = (base asr page_bits) * 0x4f6cdd1d in
+  ((x lsr 8) lxor (x lsr 16)) land cache_mask
 
 let[@zero_alloc] [@inline never] grow_pages l =
   let n = l.pages in
@@ -208,20 +229,24 @@ let[@zero_alloc] [@inline never] free_page l j =
   Array.unsafe_set l.base j max_int;
   l.pages <- last
 
-let[@zero_alloc] [@inline never] lookup l base create =
+let[@zero_alloc] [@inline never] lookup l base key create =
   let k = position l base in
-  if k < l.pages && Array.unsafe_get l.base (Array.unsafe_get l.index k) = base then Array.unsafe_get l.index k
-  else if create then begin
+  if k < l.pages && Array.unsafe_get l.base (Array.unsafe_get l.index k) = base then begin
+    let j = Array.unsafe_get l.index k in
+    Array.unsafe_set l.cache key j;
+    j
+  end else if create then begin
     let j = insert_page l base k in
-    Array.unsafe_set l.cache ((base asr page_bits) land cache_mask) j;
+    Array.unsafe_set l.cache key j;
     j
   end
   else nil
 
 let[@zero_alloc] [@inline] level_index l p ~create =
-  let base = p land lnot page_mask and key = (p asr page_bits) land cache_mask in
+  let base = p land lnot page_mask in
+  let key = page_key base in
   let j = Array.unsafe_get l.cache key in
-  let j = if Array.unsafe_get l.base j = base then j else lookup l base create in
+  let j = if Array.unsafe_get l.base j = base then j else lookup l base key create in
   if j = nil then nil else first j + (p land page_mask)
 
 (* Cursor for read-only walks: concatenate the indexed pages in order.
@@ -239,41 +264,54 @@ let[@zero_alloc] [@inline never] refresh_best l =
 
 (* ---- Queues ---- *)
 
-let[@zero_alloc] drop t l i s =
-  let p = Array.unsafe_get t.o_prev s and n = Array.unsafe_get t.o_next s in
-  if p = nil then Array.unsafe_set l.head i n else Array.unsafe_set t.o_next p n;
-  if n = nil then Array.unsafe_set l.tail i p else Array.unsafe_set t.o_prev n p;
-  Array.unsafe_set l.qty i (Array.unsafe_get l.qty i - Array.unsafe_get t.o_qty s);
+let[@zero_alloc] unlink t l i s =
+  let orders = t.orders in
+  let p = Array.unsafe_get orders (s + 3) and n = Array.unsafe_get orders (s + 4) in
+  if p = nil then Array.unsafe_set l.head i n else Array.unsafe_set orders (p + 4) n;
+  if n = nil then Array.unsafe_set l.tail i p else Array.unsafe_set orders (n + 3) p;
+  Array.unsafe_set l.qty i (Array.unsafe_get l.qty i - Array.unsafe_get orders (s + 1));
   let j = page i in
   let count = Array.unsafe_get l.count j - 1 in
   Array.unsafe_set l.count j count;
   let lost_best = p = nil && n = nil && price l i = l.best in
   if count = 0 then free_page l j;
-  if lost_best then refresh_best l;
-  release t s
+  if lost_best then refresh_best l
 
-let[@zero_alloc] rest t ~id ~buy ~price ~qty =
+let[@zero_alloc] drop t l i s =
+  unlink t l i s;
+  remove_slot t s;
+  release_free t s
+
+let[@zero_alloc] drop_at t l i s bucket =
+  unlink t l i s;
+  remove_bucket t bucket;
+  release_free t s
+
+let[@zero_alloc] rest t ~id ~buy ~price ~qty ~bucket =
   let l = ladder_of t buy and p = priority buy price in
   let i = level_index l p ~create:true in
   let total = Array.unsafe_get l.qty i in
   (* An occupied same-side price cannot cross. Thus on overflow no trade
      has happened and the page already existed. Amends check before drop. *)
   if total > max_int - qty then invalid_arg "Lob.limit: depth overflow";
-  let s = alloc t in
-  Array.unsafe_set t.o_id s id;
-  Array.unsafe_set t.o_qty s qty;
-  Array.unsafe_set t.o_level s i;
-  Array.unsafe_set t.o_buy s (if buy then 1 else 0);
+  let s = alloc t and orders = t.orders in
+  Array.unsafe_set orders s id;
+  Array.unsafe_set orders (s + 1) qty;
+  Array.unsafe_set orders (s + 2) (if buy then i else lnot i);
   let tl = Array.unsafe_get l.tail i in
-  Array.unsafe_set t.o_prev s tl;
-  Array.unsafe_set t.o_next s nil;
-  if tl = nil then Array.unsafe_set l.head i s else Array.unsafe_set t.o_next tl s;
+  Array.unsafe_set orders (s + 3) tl;
+  Array.unsafe_set orders (s + 4) nil;
+  if tl = nil then Array.unsafe_set l.head i s else Array.unsafe_set orders (tl + 4) s;
   Array.unsafe_set l.tail i s;
   Array.unsafe_set l.qty i (total + qty);
   let j = page i in
   Array.unsafe_set l.count j (Array.unsafe_get l.count j + 1);
   if p > l.best then l.best <- p;
-  put t id s
+  if bucket <> nil then begin
+    let k = bucket lsl 1 in
+    Array.unsafe_set t.slots k id;
+    Array.unsafe_set t.slots (k + 1) s
+  end else put t id s
 
 (* ---- Matching ---- *)
 
@@ -311,17 +349,17 @@ let[@inline] check_trades t =
   if t.nt > max_trades - t.used then invalid_arg "Lob: clear trades before matching"
 
 let[@zero_alloc] take t ~id ~buy ~limit ~qty =
-  let rem = ref qty and l = ladder_of t (not buy) in
+  let rem = ref qty and l = ladder_of t (not buy) and orders = t.orders in
   while !rem > 0 && l.best <> min_int && l.best >= limit do
     let i = at l (start l) in
     let s = Array.unsafe_get l.head i in
-    let mq = Array.unsafe_get t.o_qty s in
+    let mq = Array.unsafe_get orders (s + 1) in
     let f = Int.min !rem mq in
-    record t ~taker:id ~maker:(Array.unsafe_get t.o_id s) ~price:(priority (not buy) l.best) ~qty:f;
+    record t ~taker:id ~maker:(Array.unsafe_get orders s) ~price:(priority (not buy) l.best) ~qty:f;
     rem := !rem - f;
     if f = mq then drop t l i s
     else begin
-      Array.unsafe_set t.o_qty s (mq - f);
+      Array.unsafe_set orders (s + 1) (mq - f);
       Array.unsafe_set l.qty i (Array.unsafe_get l.qty i - f)
     end
   done;
@@ -331,23 +369,25 @@ let[@inline] check_price price =
   if price = min_int || price = max_int then invalid_arg "Lob: resting price out of range"
 
 (* Reserve before matching: running out of memory then changes nothing. *)
-let[@zero_alloc] day t ~id ~buy ~price ~qty =
-  if t.free = nil then grow_pool t;
+let[@zero_alloc] day t ~id ~buy ~price ~qty ~bucket =
+  let grew = t.free = nil in
+  if grew then grow_pool t;
   reserve_page (ladder_of t buy);
   let f = take t ~id ~buy ~limit:(priority (not buy) price) ~qty in
-  if f < qty then rest t ~id ~buy ~price ~qty:(qty - f);
+  if f < qty then rest t ~id ~buy ~price ~qty:(qty - f) ~bucket:(if grew || f > 0 then nil else bucket);
   f
 
 let[@zero_alloc] limit t ~id ~side ~price ~qty ~tif =
   if qty <= 0 then invalid_arg "Lob.limit: quantity must be positive";
-  if find t id <> nil then invalid_arg "Lob.limit: duplicate id";
+  let bucket = find_bucket t id in
+  if Array.unsafe_get t.slots ((bucket lsl 1) + 1) <> nil then invalid_arg "Lob.limit: duplicate id";
   check_trades t;
   let buy = match side with Buy -> true | Sell -> false in
   match tif with
   | Day ->
       check_price price;
       if t.used = max_orders then invalid_arg "Lob.limit: order capacity exceeded";
-      day t ~id ~buy ~price ~qty
+      day t ~id ~buy ~price ~qty ~bucket
   (* No price can cross this buy. Negating min_int is impossible,
      and even max_int is a live priority for asks at min_int + 1. *)
   | Ioc | Fok when buy && price = min_int -> 0
@@ -361,26 +401,34 @@ let[@zero_alloc] market t ~id ~side ~qty =
   take t ~id ~buy:(match side with Buy -> true | Sell -> false) ~limit:min_int ~qty
 
 let[@zero_alloc] cancel t ~id =
-  let s = find t id in
+  let bucket = find_bucket t id in
+  let s = Array.unsafe_get t.slots ((bucket lsl 1) + 1) in
   if s = nil then false
   else begin
-    drop t (ladder_of t (Array.unsafe_get t.o_buy s = 1)) (Array.unsafe_get t.o_level s) s;
+    let ls = Array.unsafe_get t.orders (s + 2) in
+    let buy = ls >= 0 in
+    let i = if buy then ls else lnot ls in
+    drop_at t (ladder_of t buy) i s bucket;
     true
   end
 
 let[@zero_alloc] amend t ~id ~price ~qty =
-  let s = find t id in
+  let bucket = find_bucket t id in
+  let s = Array.unsafe_get t.slots ((bucket lsl 1) + 1) in
   if s = nil then 0
   else begin
-    let buy = Array.unsafe_get t.o_buy s = 1 and i = Array.unsafe_get t.o_level s in
+    let orders = t.orders in
+    let ls = Array.unsafe_get orders (s + 2) in
+    let buy = ls >= 0 in
+    let i = if buy then ls else lnot ls in
     let l = ladder_of t buy in
-    if qty <= 0 then (drop t l i s; 0)
+    if qty <= 0 then (drop_at t l i s bucket; 0)
     else begin
       check_price price;
-      let q = Array.unsafe_get t.o_qty s and j = level_index l (priority buy price) ~create:false in
+      let q = Array.unsafe_get orders (s + 1) and j = level_index l (priority buy price) ~create:false in
       if i = j && qty <= q then begin
         Array.unsafe_set l.qty i (Array.unsafe_get l.qty i - (q - qty));
-        Array.unsafe_set t.o_qty s qty;
+        Array.unsafe_set orders (s + 1) qty;
         0
       end
       else begin
@@ -388,8 +436,8 @@ let[@zero_alloc] amend t ~id ~price ~qty =
         let others = if j = nil then 0 else Array.unsafe_get l.qty j - (if i = j then q else 0) in
         if others > max_int - qty then invalid_arg "Lob.amend: depth overflow";
         reserve_page l;
-        drop t l i s;
-        day t ~id ~buy ~price ~qty
+        drop_at t l i s bucket;
+        day t ~id ~buy ~price ~qty ~bucket:nil
       end
     end
   end
@@ -421,7 +469,7 @@ let[@zero_alloc] level t side k =
 
 let[@zero_alloc] resting t id =
   let s = find t id in
-  if s = nil then 0 else Array.unsafe_get t.o_qty s
+  if s = nil then 0 else Array.unsafe_get t.orders (s + 1)
 
 let[@zero_alloc] orders t = t.used
 let[@zero_alloc] trades t = t.nt
