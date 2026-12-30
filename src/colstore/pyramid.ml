@@ -63,15 +63,29 @@ let take lv e r =
   if lo < r.lo then r.lo <- lo;
   if hi > r.hi then r.hi <- hi
 
+(* A block starts at a multiple of its size, so it lies within one chunk
+   whenever chunks are at least as long. *)
 let raw_block t ys b =
-  let scratch = t.scratch in
-  scratch.lo <- infinity;
-  scratch.hi <- neg_infinity;
-  let s = b lsl block_bits in
-  scan_into ys s (s + block) scratch;
-  let l0 = t.levels.(0) in
-  Column.raw_set l0.mins b scratch.lo;
-  Column.raw_set l0.maxs b scratch.hi
+  let s = b lsl block_bits and l0 = t.levels.(0) in
+  if Column.chunk_size ys >= block then begin
+    let chunk = Column.chunk ys s and off = Column.offset ys s in
+    let lo = ref infinity and hi = ref neg_infinity in
+    for q = off to off + block - 1 do
+      let v = Float.Array.unsafe_get chunk q in
+      if v < !lo then lo := v;
+      if v > !hi then hi := v
+    done;
+    Column.raw_set l0.mins b !lo;
+    Column.raw_set l0.maxs b !hi
+  end
+  else begin
+    let scratch = t.scratch in
+    scratch.lo <- infinity;
+    scratch.hi <- neg_infinity;
+    scan_into ys s (s + block) scratch;
+    Column.raw_set l0.mins b scratch.lo;
+    Column.raw_set l0.maxs b scratch.hi
+  end
 
 let combine below e up =
   let a = Column.raw below.mins (2 * e) and b = Column.raw below.mins ((2 * e) + 1) in
@@ -86,7 +100,7 @@ let reserve lv a b =
 (* Physical positions [a, b) of a column extending over [lo, hi) were
    written: recompute every complete entry covering them, and stop as soon
    as a level has none, as for a value in a block that isn't full yet. *)
-let[@zero_alloc] touch t ys ~lo ~hi a b =
+let[@zero_alloc] [@inline never] touch_blocks t ys ~lo ~hi a b =
   if a < b then begin
     let first = ref ((lo + block - 1) asr block_bits) and stop = ref (hi asr block_bits) in
     let ea = ref (Int.max (a asr block_bits) !first)
@@ -115,6 +129,11 @@ let[@zero_alloc] touch t ys ~lo ~hi a b =
       done
     end
   end
+
+(* The last value changed and its block isn't full, so it has no entry yet:
+   15 appends in 16, worth deciding without a call. *)
+let[@inline] touch t ys ~lo ~hi a b =
+  if not (b = hi && a = b - 1 && hi land (block - 1) <> 0) then touch_blocks t ys ~lo ~hi a b
 
 (* Extrema over physical positions [i, j), which must lie in the column. *)
 let[@zero_alloc] minmax t ys i j r =

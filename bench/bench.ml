@@ -96,6 +96,14 @@ let () =
   let b = Gen.bars n in
   Printf.printf "  generate + build %.1f ms, footprint %.1f MB\n%!" (now () -. t0)
     (float_of_int (Bars.footprint b) /. 1048576.);
+  (* As a page hands them over: whole columns, already in memory. *)
+  let column get = Float.Array.init n (get b) in
+  let time = column Bars.time and open_ = column Bars.open_ and high = column Bars.high in
+  let low = column Bars.low and close = column Bars.close and volume = column Bars.volume in
+  let a = now () in
+  let loaded = Bars.of_arrays ~time ~open_ ~high ~low ~close ~volume in
+  Printf.printf "  load whole columns %.1f ms\n%!" (now () -. a);
+  assert (Bars.length loaded = n);
   let m = Model.create_data (Model.Bars b) in
   let plot = Model.plot m and vol = Model.volume_plot m in
   plot.width <- 3000.;

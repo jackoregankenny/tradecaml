@@ -73,12 +73,17 @@ let touch t a b =
   Pyramid.touch t.lp t.l ~lo ~hi a b;
   Pyramid.touch t.vp t.v ~lo ~hi a b
 
+let[@inline never] reserve t n =
+  let reserve c = Column.reserve c n in
+  reserve t.time; reserve t.o; reserve t.h; reserve t.l; reserve t.c; reserve t.v
+
 let[@zero_alloc] [@inline] append t ~time ~open_ ~high ~low ~close ~volume =
   let n = t.len in
   if not (Float.is_finite time) || (n > 0 && time <= Column.get t.time (n - 1)) then
     invalid_arg "Bars.append: time must be increasing";
-  let reserve c = Column.reserve c (n + 1) in
-  reserve t.time; reserve t.o; reserve t.h; reserve t.l; reserve t.c; reserve t.v;
+  (* The columns share an origin and chunk size, and bar n - 1 is written:
+     bar n needs a new chunk only when it starts one. *)
+  if n = 0 || Column.offset t.time (origin t + n) = 0 then reserve t (n + 1);
   Column.set t.time n time;
   Column.set t.o n open_;
   Column.set t.h n high;
@@ -137,12 +142,39 @@ let of_arrays ~time ~open_ ~high ~low ~close ~volume =
   List.iter
     (fun a -> if Float.Array.length a <> n then invalid_arg "Bars.of_arrays: lengths differ")
     [ open_; high; low; close; volume ];
-  let t = create () in
-  let g a i = Float.Array.unsafe_get a i in
   for i = 0 to n - 1 do
-    append t ~time:(g time i) ~open_:(g open_ i) ~high:(g high i) ~low:(g low i) ~close:(g close i)
-      ~volume:(g volume i)
+    let x = Float.Array.unsafe_get time i in
+    if not (Float.is_finite x) || (i > 0 && x <= Float.Array.unsafe_get time (i - 1)) then
+      invalid_arg "Bars.append: time must be increasing"
   done;
+  let t = create () in
+  if n > 0 then begin
+    reserve t n;
+    (* A new column's origin is 0, so index i is position i, and [from, stop)
+       lies in one chunk. A loop with one store per column, not blits: in Node
+       those left every later read of the columns about twice as slow. *)
+    let from = ref 0 in
+    while !from < n do
+      let base = !from in
+      let stop = Int.min n (base + Column.chunk_size t.time) in
+      let ct = Column.chunk t.time base and co = Column.chunk t.o base and ch = Column.chunk t.h base in
+      let cl = Column.chunk t.l base and cc = Column.chunk t.c base and cv = Column.chunk t.v base in
+      let get = Float.Array.unsafe_get and set = Float.Array.unsafe_set in
+      for i = base to stop - 1 do
+        let k = i - base in
+        set ct k (get time i);
+        set co k (get open_ i);
+        set ch k (get high i);
+        set cl k (get low i);
+        set cc k (get close i);
+        set cv k (get volume i)
+      done;
+      from := stop
+    done;
+    t.len <- n;
+    touch t 0 n;
+    bump t 0
+  end;
   t
 
 let[@zero_alloc] price_range t i j (r : Pyramid.range) =
