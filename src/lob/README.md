@@ -93,6 +93,8 @@ empty and follows a slowly moving price, then starts fresh with the same orders 
 10% changes and 5% market orders. The second half starts with 169,253 waiting orders.
 
 One run each on an Apple M4 Pro, before (Dense) and after (Paged) the change to pages.
+The rows marked Now show the middle of five runs of today’s version, which keeps
+everything about an order side by side in memory.
 Times are nanoseconds per operation. The last three times show the middle, the 99th
 percentile and the worst average across groups of 1,000 operations.
 
@@ -100,8 +102,10 @@ percentile and the worst average across groups of 1,000 operations.
 |---|---|---:|---:|---:|---:|---:|
 | Drifting mid | Dense | 145 | 51 | 19.5 | 49 / 75 / 80 | 0.0020 / 0.0020 |
 | Drifting mid | Paged | 49 | 43 | 23.3 | 42 / 58 / 71 | 0.0036 / 0.0021 |
+| Drifting mid | Now | 42 | 42 | 23.9 | 42 / 54 / 70 | 0.0036 / 0.0021 |
 | Sparse | Dense | 1,780 | 236 | 4.2 | 179 / 1,494 / 4,432 | 0.0020 / 0.0020 |
 | Sparse | Paged | 64 | 58 | 17.2 | 57 / 76 / 161 | 0.0050 / 0.0020 |
+| Sparse | Now | 46 | 47 | 21.4 | 47 / 61 / 131 | 0.0050 / 0.0020 |
 
 The last column counts new memory in OCaml’s space for small objects. The clock alone
 uses about 0.002 words per operation. `Gc.minor_words` misses large arrays, so a separate

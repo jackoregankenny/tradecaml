@@ -306,11 +306,11 @@ And some of the parts:
 
 | | Time | To check it, run |
 |---|---|---|
-| One order through the matching engine, with about 169,000 already waiting | 58 ns | `scripts/bench.sh lob_bench 4000000` |
-| One Nasdaq message, keeping the books of all 8,906 stocks | 63 ns | `scripts/fetch-data.sh itch-head`, then `scripts/bench.sh itch_bench` |
+| One order through the matching engine, with about 169,000 already waiting | 47 ns | `scripts/bench.sh lob_bench 4000000` |
+| One Nasdaq message, keeping the books of all 8,906 stocks | 60 ns | `scripts/fetch-data.sh itch-head`, then `scripts/bench.sh itch_bench` |
 | Passing a number from one core to another | 83 ns | `scripts/bench.sh bench_handoff` |
-| Checking and reading a message from a broker | 0.75 µs | `scripts/bench.sh bench_fix` |
-| Trying 540 strategies on 1.35 million market events, on 12 cores | 4.3 s | [`sweep`](examples/sweep.ml) |
+| Checking and reading a message from a broker | 0.41 µs | `scripts/bench.sh bench_fix` |
+| Trying 540 strategies on 1.35 million market events, on 12 cores | 3.9 s | [`sweep`](examples/sweep.ml) |
 
 A nanosecond (ns) is a billionth of a second. All of this was measured on an M4 Pro laptop.
 

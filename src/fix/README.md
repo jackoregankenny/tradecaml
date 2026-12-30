@@ -128,5 +128,5 @@ microseconds per message. The last column counts new memory for small objects.
 
 | Operation | Time | Minor words |
 |---|---:|---:|
-| Receive a 220-byte `ExecutionReport`, check it and read six fields | 0.75 µs | 0 |
-| Write a `NewOrderSingle` of seven fields | 0.36 µs | 0 |
+| Receive a 220-byte `ExecutionReport`, check it and read six fields | 0.41 µs | 0 |
+| Write a `NewOrderSingle` of seven fields | 0.14 µs | 0 |
