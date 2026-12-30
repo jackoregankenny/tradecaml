@@ -361,6 +361,12 @@ adapter, and there are two to copy, for [Binance](test/md/binance_spot.ml) and
 [OKX](test/md/okx_books.ml). `fix` has never been connected to a real broker.
 [Everything I know is missing](docs/known-gaps.md).
 
+## Also worth a look
+
+[TOTEMui](https://totem.iltim.as/) is a very cool library I had no part in: radar scopes, dials, meters
+and timelines for Svelte 5, inspired by air traffic control screens, oscilloscopes and mixing
+desks. The code is [on GitHub](https://github.com/iltimasd/totemui).
+
 ## More to read
 
 [Install](docs/building.md) · [Charts in OCaml and JavaScript](docs/api.md) ·
