@@ -485,3 +485,61 @@ let () =
     assert (Trades.size tape (!j - 1) > 0. && Trades.size tape (!j - 1) < 0.1 *. Bars.volume bars i)
   done;
   assert (!j = Trades.length tape)
+
+(* Loading whole columns gives the same bars as appending one at a time,
+   whichever block or chunk the last bar ends in. *)
+let () =
+  List.iter (fun n ->
+    let one = Gen.bars n in
+    let column get = Float.Array.init n (get one) in
+    let volume = column Bars.volume in
+    if n > 20 then Float.Array.set volume 20 nan;
+    let one = Bars.create () in
+    let from = Gen.bars n in
+    for i = 0 to n - 1 do
+      Bars.append one ~time:(Bars.time from i) ~open_:(Bars.open_ from i) ~high:(Bars.high from i)
+        ~low:(Bars.low from i) ~close:(Bars.close from i) ~volume:(Float.Array.get volume i)
+    done;
+    let column get = Float.Array.init n (get from) in
+    let time = column Bars.time in
+    let load time =
+      Bars.of_arrays ~time ~open_:(column Bars.open_) ~high:(column Bars.high) ~low:(column Bars.low)
+        ~close:(column Bars.close) ~volume
+    in
+    let all = load time in
+    let same () =
+      assert (Bars.length all = Bars.length one && Bars.origin all = Bars.origin one);
+      List.iter (fun get ->
+        for i = 0 to Bars.length one - 1 do assert (Float.equal (get one i) (get all i)) done)
+        Bars.[ time; open_; high; low; close; volume ];
+      let r = Colstore.Pyramid.range () and s = Colstore.Pyramid.range () in
+      for _ = 1 to 200 do
+        let i = Random.int (Bars.length one + 1) in
+        let j = i + Random.int (Bars.length one + 1 - i) in
+        List.iter (fun range ->
+          range one i j r;
+          range all i j s;
+          assert (r.lo = s.lo && r.hi = s.hi)) Bars.[ price_range; volume_range ]
+      done
+    in
+    same ();
+    let v = Bars.version all in
+    assert (Bars.min_edit_since all v = max_int && (n = 0 || Bars.min_edit_since all 0 = 0));
+    let last = if n = 0 then 0. else Bars.last_time one in
+    for i = 1 to 40 do
+      List.iter (fun b ->
+        Bars.append b ~time:(last +. float_of_int i) ~open_:5. ~high:9. ~low:1. ~close:5. ~volume:2.;
+        Bars.tick b ~price:(float_of_int i) ~volume:3.) [ one; all ]
+    done;
+    (* 80 mutations: more than the ring remembers. *)
+    assert (Bars.min_edit_since all v = 0);
+    same ();
+    if n > 1 then
+      List.iter (fun x ->
+        let bad = Float.Array.copy time in
+        Float.Array.set bad (n - 1) x;
+        match load bad with
+        | exception Invalid_argument _ -> ()
+        | _ -> failwith "expected Invalid_argument")
+        [ nan; infinity; Float.Array.get time (n - 2) ])
+    [ 0; 1; 15; 16; 17; 4095; 4096; 4097; 9000 ]

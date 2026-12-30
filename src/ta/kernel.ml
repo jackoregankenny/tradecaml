@@ -25,6 +25,17 @@ let[@inline] seed first p n =
 let[@inline] get a i = Column.get a i
 let[@inline] set a i v = Column.set a i v
 
+(* The long loops work a stretch at a time: bars [i, stop) for which every
+   column stays in the chunk it is in at i. Bar j of a stretch is then at
+   j + [shift] in that chunk, and j + shift is in range because j < stop. *)
+let[@inline] shift c i = Column.offset c (i + Column.origin c) - i
+let[@inline] chunk c i = Column.chunk c (i + Column.origin c)
+let[@inline] stretch c i n =
+  let left = Column.chunk_size c - Column.offset c (i + Column.origin c) in
+  if left < n - i then i + left else n
+let[@inline] at a i = Float.Array.unsafe_get a i
+let[@inline] put a i v = Float.Array.unsafe_set a i v
+
 let[@zero_alloc] window_sum src j p : float# =
   let s = ref 0. in
   for m = j - p + 1 to j do
@@ -80,9 +91,15 @@ let[@zero_alloc] sma ~src ~dst ~first ~p ~from ~n =
       next := i0 + 1;
       while !next < n && not (Float.is_nan !sum) do
         let i = !next in
-        sum := !sum +. (get src i -. get src (i - p));
-        set dst i (base +. (!sum /. fp));
-        incr next
+        let stop = stretch dst i (stretch src i (stretch src (i - p) (n - p) + p)) in
+        let a = chunk src i and b = chunk src (i - p) and d = chunk dst i in
+        let sa = shift src i and sb = shift src (i - p) - p and sd = shift dst i in
+        while !next < stop && not (Float.is_nan !sum) do
+          let i = !next in
+          sum := !sum +. (at a (i + sa) -. at b (i + sb));
+          put d (i + sd) (base +. (!sum /. fp));
+          next := i + 1
+        done
       done;
       if !next < n then next := recover src dst p !next n
     done
@@ -92,10 +109,23 @@ let[@inline always] smooth ~alpha ~src ~dst ~first ~p ~from ~n =
   let seed = seed first p n in
   let i0 = blank dst ~start:seed ~from ~n in
   if p = 1 then copy src dst i0 n
-  else for i = i0 to n - 1 do
-    if i = seed then set dst i (Float_u.to_float (window_sum src i p) /. float_of_int p)
-    else set dst i ((alpha *. get src i) +. ((1. -. alpha) *. get dst (i - 1)))
-  done
+  else if i0 < n then begin
+    if i0 = seed then set dst i0 (Float_u.to_float (window_sum src i0 p) /. float_of_int p);
+    let next = ref (if i0 = seed then i0 + 1 else i0) in
+    (* Past the seed, so there is a value before [next]. *)
+    let last = ref (get dst (!next - 1)) and keep = 1. -. alpha in
+    while !next < n do
+      let i = !next in
+      let stop = stretch dst i (stretch src i n) in
+      let a = chunk src i and d = chunk dst i and sa = shift src i and sd = shift dst i in
+      for i = i to stop - 1 do
+        let v = (alpha *. at a (i + sa)) +. (keep *. !last) in
+        put d (i + sd) v;
+        last := v
+      done;
+      next := stop
+    done
+  end
 
 let[@zero_alloc] ema ~src ~dst ~first ~p ~from ~n =
   smooth ~alpha:(2. /. (float_of_int p +. 1.)) ~src ~dst ~first ~p ~from ~n
@@ -156,12 +186,22 @@ let[@zero_alloc] stdev ~src ~dst ~first ~p ~from ~n =
       next := i0 + 1;
       while !next < n && not (Float.is_nan !m2) do
         let i = !next in
-        let x_in = get src i -. base and x_out = get src (i - p) -. base in
-        let old = !mean in
-        mean := old +. ((x_in -. x_out) /. fp);
-        m2 := Float.max 0. (!m2 +. ((x_in -. x_out) *. (x_in -. !mean +. x_out -. old)));
-        set dst i (sqrt (!m2 /. fp));
-        incr next
+        let stop = stretch dst i (stretch src i (stretch src (i - p) (n - p) + p)) in
+        let a = chunk src i and b = chunk src (i - p) and d = chunk dst i in
+        let sa = shift src i and sb = shift src (i - p) - p and sd = shift dst i in
+        while !next < stop && not (Float.is_nan !m2) do
+          let i = !next in
+          let x_in = at a (i + sa) -. base and x_out = at b (i + sb) -. base in
+          let old = !mean in
+          let now = old +. ((x_in -. x_out) /. fp) in
+          mean := now;
+          (* Rounding can take it below zero. NaN stays. *)
+          let m = !m2 +. ((x_in -. x_out) *. (x_in -. now +. x_out -. old)) in
+          let m = if Float.(m > 0.) || Float.is_nan m then m else 0. in
+          m2 := m;
+          put d (i + sd) (sqrt (m /. fp));
+          next := i + 1
+        done
       done;
       if !next < n then next := recover src dst p !next n
     done

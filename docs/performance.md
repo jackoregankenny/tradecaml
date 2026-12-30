@@ -186,10 +186,11 @@ this in spare time just after loading to avoid a pause on the first zoom out.
 ### Six indicators on those candles
 
 One run with [all six indicators](chart-types.md#indicators-and-panes). BB means Bollinger bands.
+The full computations are the middle results of five runs.
 
 | | Native | JS (Node) |
 |---|---|---|
-| Full computation (when added or data replaced) | SMA 8, EMA 7, BB 35, VWAP 14, RSI 19, MACD 27 ms | 19, 15, 68, 23, 48, 57 ms |
+| Full computation (when added or data replaced) | SMA 5, EMA 3, BB 14, VWAP 11, RSI 12, MACD 18 ms | 14, 8, 39, 26, 24, 33 ms |
 | All six on a live tick, p50 / p99 | 0.001 / 0.003 ms | 0.004 / 0.048 ms |
 | Their 10 lines, panning all bars, p50 / p99 | 0.08 / 0.13 ms | 0.22 / 0.37 ms |
 | Their 10 lines, zoom sweep, p50 / p99 | 0.12 / 0.37 ms | 0.27 / 0.64 ms |
