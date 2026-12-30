@@ -30,29 +30,24 @@ let last = days 5_000_000 12 31
 let[@inline] check z =
   if z < first || z > last then invalid_arg "Civil: day out of range"
 
-(* Day of the 400-year era and the era, the shared start of every part. *)
-let[@inline] era_of z =
+(* Shared Hinnant civil-from-days calculation, computed once. *)
+let[@zero_alloc] [@inline] civil_parts z =
   check z;
   let z = z + 719468 in
-  (if z >= 0 then z else z - 146096) / 146097
+  let era = (if z >= 0 then z else z - 146096) / 146097 in
+  let doe = z - (era * 146097) in
+  let yoe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365 in
+  let doy = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100)) in
+  let mp = ((5 * doy) + 2) / 153 in
+  let d = doy - (((153 * mp) + 2) / 5) + 1 in
+  let m = if mp < 10 then mp + 3 else mp - 9 in
+  let y = yoe + (era * 400) + (if m <= 2 then 1 else 0) in
+  #(y, m, d)
 
-let[@inline] doe_of z = z + 719468 - (era_of z * 146097)
-let[@inline] yoe_of doe = (doe - (doe / 1460) + (doe / 36524) - (doe / 146096)) / 365
-let[@inline] doy_of doe yoe = doe - ((365 * yoe) + (yoe / 4) - (yoe / 100))
-let[@inline] mp_of z = let doe = doe_of z in (((5 * doy_of doe (yoe_of doe)) + 2) / 153)
-
-let[@zero_alloc] month z = let mp = mp_of z in if mp < 10 then mp + 3 else mp - 9
-
-let[@zero_alloc] year z =
-  let y = yoe_of (doe_of z) + (era_of z * 400) in
-  if month z <= 2 then y + 1 else y
-
-let[@zero_alloc] day_of_month z =
-  let doe = doe_of z in
-  let mp = mp_of z in
-  doy_of doe (yoe_of doe) - (((153 * mp) + 2) / 5) + 1
-
-let[@zero_alloc] civil z = #(year z, month z, day_of_month z)
+let[@zero_alloc] civil z = civil_parts z
+let[@zero_alloc] year z = let #(y, _, _) = civil_parts z in y
+let[@zero_alloc] month z = let #(_, m, _) = civil_parts z in m
+let[@zero_alloc] day_of_month z = let #(_, _, d) = civil_parts z in d
 
 let[@zero_alloc] weekday z = check z; (((z + 3) mod 7) + 7) mod 7
 
