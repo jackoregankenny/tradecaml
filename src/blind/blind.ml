@@ -202,9 +202,11 @@ module Past = struct
     orders : Working.t @@ global;
   }
 
-  let[@zero_alloc] event (p @ local) = p.at
-  let[@zero_alloc] time (p @ local) = p.times.(p.at)
-  let[@zero_alloc] seen (p @ local) = p.seen.(p.at)
+  (* Invariant: whenever [p] is lent to a strategy or queried by [run],
+     [0 <= p.at < Array.length p.times = Array.length p.seen]. *)
+  let[@zero_alloc] [@inline] event (p @ local) = p.at
+  let[@zero_alloc] [@inline] time (p @ local) = Array.unsafe_get p.times p.at
+  let[@zero_alloc] [@inline] seen (p @ local) = Array.unsafe_get p.seen p.at
 
   let[@zero_alloc] ago (p @ local) n =
     if n < 0 || n > p.at then invalid_arg "Blind.Past.ago";
@@ -214,12 +216,12 @@ module Past = struct
     if time > p.times.(p.at) then invalid_arg "Blind.Past.as_of: later than now";
     p.seen.(Int.max 0 (search p.times (p.at + 1) time ~ties:true - 1))
 
-  let[@zero_alloc] position (p @ local) = Working.position p.orders
-  let[@zero_alloc] cash (p @ local) = Working.cash p.orders
-  let[@zero_alloc] bid (p @ local) = Working.best p.orders Buy
-  let[@zero_alloc] ask (p @ local) = Working.best p.orders Sell
-  let[@zero_alloc] bid_size (p @ local) = Working.wanted p.orders Buy
-  let[@zero_alloc] ask_size (p @ local) = Working.wanted p.orders Sell
+  let[@zero_alloc] [@inline] position (p @ local) = Working.position p.orders
+  let[@zero_alloc] [@inline] cash (p @ local) = Working.cash p.orders
+  let[@zero_alloc] [@inline] bid (p @ local) = Working.best p.orders Buy
+  let[@zero_alloc] [@inline] ask (p @ local) = Working.best p.orders Sell
+  let[@zero_alloc] [@inline] bid_size (p @ local) = Working.wanted p.orders Buy
+  let[@zero_alloc] [@inline] ask_size (p @ local) = Working.wanted p.orders Sell
   let[@zero_alloc] bid_at (p @ local) ~price = Working.wanted_at p.orders Buy ~price
   let[@zero_alloc] ask_at (p @ local) ~price = Working.wanted_at p.orders Sell ~price
 
@@ -684,27 +686,48 @@ let run ?log (day : _ Day.t) ~delay ~post_only strategy =
             value = #0.; taken_value = #0. } in
   let rec arrive i =
     let m = message_at t t.head in
-    let sent = times.(m.event) in
+    let sent = Array.unsafe_get times m.event in
     if sent <= max_int - delay &&
-       (if i + 1 = stop then sent + delay <= times.(i) else sent + delay < times.(i + 1)) then begin
+       (if i + 1 = stop then sent + delay <= Array.unsafe_get times i else sent + delay < Array.unsafe_get times (i + 1)) then begin
       deliver t p m post_only;
       t.head <- t.head + 1;
       if t.head < t.sent then arrive i
     end
   in
-  let step = steps p ~limit:Working.no_limit strategy in
-  for i = first to stop - 1 do
-    p.at <- i;
-    if buy.fills = i then passive t p buy;
-    if sell.fills = i then passive t p sell;
-    step ();
-    send t p;
-    if t.head < t.sent then begin
-      arrive i;
-      if buy.stale then schedule hindsight buy i;
-      if sell.stale then schedule hindsight sell i
-    end
-  done;
+  (match strategy with
+   | Strategy s ->
+       let state = s.start () in
+       for i = first to stop - 1 do
+         p.at <- i;
+         if buy.fills = i then passive t p buy;
+         if sell.fills = i then passive t p sell;
+         let #{ bid; bid_size; ask; ask_size } = s.step state p in
+         Working.want orders Buy ~price:bid ~lots:bid_size;
+         Working.want orders Sell ~price:ask ~lots:ask_size;
+         Working.update orders ~limit:Working.no_limit;
+         if Working.unsent orders > 0 then send t p;
+         if t.head < t.sent then begin
+           arrive i;
+           if buy.stale then schedule hindsight buy i;
+           if sell.stale then schedule hindsight sell i
+         end
+       done
+   | Ladder s ->
+       let state = s.start () and q = { Quotes.orders; cap = Working.no_limit } in
+       for i = first to stop - 1 do
+         p.at <- i;
+         if buy.fills = i then passive t p buy;
+         if sell.fills = i then passive t p sell;
+         q.cap <- Working.no_limit;
+         s.step state p q;
+         Working.update orders ~limit:q.cap;
+         if Working.unsent orders > 0 then send t p;
+         if t.head < t.sent then begin
+           arrive i;
+           if buy.stale then schedule hindsight buy i;
+           if sell.stale then schedule hindsight sell i
+         end
+       done);
   let #(closing, unclosed) = closing t p in
   { Result.trades = t.trades; bought = Working.bought orders; sold = Working.sold orders;
     taken = t.taken; refused = t.refused; sent = t.sent; cash = Past.cash p; closing; unclosed;
