@@ -5,9 +5,10 @@ type version = Fix42 | Fix44 | Fixt of string
 type state = Off | Logging_on | Ready | Logging_out | Over
 
 type t = {
-  version : version; sender : string; target : string;
+  version : version; version_str : string; sender : string; target : string;
   heartbeat : int; logon : Writer.t @ local -> unit; resend : M.t @ local -> bool;
   prefix : string;  (* How each of our messages starts, up to its length. *)
+  sender_target : string;  (* Fixed 49/56/34 header tags between MsgType and MsgSeqNum. *)
   header : string;  (* What follows SendingTime in each of them. *)
 
   mutable state : state;
@@ -113,8 +114,10 @@ let create ?(heartbeat=30) ?(header="") ?(logon=nothing) v ~sender ~target ~rese
   if heartbeat < 1 then invalid_arg "Session.create: heartbeat must be positive";
   check_text sender; check_text target; check_header header;
   (match v with Fixt id -> check_text id | Fix42 | Fix44 -> ());
-  { version = v; sender; target; heartbeat; logon; resend;
-    prefix = "8=" ^ version v ^ "\0019="; header;
+  let version_str = version v in
+  { version = v; version_str; sender; target; heartbeat; logon; resend;
+    prefix = "8=" ^ version_str ^ "\0019=";
+    sender_target = "\00149=" ^ sender ^ "\00156=" ^ target ^ "\00134="; header;
     state = Off; reason = ""; accept = false; fresh = false;
     input = cursor (Bytes.create 8192); limit = 0; receiving = false; left = false;
     letters = Array.init 256 (fun i -> String.make 1 (Char.chr i)); words = [];
@@ -152,10 +155,10 @@ let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
   let length_at = w.pos in
   let body = length_at + 7 in
   reserve w 7; w.pos <- body;
-  field w 35 kind; field w 49 t.sender; field w 56 t.target; integer w 34 seq;
+  text w "35="; text w kind; text w t.sender_target; number w seq; separator w;
   if not is_new then (field w 43 "Y"; timestamp w 122 (Int.min original t.now));
   timestamp w 52 t.now;
-  text w t.header;
+  if length t.header > 0 then text w t.header;
   call t (fun () -> f w);
   let n = w.pos - body in
   w.pos <- length_at;
@@ -165,7 +168,14 @@ let write t seq kind original (f : (Writer.t @ local -> unit) @ local) =
   Bytes.blit w.bytes body w.bytes w.pos n;
   w.pos <- w.pos + n;
   let sum = checksum w.bytes t.used w.pos in
-  tag w 10; digits w sum 3; separator w;
+  reserve w 7;
+  let b = w.bytes and p = w.pos in
+  unsafe_put b p '1'; unsafe_put b (p + 1) '0'; unsafe_put b (p + 2) '=';
+  let h = sum / 100 in
+  unsafe_put b (p + 3) (of_code (48 + h));
+  put2 b (p + 4) (sum - h * 100);
+  unsafe_put b (p + 6) '\001';
+  w.pos <- p + 7;
   if is_new then begin
     if seq = Array.length t.index then t.index <- Grow.ints_keep t.index (2*seq) ~fill:0;
     t.index.(seq) <- t.used;
@@ -267,7 +277,8 @@ let identify t m =
     (if n = 1 then t.letters.(code (get m.buf start))
      else if n > long_kind then "" else word t.words);
   m.again <- dup || M.is m 97 "Y";
-  m.seq <- (try M.int m 34 with M.Invalid _ -> -1);
+  let seq_i = find m 34 0 in
+  m.seq <- if seq_i < 0 then -1 else unsigned m.buf (Array.unsafe_get m.fields (seq_i + 1)) (Array.unsafe_get m.fields (seq_i + 2));
   dup
 
 (* Where the caller's fields start, in a message of ours. *)
@@ -331,15 +342,17 @@ let reject t m tag reason =
     | Fix42 when reason > 11 -> ()  (* It has no such reasons. *)
     | Fix42 | Fix44 | Fixt _ -> integer w 373 reason)
 
-let check_fields m =
-  let i = ref 0 in
-  while !i < m.stop do
-    let k = m.fields.(!i) in
-    if k = 0 then invalid 0 0;
-    if k < 0 then invalid (-k) 6;
-    if m.fields.(!i+1) = m.fields.(!i+2) then invalid k 4;
-    i := !i + 3
-  done
+let[@inline] check_fields m =
+  if m.bad then begin
+    let i = ref 0 in
+    while !i < m.stop do
+      let k = Array.unsafe_get m.fields !i in
+      if k = 0 then invalid 0 0;
+      if k < 0 then invalid (-k) 6;
+      if Array.unsafe_get m.fields (!i+1) = Array.unsafe_get m.fields (!i+2) then invalid k 4;
+      i := !i + 3
+    done
+  end
 
 let check_time t m ~dup =
   m.sent <- (try M.time m 52 with M.Invalid { reason = 5; _ } -> invalid 52 6);
@@ -407,7 +420,7 @@ let handle t m (f @ local) =
   let reset = m.kind = "4" && (not (M.has m 123) || M.is m 123 "N") in
   let early = seq > t.expected && not reset in
   if opening && t.accept && not (named && m.kind = "A") then over t "Logon refused"
-  else if not (M.is m 8 (version t.version)) then hang_up t "Incorrect BeginString"
+  else if not (M.is m 8 t.version_str) then hang_up t "Incorrect BeginString"
   else if opening && m.kind = "5" then farewell t m ~early:false
   else if opening && m.kind <> "A" then hang_up t "Expected Logon"
   else if seq < 0 || seq = max_int then hang_up t "Invalid MsgSeqNum"
@@ -483,7 +496,12 @@ let receive t ~now (read @ local) (f @ local) =
       make_room t;
       let buf = t.input.m.buf in
       let room = size buf - t.limit in
-      let n = call t (fun () -> read buf t.limit room) in
+      t.inside <- true;
+      let n =
+        match read buf t.limit room with
+        | n -> t.inside <- false; n
+        | exception e -> t.inside <- false; raise e
+      in
       if n < 0 || n > room then invalid_arg "Session.receive: read returned a wrong count";
       t.limit <- t.limit + n;
       n
