@@ -68,20 +68,27 @@ let replace b id p q =
 let invalid f = match f () with exception Invalid_argument _ -> true | _ -> false
 
 let verify (b : t) model =
-  let n = Array.length b.o_id in
+  let n = Array.length b.orders / stride in
   let length n a = assert (Array.length a = n) in
-  List.iter (length n) [b.o_next; b.o_prev; b.o_buy; b.o_level; b.o_qty];
+  length (stride * n) b.orders;
   length (4 * n) b.slots;
+  assert (b.mask = (2 * n) - 1);
+  (* An order's fields, and its number, from its offset. *)
+  let field k s = b.orders.(s + k) in
+  let id_of = field 0 and qty_of = field 1 and level_of = field 2 and prev_of = field 3 and next_of = field 4 in
+  let number s = assert (s >= 0 && s mod stride = 0 && s / stride < n); s / stride in
   assert (n >= 16 && n land (n - 1) = 0 && b.used <= n);
   let live = Array.make n false and indexed = Array.make n false in
-  Array.iteri (fun k s ->
+  for k = 0 to b.mask do
+    let s = b.slots.((2 * k) + 1) in
     if s <> nil then begin
-      assert (not indexed.(s));
-      indexed.(s) <- true;
-      let mask = Array.length b.slots - 1 in
-      let h = ref (hash mask b.o_id.(s)) in
-      while !h <> k do assert (b.slots.(!h) <> nil); h := (!h + 1) land mask done
-    end) b.slots;
+      assert (not indexed.(number s));
+      indexed.(number s) <- true;
+      assert (b.slots.(2 * k) = id_of s);
+      let h = ref (hash b.mask (id_of s)) in
+      while !h <> k do assert (b.slots.((2 * !h) + 1) <> nil); h := (!h + 1) land b.mask done
+    end
+  done;
   let seen = ref 0 in
   let check side (l : Checked.ladder) =
     let map = ladder model side and cap = Array.length l.index in
@@ -95,7 +102,7 @@ let verify (b : t) model =
     List.iter (length cap) [l.base; l.count];
     List.iter (length (16 * cap)) [l.head; l.tail; l.qty];
     assert (l.pages >= 0 && l.pages <= cap && cap land (cap - 1) = 0);
-    length 64 l.cache;
+    length (cache_mask + 1) l.cache;
     Array.iter (fun j -> assert (j >= 0 && j < cap)) l.cache;
     let sorted = Prices.bindings map in
     let sorted = if side = Buy then List.rev sorted else sorted in
@@ -124,12 +131,12 @@ let verify (b : t) model =
           let prev = ref nil and slot = ref l.head.(i) in
           List.iter (fun (id, qty) ->
             let s = !slot in
-            assert (indexed.(s) && not live.(s) && b.o_prev.(s) = !prev);
-            live.(s) <- true;
+            assert (indexed.(number s) && not live.(number s) && prev_of s = !prev);
+            live.(number s) <- true;
             incr count; incr seen;
-            assert (b.o_level.(s) = i && b.o_buy.(s) = Bool.to_int (side = Buy));
-            assert (b.o_id.(s) = id && b.o_qty.(s) = qty && qty > 0 && resting b id = qty);
-            prev := s; slot := b.o_next.(s)) queue;
+            assert (level_of s = (if side = Buy then i else lnot i));
+            assert (id_of s = id && qty_of s = qty && qty > 0 && resting b id = qty);
+            prev := s; slot := next_of s) queue;
           assert (!slot = nil && !prev = l.tail.(i))
         end
       done;
@@ -140,7 +147,7 @@ let verify (b : t) model =
   assert (best_bid b < best_ask b && !seen = orders b && live = indexed);
   let s = ref b.free in
   while !s <> nil do
-    assert (not live.(!s)); live.(!s) <- true; incr seen; s := b.o_next.(!s)
+    assert (not live.(number !s)); live.(number !s) <- true; incr seen; s := next_of !s
   done;
   assert (!seen = n);
   let capacity = Array.length b.t_qty in
@@ -223,7 +230,7 @@ let scenario collisions =
     done
   end;
   Printf.printf "%d steps, %d rejected, order capacity %d, trade capacity %d\n"
-    !steps !rejected (Array.length b.o_id) (Array.length b.t_qty)
+    !steps !rejected (Array.length b.orders / stride) (Array.length b.t_qty)
 
 let stress () =
   scenario true;
