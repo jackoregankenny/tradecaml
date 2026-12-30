@@ -112,6 +112,54 @@ let value t k i = Series.y t.outs.(k) i
 let[@inline] get a i = Column.get a i
 let[@inline] set a i v = Column.set a i v
 
+(* Stretches of bars within one chunk of each column: see Kernel. *)
+let[@inline] shift c i = Column.offset c (i + Column.origin c) - i
+let[@inline] chunk c i = Column.chunk c (i + Column.origin c)
+let[@inline] stretch c i n =
+  let left = Column.chunk_size c - Column.offset c (i + Column.origin c) in
+  if left < n - i then i + left else n
+let[@inline] at a i = Float.Array.unsafe_get a i
+let[@inline] put a i v = Float.Array.unsafe_set a i v
+
+let[@zero_alloc] difference dst a b ~from ~n =
+  let next = ref from in
+  while !next < n do
+    let i = !next in
+    let stop = stretch dst i (stretch b i (stretch a i n)) in
+    let ca = chunk a i and sa = shift a i and cb = chunk b i and sb = shift b i in
+    let cd = chunk dst i and sd = shift dst i in
+    for i = i to stop - 1 do put cd (i + sd) (at ca (i + sa) -. at cb (i + sb)) done;
+    next := stop
+  done
+
+let[@inline] rsi_of a l = if l = 0. then (if a = 0. then 50. else 100.) else 100. -. (100. /. (1. +. (a /. l)))
+
+(* Wilder's averages of gains and losses, and the index they give, for bars
+   [from, n) after the seed at bar p. *)
+let[@zero_alloc] rsi_run ~close ~ag ~al ~r ~p ~from ~n =
+  let fp = float_of_int p in
+  let keep = fp -. 1. and next = ref from in
+  let prev = ref (get close (from - 1)) and gain = ref (get ag (from - 1)) and loss = ref (get al (from - 1)) in
+  while !next < n do
+    let i = !next in
+    let stop = stretch r i (stretch al i (stretch ag i (stretch close i n))) in
+    let c = chunk close i and sc = shift close i and cg = chunk ag i and sg = shift ag i in
+    let cl = chunk al i and sl = shift al i and cr = chunk r i and sr = shift r i in
+    for i = i to stop - 1 do
+      let x = at c (i + sc) in
+      let d = x -. !prev in
+      let g = if d > 0. then d else 0. and l = if d < 0. then -.d else 0. in
+      let a = ((!gain *. keep) +. g) /. fp and l = ((!loss *. keep) +. l) /. fp in
+      put cg (i + sg) a;
+      put cl (i + sl) l;
+      put cr (i + sr) (rsi_of a l);
+      prev := x;
+      gain := a;
+      loss := l
+    done;
+    next := stop
+  done
+
 (* ---- Recompute bars [from, n) ---- *)
 
 let[@zero_alloc] recompute t b ~from ~n =
@@ -126,62 +174,64 @@ let[@zero_alloc] recompute t b ~from ~n =
       let basis = out 0 and up = out 1 and lo = out 2 in
       Kernel.sma ~src:close ~dst:basis ~first:0 ~p ~from ~n;
       Kernel.stdev ~src:close ~dst:up ~first:0 ~p ~from ~n;
-      for i = from to n - 1 do
-        let m = get basis i and sd = get up i in
-        set up i (m +. (k *. sd));
-        set lo i (m -. (k *. sd))
+      let next = ref from in
+      while !next < n do
+        let i = !next in
+        let stop = stretch lo i (stretch up i (stretch basis i n)) in
+        let cm = chunk basis i and sm = shift basis i and cu = chunk up i and su = shift up i in
+        let cl = chunk lo i and sl = shift lo i in
+        for i = i to stop - 1 do
+          let m = at cm (i + sm) and sd = at cu (i + su) in
+          put cu (i + su) (m +. (k *. sd));
+          put cl (i + sl) (m -. (k *. sd))
+        done;
+        next := stop
       done
   | Rsi p ->
       let fp = float_of_int p and ag = hid 0 and al = hid 1 and r = out 0 in
-      for i = from to n - 1 do
-        if i < p then (set ag i nan; set al i nan; set r i nan)
-        else begin
-          if i = p then begin
-            let g = ref 0. and l = ref 0. in
-            for j = 1 to p do
-              let d = get close j -. get close (j - 1) in
-              if d > 0. then g := !g +. d else l := !l -. d
-            done;
-            set ag i (!g /. fp);
-            set al i (!l /. fp)
-          end
-          else begin
-            let d = get close i -. get close (i - 1) in
-            let g = if d > 0. then d else 0. and l = if d < 0. then -.d else 0. in
-            set ag i (((get ag (i - 1) *. (fp -. 1.)) +. g) /. fp);
-            set al i (((get al (i - 1) *. (fp -. 1.)) +. l) /. fp)
-          end;
-          let a = get ag i and l = get al i in
-          set r i (if l = 0. then (if a = 0. then 50. else 100.) else 100. -. (100. /. (1. +. (a /. l))))
-        end
-      done
+      for i = from to Int.min n p - 1 do set ag i nan; set al i nan; set r i nan done;
+      if from <= p && p < n then begin
+        let g = ref 0. and l = ref 0. in
+        for j = 1 to p do
+          let d = get close j -. get close (j - 1) in
+          if d > 0. then g := !g +. d else l := !l -. d
+        done;
+        let a = !g /. fp and l = !l /. fp in
+        set ag p a;
+        set al p l;
+        set r p (rsi_of a l)
+      end;
+      let from = Int.max from (p + 1) in
+      if from < n then rsi_run ~close ~ag ~al ~r ~p ~from ~n
   | Macd (f, s, g) ->
       let fast = hid 0 and slow = hid 1 and macd = out 0 and signal = out 1 and hist = out 2 in
       Kernel.ema ~src:close ~dst:fast ~first:0 ~p:f ~from ~n;
       Kernel.ema ~src:close ~dst:slow ~first:0 ~p:s ~from ~n;
       let first = Int.max f s - 1 in
-      for i = from to n - 1 do
-        set macd i (if i < first then nan else get fast i -. get slow i)
-      done;
+      for i = from to Int.min n first - 1 do set macd i nan done;
+      difference macd fast slow ~from:(Int.max from first) ~n;
       Kernel.ema ~src:macd ~dst:signal ~first ~p:g ~from ~n;
-      for i = from to n - 1 do
-        set hist i (get macd i -. get signal i)
-      done
+      difference hist macd signal ~from ~n
   | Vwap ->
       let time = Bars.unsafe_time b and h = Bars.unsafe_high b and l = Bars.unsafe_low b in
       let vol = Bars.unsafe_volume b and spv = hid 0 and sv = hid 1 and r = out 0 in
+      let[@inline] day i = Float.floor (get time i /. 86400.) in
+      let going = from > 0 && from < n in
+      let today = ref (if going then day (from - 1) else nan) in
+      let price = ref (if going then get spv (from - 1) else 0.) in
+      let traded = ref (if going then get sv (from - 1) else 0.) in
       for i = from to n - 1 do
         let tp = (get h i +. get l i +. get close i) /. 3. in
         let v = get vol i in
         let v = if v = v && v > 0. then v else 0. in
-        let new_day =
-          i = 0 || Float.floor (get time i /. 86400.) <> Float.floor (get time (i - 1) /. 86400.)
-        in
-        let pv = (if new_day then 0. else get spv (i - 1)) +. (tp *. v) in
-        let vs = (if new_day then 0. else get sv (i - 1)) +. v in
-        set spv i pv;
-        set sv i vs;
-        set r i (if vs > 0. then pv /. vs else tp)
+        let d = day i in
+        (* Always so at bar 0, where [today] is still NaN. *)
+        if d <> !today then (today := d; price := 0.; traded := 0.);
+        price := !price +. (tp *. v);
+        traded := !traded +. v;
+        set spv i !price;
+        set sv i !traded;
+        set r i (if !traded > 0. then !price /. !traded else tp)
       done
   | Custom _ -> () (* run by [custom_step], outside the checked path *)
 

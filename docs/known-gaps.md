@@ -68,9 +68,9 @@ differ from a full calculation by about that much.
 | When | What we measured |
 |---|---|
 | Adding an indicator to a million bars | A visible pause of up to about 70 ms per indicator in the browser. It calculates every bar in one go |
-| First showing a volume profile over a million bars | About 100 ms in the native program. Zooming closer than the finest stored price step rebuilds it |
+| First showing a volume profile over a million bars | About 18 ms in the native program and 32 ms in Node. Zooming closer than the finest stored price step rebuilds it |
 | Zooming out on a million bars | Stored groups of candles add about 45 MB to the bars’ own 58 MB |
-| Growing to ten million bars | Occasional slow additions as the program reserves blocks and cleans up memory. Worst seen was 17 ms natively, down from 172 ms, and 81 ms in Node |
+| Growing to ten million bars | Occasional slow additions as the program reserves blocks and cleans up memory. The worst in five runs was 3.8 ms natively and 3.2 ms in Node |
 
 Reading a number from blocks takes an extra lookup. In an earlier test, dragging ten
 indicator lines over a million bars took 0.28 ms for the middle frame, compared with
