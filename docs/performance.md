@@ -262,7 +262,7 @@ node _build/default/bench/js/bench.bc.js 1000000  # same code via js_of_ocaml on
 
 ## Keep the JavaScript file small
 
-`scripts/bundle.sh` checks the finished file. It fails above 80 KiB with gzip or if
+`scripts/bundle.sh` checks the finished file. It fails above 75 KiB with gzip or if
 either of these adds extra code.
 
 | What adds size | What to use in code that goes into the file |

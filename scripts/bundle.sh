@@ -18,7 +18,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 gzip -9nc "$f" > "$tmp/bundle.gz"
 size=$(wc -c < "$tmp/bundle.gz")
-budget=$((80 * 1024))
+budget=$((75 * 1024))
 printf '%s  raw %d  gzip %d' "$f" "$(wc -c < "$f")" "$size"
 if command -v brotli >/dev/null; then
   brotli -c -q 11 "$f" > "$tmp/bundle.br"
