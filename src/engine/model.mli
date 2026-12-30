@@ -131,7 +131,17 @@ val interval : t -> float
 (** Typical seconds between points. *)
 
 val x_ticks : t -> px_per_x:float -> min_px:float -> Ticks.time_tick array
-(** Time-axis ticks for the view, with [t] in x units. *)
+(** Time-axis ticks for the view, with [t] in x units, labelled in {!time_zone}. *)
+
+val time_zone : t -> Cal.Zone.t
+val set_time_zone : t -> Cal.Zone.t -> unit
+(** The zone that labels use, UTC to begin with. Only labels change: every time
+    you give or get stays in UTC. Daily and longer bars stand for dates, so they
+    keep their own. Session profiles still split days at midnight UTC. *)
+
+val time_label : t -> int -> string
+(** The full date of point [i] in {!time_zone}, with the time of day unless the
+    data is daily or longer. *)
 
 (** {2 Time and x}
 

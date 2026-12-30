@@ -249,3 +249,134 @@ let () =
   Kernel.cumsum ~src ~dst ~first:0 ~from:0 ~n;
   (* Compare with the exact decimal sum, rather than repeating the additions. *)
   assert (Float.abs (Column.get dst (n - 1) -. 99_000.) < 2e-6)
+
+(* The kernels work a chunk at a time. Against the same arithmetic done one
+   bar at a time, they must agree to the last bit wherever the chunk edges
+   fall: the source, the output and the bar leaving the window each cross
+   theirs at a different bar, and a gap can straddle one. *)
+let across_chunks () =
+  let n = 1300 in
+  let column front values =
+    let c = Column.create ~bits:7 () in
+    Column.prepend c front;
+    Column.reserve c n;
+    Array.iteri (Column.set c) values;
+    c
+  in
+  let rng = Random.State.make [| 57 |] in
+  let same name i x y =
+    if not (Float.equal x y) then failwith (Printf.sprintf "%s bar %d: %.17g vs %.17g" name i x y)
+  in
+  for round = 1 to 60 do
+    let price = ref 100. in
+    let values = Array.init n (fun _ ->
+      price := !price +. Random.State.float rng 2. -. 1.;
+      if round mod 2 = 0 && Random.State.int rng 150 = 0 then nan else !price) in
+    let front () = Random.State.int rng 300 in
+    let src = column (front ()) values and p = 2 + Random.State.int rng 200 in
+    let blank () = column (front ()) (Array.make n 0.) in
+    let run ?(split = 0) kernel =
+      let dst = blank () in
+      kernel ~src ~dst ~first:0 ~p ~from:0 ~n:split;
+      kernel ~src ~dst ~first:0 ~p ~from:split ~n;
+      dst
+    in
+    let fp = float_of_int p in
+    let smooth name kernel alpha =
+      let dst = run ~split:(Random.State.int rng n) kernel and last = ref nan in
+      for i = 0 to n - 1 do
+        if i = p - 1 then begin
+          let s = ref 0. in
+          for j = 0 to i do s := !s +. values.(j) done;
+          last := !s /. fp
+        end
+        else if i >= p then last := (alpha *. values.(i)) +. ((1. -. alpha) *. !last);
+        same name i (Column.get dst i) !last
+      done
+    in
+    smooth "ema" Kernel.ema (2. /. (fp +. 1.));
+    smooth "rma" Kernel.rma (1. /. fp);
+    (* Windows restart after a gap, at the next bar with [p] values behind it. *)
+    let mean = run Kernel.sma and dev = run Kernel.stdev in
+    let good = ref 0 and base = ref 0. and sum = ref 0. and mu = ref 0. and m2 = ref 0. in
+    for i = 0 to n - 1 do
+      let x = values.(i) in
+      if Float.is_nan x then good := 0 else incr good;
+      if !good < p then begin
+        same "sma" i (Column.get mean i) nan;
+        same "stdev" i (Column.get dev i) nan
+      end
+      else begin
+        if !good = p then begin
+          base := x;
+          sum := 0.;
+          m2 := 0.;
+          for j = i - p + 1 to i do sum := !sum +. (values.(j) -. x) done;
+          mu := !sum /. fp;
+          for j = i - p + 1 to i do
+            let d = values.(j) -. x -. !mu in
+            m2 := !m2 +. (d *. d)
+          done
+        end
+        else begin
+          let out = values.(i - p) in
+          sum := !sum +. (x -. out);
+          let x = x -. !base and out = out -. !base and old = !mu in
+          mu := old +. ((x -. out) /. fp);
+          m2 := Float.max 0. (!m2 +. ((x -. out) *. (x -. !mu +. out -. old)))
+        end;
+        same "sma" i (Column.get mean i) (!base +. (!sum /. fp));
+        same "stdev" i (Column.get dev i) (sqrt (!m2 /. fp))
+      end
+    done
+  done
+
+let () = across_chunks ()
+
+(* The indicators over several chunks, with history in front so the bars'
+   chunk edges and the outputs' differ, against one bar at a time. *)
+let () =
+  let b = Gen.bars ~start:1e6 9000 in
+  Bars.prepend b (Gen.bars ~start:0. 700);
+  let n = Bars.length b in
+  let whole spec = let t = Indicator.create spec in Indicator.update t b; t in
+  let same name t k i x =
+    let y = Indicator.value t k i in
+    if not (Float.equal x y) then failwith (Printf.sprintf "%s bar %d: %.17g vs %.17g" name i y x)
+  in
+  let close = Bars.close b in
+  let rsi = whole (Rsi 14) and gain = ref 0. and loss = ref 0. in
+  let vwap = whole Vwap and money = ref 0. and traded = ref 0. in
+  for i = 0 to n - 1 do
+    if i > 0 then begin
+      let d = close i -. close (i - 1) in
+      let g = if d > 0. then d else 0. and l = if d < 0. then -.d else 0. in
+      if i <= 14 then (gain := !gain +. g; loss := !loss +. l);
+      if i = 14 then (gain := !gain /. 14.; loss := !loss /. 14.);
+      if i > 14 then (gain := ((!gain *. 13.) +. g) /. 14.; loss := ((!loss *. 13.) +. l) /. 14.)
+    end;
+    same "rsi" rsi 0 i
+      (if i < 14 then nan
+       else if !loss = 0. then if !gain = 0. then 50. else 100.
+       else 100. -. (100. /. (1. +. (!gain /. !loss))));
+    let day i = Float.floor (Bars.time b i /. 86400.) in
+    if i = 0 || day i <> day (i - 1) then (money := 0.; traded := 0.);
+    let typical = (Bars.high b i +. Bars.low b i +. close i) /. 3. in
+    money := !money +. (typical *. Bars.volume b i);
+    traded := !traded +. Bars.volume b i;
+    same "vwap" vwap 0 i (if !traded > 0. then !money /. !traded else typical)
+  done;
+  let sma = whole (Sma 20) and bands = whole (Bollinger (20, 2.)) in
+  let dev = Column.create () in
+  Column.reserve dev n;
+  Kernel.stdev ~src:(Bars.unsafe_close b) ~dst:dev ~first:0 ~p:20 ~from:0 ~n;
+  let fast = whole (Ema 12) and slow = whole (Ema 26) and macd = whole (Macd (12, 26, 9)) in
+  for i = 0 to n - 1 do
+    let m = Indicator.value sma 0 i and sd = Column.get dev i in
+    same "basis" bands 0 i m;
+    same "upper" bands 1 i (m +. (2. *. sd));
+    same "lower" bands 2 i (m -. (2. *. sd));
+    let line = if i < 25 then nan else Indicator.value fast 0 i -. Indicator.value slow 0 i in
+    same "macd" macd 0 i line;
+    same "histogram" macd 2 i (line -. Indicator.value macd 1 i)
+  done

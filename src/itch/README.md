@@ -174,18 +174,18 @@ gunzip -c $day | $bin/unseen.exe SPY TSLA
 
 ## Speed
 
-`JOBS=2 scripts/bench.sh itch_bench` on an Apple M4 Pro, average of two runs over
+`scripts/bench.sh itch_bench` on an Apple M4 Pro, the middle of five runs over
 2,299,781 messages. It includes making and growing a book for every stock, excluding
 mapping the file and the stock table. Times are nanoseconds per message.
 
 | | ns/message | words/message |
 |---|---:|---:|
-| Decode, check and read the header | 10.60 | 0.0000 |
-| and keep `Md.Orders` | 61.71 | 0.5976 |
-| and follow with `Itch.Stock` instead | 73.09 | 3.0369 |
-| and record `Hindsight` too | 218.99 | 19.9238 |
+| Decode, check and read the header | 10.50 | 0.0000 |
+| and keep `Md.Orders` | 60.42 | 0.5976 |
+| and follow with `Itch.Stock` instead | 71.91 | 3.0369 |
+| and record `Hindsight` too | 189.76 | 20.4416 |
 
 Of those messages 2,066,551 were stock events. Compared with `Stock` alone, recording
-took about 162 ns per event and used 150.34 bytes, with 99.85 still in use after memory
+took about 132 ns per event and used 154.95 bytes, with 103.57 still in use after memory
 cleanup. That includes creating records and growing buffers. Without a file or with
 `--generated`, the test first makes up new orders, partial trades and deletions.

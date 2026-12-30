@@ -46,14 +46,17 @@ let opt o k = let v = Jsx.get o k in if Jsx.is_nullish v then None else Some v
 let opt_string o k = Option.map Jsx.to_string (opt o k)
 let theme_of = function Some "light" -> Theme.light | _ -> Theme.dark
 
+(* The caller's array, typed or not, copied so a whole column can be handed
+   over at once: at a million bars that beats appending them one by one. *)
+let floats a n =
+  let f = Float.Array.create n in
+  for i = 0 to n - 1 do Float.Array.unsafe_set f i (geti a i) done;
+  f
+
 let series_of x y =
   let n = Jsx.to_int (Jsx.get x "length") in
   if Jsx.to_int (Jsx.get y "length") <> n then invalid_arg "tradecaml: x and y differ in length";
-  let s = Series.create () in
-  for i = 0 to n - 1 do
-    Series.append s (geti x i) (geti y i)
-  done;
-  s
+  Series.of_arrays (floats x n) (floats y n)
 
 let column o k n =
   let a = match opt o k with Some v -> v | None -> Jsx.arr [||] in
@@ -65,12 +68,8 @@ let bars_of o =
   let n = Jsx.to_int (Jsx.get time "length") in
   let op = column o "open" n and hi = column o "high" n and lo = column o "low" n in
   let cl = column o "close" n and vo = column o "volume" n in
-  let b = Bars.create () in
-  for i = 0 to n - 1 do
-    Bars.append b ~time:(geti time i) ~open_:(geti op i) ~high:(geti hi i) ~low:(geti lo i)
-      ~close:(geti cl i) ~volume:(geti vo i)
-  done;
-  b
+  Bars.of_arrays ~time:(floats time n) ~open_:(floats op n) ~high:(floats hi n) ~low:(floats lo n)
+    ~close:(floats cl n) ~volume:(floats vo n)
 
 let scale_of s =
   match Jsx.to_string s with
@@ -78,6 +77,14 @@ let scale_of s =
   | "percent" -> Model.Percent
   | "indexed" -> Model.Indexed
   | _ -> Model.Linear
+
+(* An unknown name raises: showing UTC under another name would mislead. *)
+let zone_of name =
+  match name with
+  | "Etc/UTC" -> Zone.utc
+  | _ -> ( match Zone.find name with Some z -> z | None -> invalid_arg ("tradecaml: unknown time zone " ^ name))
+
+let set_zone chart opts key = Option.iter (fun s -> Chart.set_time_zone chart (zone_of s)) (opt_string opts key)
 
 (* Methods every chart object has. *)
 let common chart =
@@ -103,6 +110,7 @@ let common chart =
      (* The crosshair at CSS px in the plot, as if the pointer were there. *)
      ("setCrosshair",
       Jsx.fn2 (fun x y -> Chart.set_pointer chart ~x:(Jsx.to_float x) ~y:(Jsx.to_float y) ~hover:true; Jsx.null));
+     ("setTimeZone", Jsx.wrap1 (fun s -> Chart.set_time_zone chart (zone_of (Jsx.to_string s))));
      ("clearCrosshair", Jsx.fn0 (fun () -> Chart.set_pointer chart ~x:0. ~y:0. ~hover:false)) |]
 
 let renderer_of opts =
@@ -296,6 +304,7 @@ let candle_chart parent opts =
       ?name:(opt_string opts "name") ?visible_bars ~parent
       (if Option.is_some (opt opts "datafeed") then Bars.create () else bars_of opts)
   in
+  set_zone chart opts "timeZone";
   Option.iter
     (fun df ->
       Chart.connect chart (feed_of_js df)
@@ -311,6 +320,7 @@ let line_chart parent opts =
     Chart.create ~theme:(theme_of (opt_string opts "theme")) ~renderer:(renderer_of opts)
       ?name:(opt_string opts "name") ~parent (series_of x y)
   in
+  set_zone chart opts "timeZone";
   let m0 f = Jsx.fn0 f and m1 f = Jsx.wrap1 f and m2 f = Jsx.fn2 f in
   [| ("append", m2 (fun x y -> Chart.append chart (Jsx.to_float x) (Jsx.to_float y); Jsx.null));
        ("setLast", m1 (fun y -> Chart.set_last chart (Jsx.to_float y)));
@@ -517,6 +527,16 @@ let widget opts =
   let c = match opt opts "container" with Some c -> c | None -> Jsx.get opts "container_id" in
   let parent = if Jsx.is_nullish (Jsx.get c "appendChild") then Jsx.call Jsx.document "getElementById" [| c |] else c in
   let theme s = theme_of (Option.map String.lowercase_ascii s) in
+  (* Pages written for TradingView may name a zone we don't ship. Say so, and keep working. *)
+  let zone =
+    match opt_string opts "timezone" with
+    | None -> Zone.utc
+    | Some s -> (
+        try zone_of s
+        with Invalid_argument e ->
+          ignore (Jsx.call (Jsx.get Jsx.global "console") "warn" [| Jsx.str (e ^ ", showing UTC") |]);
+          Zone.utc)
+  in
   let th = ref (theme (opt_string opts "theme")) in
   let grid = Jsx.el "div" in
   styles grid [ ("display", "grid"); ("width", "100%"); ("height", "100%"); ("gap", "1px") ];
@@ -692,6 +712,7 @@ let widget opts =
         ("border", "1px solid transparent") ];
     Jsx.append_child grid box;
     let chart = Chart.create_candles ~theme:!th ~renderer:(renderer_of opts) ~parent:box (Bars.create ()) in
+    Chart.set_time_zone chart zone;
     Jsx.append_child box ring;
     let fire_symbol, on_symbol = subscription () and fire_interval, on_interval = subscription () in
     let cl =

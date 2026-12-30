@@ -225,3 +225,36 @@ let () =
   in
   search (Series.lower_bound s (Float_u.of_float 0.));
   search (Series.upper_bound s (Float_u.of_float 0.))
+
+(* A whole column at once is the same series as one point at a time. *)
+let () =
+  List.iter (fun n ->
+    let xs = Float.Array.init n (fun i -> float_of_int (i / 3)) and ys = Float.Array.init n (fun _ -> value ()) in
+    let all = Series.of_arrays xs ys and one = Series.create () in
+    Float.Array.iter2 (fun x y -> Series.append one x y) xs ys;
+    let same () =
+      assert (Series.length all = Series.length one);
+      for i = 0 to Series.length one - 1 do
+        assert (Series.x all i = Series.x one i && Float.equal (Series.y all i) (Series.y one i))
+      done;
+      let r = Series.range () and s = Series.range () in
+      for _ = 1 to 200 do
+        let i = Random.int (Series.length one + 1) in
+        let j = i + Random.int (Series.length one + 1 - i) in
+        Series.minmax one i j r;
+        Series.minmax all i j s;
+        assert (r.lo = s.lo && r.hi = s.hi)
+      done
+    in
+    same ();
+    for _ = 1 to 40 do
+      let y = value () in
+      List.iter (fun s -> Series.append s 1e6 y; Series.set_last s (y /. 2.)) [ one; all ]
+    done;
+    same ();
+    if n > 1 then
+      List.iter (fun x ->
+        let bad = Float.Array.copy xs in
+        Float.Array.set bad (n - 1) x;
+        invalid (fun () -> Series.of_arrays bad ys)) [ nan; -1. ])
+    [ 0; 1; 15; 16; 17; 4095; 4096; 4097; 9000 ]

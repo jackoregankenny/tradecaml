@@ -988,9 +988,9 @@ let draw_label t ~x ~y ~align text ~bg ~fg =
 let price_tag t ~y text ~bg ~fg = draw_label t ~x:((Model.plot t.model).width +. (4. *. dpr t)) ~y ~align:`Left text ~bg ~fg
 
 let time_tag t ~x i =
-  let m = t.model and d = dpr t in
+  let d = dpr t in
   draw_label t ~x ~y:(plot_bottom_px t +. (t.time_h *. d /. 2.) +. d) ~align:`Center
-    (Ticks.format_time ~with_time:(Model.interval m < 86400.) (Model.time_at m i))
+    (Model.time_label t.model i)
     ~bg:t.paint.label_bg ~fg:t.paint.label_text
 
 let segment c x0 y0 x1 y1 =
@@ -1711,6 +1711,10 @@ let stats t = t.stats
 let set_theme t th =
   t.theme <- th;
   restyle t;
+  refresh t
+
+let set_time_zone t zone =
+  Model.set_time_zone t.model zone;
   refresh t
 
 let set_name t name =

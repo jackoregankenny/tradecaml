@@ -140,10 +140,31 @@ let front t k =
 let of_arrays xs ys =
   let n = Float.Array.length xs in
   if Float.Array.length ys <> n then invalid_arg "Series.of_arrays";
-  let t = create () in
   for i = 0 to n - 1 do
-    append t (Float.Array.unsafe_get xs i) (Float.Array.unsafe_get ys i)
+    let x = Float.Array.unsafe_get xs i in
+    if Float.is_nan x || (i > 0 && Float.(x < Float.Array.unsafe_get xs (i - 1))) then
+      invalid_arg "Series.append: x must be non-decreasing"
   done;
+  let t = create () in
+  if n > 0 then begin
+    Column.reserve t.xs n;
+    Column.reserve t.ys n;
+    (* A new column's origin is 0, so index i is position i, and [base, stop)
+       lies in one chunk of each. *)
+    let from = ref 0 in
+    while !from < n do
+      let base = !from in
+      let stop = Int.min n (base + Column.chunk_size t.xs) in
+      let cx = Column.chunk t.xs base and cy = Column.chunk t.ys base in
+      for i = base to stop - 1 do
+        Float.Array.unsafe_set cx (i - base) (Float.Array.unsafe_get xs i);
+        Float.Array.unsafe_set cy (i - base) (Float.Array.unsafe_get ys i)
+      done;
+      from := stop
+    done;
+    t.len <- n;
+    touched t 0 n
+  end;
   t
 
 (* Extrema of y over raw indices [i, j). Leaves [r] = (inf, -inf) when the
