@@ -72,9 +72,9 @@ let create () =
     messages = [|pending 0|]; spare = 0; queue = [||]; head = 0; tail = 0; unsent = 0;
     bought = 0; sold = 0; cash = #0. }
 
-let[@zero_alloc] position t = t.bought - t.sold
-let[@zero_alloc] bought t = t.bought
-let[@zero_alloc] sold t = t.sold
+let[@zero_alloc] [@inline] position t = t.bought - t.sold
+let[@zero_alloc] [@inline] bought t = t.bought
+let[@zero_alloc] [@inline] sold t = t.sold
 
 (* A float holds every whole number up to 2^53, and an int in JavaScript only
    up to 2^31. After more than that [cash] is nan, which fails here. *)
@@ -83,14 +83,14 @@ let[@zero_alloc] cash t =
   if Float.(cash >= of_int min_int && cash <= of_int max_int) then int_of_float cash
   else invalid_arg "Working.cash: exceeds int range"
 
-let[@zero_alloc] could_buy t = t.bids.exposure
-let[@zero_alloc] could_sell t = t.asks.exposure
-let[@zero_alloc] count t = t.count
-let[@zero_alloc] unsent t = t.unsent
+let[@zero_alloc] [@inline] could_buy t = t.bids.exposure
+let[@zero_alloc] [@inline] could_sell t = t.asks.exposure
+let[@zero_alloc] [@inline] count t = t.count
+let[@zero_alloc] [@inline] unsent t = t.unsent
 let[@inline] on t = function Buy -> t.bids | Sell -> t.asks
-let[@zero_alloc] wanted t side = (on t side).size
+let[@zero_alloc] [@inline] wanted t side = (on t side).size
 
-let[@zero_alloc] best t side =
+let[@zero_alloc] [@inline] best t side =
   let b = on t side in
   if b.length = 0 then b.none else b.levels.(0).tick
 
@@ -352,17 +352,23 @@ let[@zero_alloc] change t id ~price ~lots =
     end
   end
 
-(* Compare in call order, so that asking for the same again is one pass. *)
+let[@zero_alloc] [@inline never] grow_requests b i =
+  b.requests <- Grow.ints_keep b.requests (Int.max 4 (2 * i)) ~fill:0
+
+(* Compare in call order, so that asking for the same again is one pass.
+   [b.requests] has even length and [b.stop] is even, so after growth
+   [i] and [i + 1] are in bounds. *)
 let[@zero_alloc] [@inline always] want t side ~price ~lots =
   if lots > 0 && valid price then begin
     let b = on t side in
     let sum = b.sum + lots and i = b.stop in
     if sum < 0 then invalid_arg "Working.want: too many lots";
-    if i = Array.length b.requests then b.requests <- Grow.ints_keep b.requests (Int.max 4 (2 * i)) ~fill:0;
-    if b.requests.(i) <> price || b.requests.(i + 1) <> lots then begin
+    if i = Array.length b.requests then grow_requests b i;
+    let req = b.requests in
+    if Array.unsafe_get req i <> price || Array.unsafe_get req (i + 1) <> lots then begin
       b.same <- false;
-      b.requests.(i) <- price;
-      b.requests.(i + 1) <- lots
+      Array.unsafe_set req i price;
+      Array.unsafe_set req (i + 1) lots
     end;
     b.stop <- i + 2;
     b.sum <- sum;
@@ -389,7 +395,7 @@ let[@inline] capacity held limit = if unbounded held limit then max_int else Int
 let[@inline] due b capacity =
   not b.same || b.stop <> b.previous || b.exposure > capacity || (b.short && b.exposure < capacity)
 
-let manage t b capacity =
+let[@inline never] manage t b capacity =
   for i = 0 to b.stop / 2 - 1 do
     let l = ensure b b.requests.(2 * i) in
     l.target <- l.target + b.requests.(2 * i + 1)
@@ -444,21 +450,23 @@ let exhausted t =
   let turns = t.count + requests in
   turns > max_int - t.turn || (requests > 0 && turns > ((max_int lsr 1) - (t.issued lsr 1)) / 3)
 
-let[@zero_alloc] update t ~limit =
+let[@inline never] refuse_update t error =
+  discard t;
+  invalid_arg error
+
+let[@zero_alloc] [@inline] update t ~limit =
   let b = t.bids and a = t.asks in
   let held = position t in
   let buy = capacity held limit and sell = capacity (-held) limit in
   let bids = due b buy and asks = due a sell in
-  let refuse error =
-    discard t;
-    invalid_arg error
-  in
-  if limit < no_limit then refuse "Working.update: negative limit";
-  if b.top >= a.top then refuse "Working.update: bid at or above ask";
-  if bids && overflow b held limit || asks && overflow a (-held) limit || (bids || asks) && exhausted t then
-    refuse "Working.update: too many lots, ids or turns";
-  if bids then manage t b buy;
-  if asks then manage t a sell;
+  if limit < no_limit then refuse_update t "Working.update: negative limit";
+  if b.top >= a.top then refuse_update t "Working.update: bid at or above ask";
+  if bids || asks then begin
+    if (bids && overflow b held limit) || (asks && overflow a (-held) limit) || exhausted t then
+      refuse_update t "Working.update: too many lots, ids or turns";
+    if bids then manage t b buy;
+    if asks then manage t a sell
+  end;
   reset b;
   reset a
 
