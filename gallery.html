@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery · tradecaml</title>
+<meta name="description" content="Indicators, footprints and heatmaps, on live Bitcoin prices.">
+<meta property="og:title" content="What can the charts show?">
+<meta property="og:description" content="Indicators, footprints and heatmaps, on live Bitcoin prices.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+body { max-width:1180px }
+#offline { margin-top:14px; padding:10px 14px; border:1px solid var(--line); border-radius:6px; background:var(--selected) }
+section { margin-top:34px }
+h2 { margin:0 0 3px; font-size:19px; letter-spacing:-.01em }
+section > p { max-width:780px; color:var(--dim); font-size:14px }
+section > p b { color:var(--ink) }
+.chart { position:relative; height:420px; margin:12px 0 7px; background:var(--surface);
+         border:1px solid var(--line); border-radius:6px; overflow:hidden }
+section > .hint { min-height:19px; font-size:12px }
+pre { margin:12px 0 0; padding:12px 14px; overflow:auto; background:var(--surface); border:1px solid var(--line);
+      border-radius:6px; font:12px/1.5 ui-monospace,Menlo,monospace }
+@media (max-width:740px) { .chart { height:340px } }
+</style>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Gallery</b><span>Live Bitcoin prices from Binance</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/docs/chart-types.md">All 21 kinds</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#a-chart">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/gallery.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<main>
+  <h1>What can the charts show?</h1>
+  <p class="intro">These are moving right now. Drag to move, scroll to zoom, and drag the prices to stretch them.</p>
+  <p id="offline" hidden>The live prices from Binance have stopped. Reload the page to try again. The made-up examples still work.</p>
+
+  <section>
+    <h2>Candles, as far back as you like</h2>
+    <p>Each candle is a minute: where the price opened and closed, and how high and low it went. Scroll left and older ones load. Zoom out and neighbours join up, so it stays quick.</p>
+    <div class="chart" id="candles"></div><p class="hint" id="candles-stat"></p>
+  </section>
+
+  <section>
+    <h2>Indicators, and your own</h2>
+    <p>Averages, bands and the other usual ones come with the library. The bottom one isn’t from there. It’s ATR, how far the price moves in a typical candle, and these few lines are all of it:</p>
+<pre>let atr p =
+  Indicator.Custom
+    { name = "ATR " ^ string_of_int p; outputs = [| ("ATR", Indicator.Line) |]; hidden = 1;
+      overlay = false; range = None; levels = [||]; warmup = p;
+      compute =
+        (fun b ~outs ~hidden ~from ~n ->
+          Kernel.true_range ~high:(Bars.unsafe_high b) ~low:(Bars.unsafe_low b)
+            ~close:(Bars.unsafe_close b) ~dst:hidden.(0) ~from ~n;
+          Kernel.rma ~src:hidden.(0) ~dst:outs.(0) ~first:0 ~p ~from ~n) }</pre>
+    <div class="chart" id="studies"></div><p class="hint" id="studies-stat"></p>
+  </section>
+
+  <section>
+    <h2>Your own numbers on top</h2>
+    <p>Give the chart anything with a time and a value: your trades, your position, your profit. Here each dot is a live trade, coloured by whether the buyer or the seller was in a hurry. The line below adds up buying minus selling.</p>
+    <div class="chart" id="tracks"></div><p class="hint" id="tracks-stat"></p>
+  </section>
+
+  <section>
+    <h2>Who bought and sold at each price</h2>
+    <p>A <b>footprint</b> opens up each candle. Every row is a price, with how much was sold and bought there. The outlined row is where the most traded.</p>
+    <div class="chart" id="footprint"></div><p class="hint" id="footprint-stat"></p>
+  </section>
+
+  <section>
+    <h2>Orders waiting to trade</h2>
+    <p>A <b>heatmap</b> of the order book. The brighter the row, the more Bitcoin was waiting at that price. It shows the nearest 20 prices on each side, added up by the dollar. It starts recording when you open this page, so give it a few minutes.</p>
+    <div class="chart" id="depth"></div><p class="hint" id="depth-stat"></p>
+  </section>
+
+  <section>
+    <h2>The same two, with some history</h2>
+    <p>Both of these use one made-up market, so you can see a full screen without the wait.</p>
+    <div class="chart" id="example-book"></div>
+    <div class="chart" id="example-trades"></div>
+  </section>
+
+  <section>
+    <h2>Where each day’s trading happened</h2>
+    <p>A <b>volume profile</b> turns each day on its side. The longer the bar, the more traded at that price. The brighter part holds 70% of the day.</p>
+    <div class="chart" id="sessions"></div><p class="hint" id="sessions-stat"></p>
+  </section>
+
+  <section>
+    <h2>One very long line</h2>
+    <p>Twenty thousand prices, drawn with only as many points as your screen can show. It looks exactly the same as drawing them all.</p>
+    <div class="chart" id="lines"></div><p class="hint" id="lines-stat"></p>
+  </section>
+</main>
+<script src="gallery.bc.js"></script>
+</body>
+</html>

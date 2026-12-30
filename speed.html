@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A million candles · tradecaml</title>
+<meta name="description" content="They’re all in one chart, in your browser. Zoom out and drag.">
+<meta property="og:title" content="Can it handle a million candles?">
+<meta property="og:description" content="They’re all in one chart, in your browser. Zoom out and drag.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+#rows { margin-left:auto; color:var(--dim); font-size:12px }
+#live { min-width:78px }
+.panel { display:flex; height:clamp(420px,calc(100vh - 236px),860px); background:var(--surface);
+         border:1px solid var(--line); border-radius:6px; overflow:hidden }
+#chart { flex:1; min-width:0; position:relative }
+#tools { display:flex; flex-direction:column; gap:2px; padding:6px 4px; border-right:1px solid var(--line) }
+#tools button { width:32px; height:32px; padding:0; display:grid; place-items:center; border-color:transparent; background:none; color:var(--dim) }
+#tools button:hover { border-color:var(--line) }
+#tools button[aria-pressed=true] { background:var(--selected); color:var(--accent) }
+#tools hr { width:20px; border:0; border-top:1px solid var(--line); margin:4px auto }
+#tools svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
+details { position:relative }
+summary { list-style:none; padding:6px 11px; border:1px solid var(--line); border-radius:5px; background:var(--surface);
+          color:var(--accent); cursor:pointer; user-select:none }
+summary::-webkit-details-marker { display:none }
+#indicators { position:absolute; top:38px; left:0; z-index:5; display:grid; gap:8px; padding:11px 13px; white-space:nowrap;
+              background:var(--surface); border:1px solid var(--line); border-radius:6px; box-shadow:0 8px 24px rgb(0 0 0/.25) }
+label { display:flex; align-items:center; gap:7px; color:var(--dim) }
+#indicators label { color:var(--ink); cursor:pointer }
+section { margin-top:30px; padding-top:18px; border-top:1px solid var(--line) }
+h2 { margin:0 0 4px; font-size:21px }
+#results { overflow:auto }
+table { border-collapse:collapse }
+th, td { padding:6px 20px 6px 0; text-align:right; white-space:nowrap }
+th:first-child, td:first-child { text-align:left }
+th { color:var(--dim); font-weight:500 }
+td { border-top:1px solid var(--line) }
+@media (max-width:1060px) { #rows { margin:0; width:100% } }
+@media (max-width:740px) {
+  #tools { display:none }
+  .bar select { padding:6px 4px; max-width:150px }
+  summary { padding:6px 8px }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Chart</b><span>Made-up market</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#a-chart">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/speed.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<main>
+  <h1>Can it handle a million candles?</h1>
+  <p class="intro">They’re all in this chart. Zoom out to see every one, then drag. Then try ten million.</p>
+  <div class="bar">
+    <button id="all" class="main">Zoom out to all of them</button>
+    <button id="latest">Zoom back in</button>
+    <select id="count" aria-label="How many candles">
+      <option value="10000">10,000</option>
+      <option value="100000">100,000</option>
+      <option value="1000000">1 million</option>
+      <option value="5000000">5 million</option>
+      <option value="10000000">10 million</option>
+    </select>
+    <select id="style" aria-label="Kind of chart"></select>
+    <details id="indicators-menu"><summary>Indicators</summary><div id="indicators"></div></details>
+    <button id="live">Go live</button>
+    <span id="rows"></span>
+  </div>
+  <div class="panel">
+    <div id="tools" role="group" aria-label="Drawing tools">
+      <button id="tool-cursor" title="Cursor" aria-label="Cursor"><svg viewBox="0 0 20 20"><path d="M5 3l12 7-5 1.5L9.5 17z"/></svg></button>
+      <button id="tool-trend" title="Trend line" aria-label="Trend line"><svg viewBox="0 0 20 20"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.6"/><circle cx="16" cy="4" r="1.6"/></svg></button>
+      <button id="tool-ray" title="Ray" aria-label="Ray"><svg viewBox="0 0 20 20"><path d="M4 16L18 2"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+      <button id="tool-hline" title="Horizontal line" aria-label="Horizontal line"><svg viewBox="0 0 20 20"><path d="M2 10h16"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+      <button id="tool-vline" title="Vertical line" aria-label="Vertical line"><svg viewBox="0 0 20 20"><path d="M10 2v16"/><circle cx="10" cy="10" r="1.6"/></svg></button>
+      <button id="tool-rect" title="Rectangle" aria-label="Rectangle"><svg viewBox="0 0 20 20"><rect x="3.5" y="5" width="13" height="10" rx="1"/></svg></button>
+      <button id="tool-fib" title="Fibonacci levels" aria-label="Fibonacci levels"><svg viewBox="0 0 20 20"><path d="M3 4h14M3 8h14M3 11h14M3 16h14"/></svg></button>
+      <hr>
+      <button id="tool-magnet" title="Magnet: stick to the candle’s prices" aria-label="Magnet: stick to the candle’s prices"><svg viewBox="0 0 20 20"><path d="M5 3v7a5 5 0 0 0 10 0V3M5 6h3M12 6h3"/></svg></button>
+      <button id="tool-clear" title="Remove drawings" aria-label="Remove drawings"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/></svg></button>
+    </div>
+    <div id="chart"></div>
+  </div>
+  <div class="notes">
+    <p><b>How does it keep up?</b> Your screen is only so wide, so the chart joins neighbouring candles until they fit. It keeps every high and low, and works out just the ones that come into view.</p>
+    <p><b>What can I do here?</b> Drag to move and scroll to zoom. Drag the prices to stretch them. Double-click to go back. Pick a tool on the left to draw, and press Delete to remove what you drew.</p>
+  </div>
+  <section>
+    <h2>Time it on your own computer</h2>
+    <p class="intro">For about 20 seconds the chart drags, zooms, follows the pointer and adds a candle on every frame. Keep this tab in front.</p>
+    <div class="bar">
+      <button id="bench" class="main">Run the test</button>
+      <label>Draw with
+        <select id="renderer"><option value="webgpu">The graphics card (WebGPU)</option><option value="canvas">Ordinary canvas</option></select>
+      </label>
+    </div>
+    <div id="results"></div>
+  </section>
+</main>
+<script src="speed.bc.js"></script>
+</body>
+</html>

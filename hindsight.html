@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hindsight · tradecaml</title>
+<meta name="description" content="A map of every order you could have placed, and how each one would have turned out.">
+<meta property="og:title" content="What if you’d placed that order?">
+<meta property="og:description" content="A map of every order you could have placed, and how each one would have turned out.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+body { padding-bottom:12px }
+fieldset, h2, footer, .key { display:flex; align-items:center; gap:12px; flex-wrap:wrap }
+output, footer, .key, p, .toggle { font-size:12px; font-weight:400; color:var(--dim) }
+#clock { margin-left:auto }
+#pause { min-width:78px }
+main { display:grid; grid-template-columns:minmax(0,1fr) 354px; gap:8px; margin-top:14px }
+section, aside { background:var(--surface); border:1px solid var(--line); border-radius:6px; overflow:hidden; min-width:0 }
+section { display:grid; grid-template-rows:auto minmax(420px,1fr) auto; min-height:calc(100dvh - 176px) }
+fieldset, .key { padding:10px 12px }
+fieldset { margin:0; min-width:0; border:0; justify-content:space-between; border-bottom:1px solid var(--line) }
+.toggle span { margin-right:9px }
+.toggle button { color:var(--dim) }
+#map { min-height:0; position:relative }
+.key { gap:16px; border-top:1px solid var(--line) }
+.key span, .key div:not([hidden]) { display:flex; align-items:center; gap:6px }
+.key div:not([hidden]) { gap:16px }
+i { width:10px; height:10px; border-radius:2px; background:var(--swatch); border:1px solid var(--line) }
+.touch { height:1px; width:15px; background:var(--ink); border:0 }
+.scale { width:84px; background:linear-gradient(to right,var(--surface),var(--blue)) }
+h2 { font-size:13px; font-weight:600; padding:12px; margin:0; justify-content:space-between }
+aside p { line-height:1.55; margin:0 12px 10px }
+.table { height:154px; position:relative }
+footer { margin-top:10px; justify-content:space-between }
+@media (max-width:1080px) {
+  main { grid-template-columns:minmax(0,1fr) }
+  section { min-height:0; grid-template-rows:auto clamp(380px,58dvh,600px) auto }
+  .tables { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
+@media (max-width:740px) {
+  .tables { display:block }
+  .key { gap:8px 12px }
+  fieldset { gap:9px }
+  .toggle button, #pause { padding:8px 12px }
+}
+</style>
+<script defer src="hindsight.bc.js"></script>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Hindsight</b><span>Simulated market</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#a-map-of-past-orders">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/hindsight.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<h1>What if you’d placed that order?</h1>
+<p class="intro">Every point is an order you could have placed: a buy below the market, a sell above it. Its colour compares the price it got with the market a little later.</p>
+<main>
+  <section aria-label="Fill map">
+    <fieldset id="controls" disabled aria-label="Map controls">
+      <div class="toggle" role="group" aria-label="Colour by">
+        <span>Colour by</span>
+        <button id="outcome" aria-pressed="true">Outcome</button><button id="wait" aria-pressed="false">Wait</button>
+      </div>
+      <div class="toggle" role="group" aria-label="Horizon after fill">
+        <span>After fill</span>
+        <button id="h1" aria-pressed="false">1 s</button><button id="h10" aria-pressed="true">10 s</button><button id="h60" aria-pressed="false">60 s</button>
+      </div>
+      <output id="clock">Loading history</output>
+      <button id="pause" disabled>Pause</button>
+    </fieldset>
+    <div id="map"></div>
+    <div class="key">
+      <div id="moves">
+        <span><i style="--swatch:var(--up)"></i>Ahead after the fill</span>
+        <span><i style="--swatch:var(--down)"></i>Behind after the fill</span>
+        <span><i style="--swatch:var(--blue);opacity:.4"></i>Filled, no later price yet</span>
+      </div>
+      <div id="waits" hidden><span>Short wait <i class="scale"></i> Long wait</span></div>
+      <span><i class="touch"></i>Bid / ask</span><span><i></i>Not filled</span>
+    </div>
+  </section>
+  <aside>
+    <h2>How far from the best price? <output id="sample"></output></h2>
+    <div class="tables">
+      <div><h2>Buy · ticks below bid</h2><div class="table" id="buys"></div></div>
+      <div><h2>Sell · ticks above ask</h2><div class="table" id="sells"></div></div>
+    </div>
+    <p>Fill % is how much of the time an order placed there would have filled within 30 seconds. Wait and move are the averages for those fills.</p>
+    <p>The newest orders are left out until they’ve had their full wait. Moves leave out fees, and anything your own order would have done to the price.</p>
+  </aside>
+</main>
+<footer>
+  <span>Hover to trace an order · Click or Enter to pin, arrows to move it</span>
+  <span>Wheel to zoom · Drag to pan · Double-click to follow live</span>
+</footer>
+</body>
+</html>

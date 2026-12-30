@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is it still working? · Still · tradecaml</title>
+<meta name="description" content="Compare live days with the backtest, and see roughly when something changed.">
+<meta property="og:title" content="Is it still working?">
+<meta property="og:description" content="Compare live days with the backtest, and see roughly when something changed.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+label { display:flex; align-items:center; gap:7px; color:var(--dim) }
+#rows { margin-left:auto; color:var(--dim); font-size:12px; white-space:pre }
+#live, #run { min-width:78px }
+#still { height:clamp(440px,calc(100vh - 300px),760px); border:1px solid var(--line); border-radius:6px; overflow:hidden }
+section { margin:40px auto; padding-top:16px; border-top:1px solid var(--line) }
+h2 { margin:0 0 4px; font-size:21px }
+h3 { font-size:14px; color:var(--ink) }
+.checks { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; max-width:790px; margin:14px auto 20px;
+          text-align:center; font-size:14px; color:var(--dim) }
+.grid { display:grid; grid-template-columns:repeat(10,1fr); gap:4px; max-width:240px; margin:12px auto }
+.grid span { aspect-ratio:1; background:var(--line); border-radius:2px }
+.grid .alarm { background:#e65d69 }
+@media (max-width:1060px) { #rows { margin:0; width:100% } }
+@media (max-width:740px) {
+  .bar button, select { padding:5px 7px }
+  #still { height:clamp(420px,calc(100vh - 322px),610px) }
+  label { flex:1; display:grid; gap:3px; order:-1 }
+  #rows { font-size:11px; white-space:normal }
+  .checks { gap:6px; margin:10px 0; font-size:12px }
+  h3 { font-size:13px; min-height:40px }
+  .grid { gap:2px }
+}
+</style>
+<script defer src="still.bc.js"></script>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Still</b><span>Simulated results</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#is-it-still-working">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/still.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<main>
+  <h1>Is it still working?</h1>
+  <p class="intro">The backtest earned 0.92 ticks a day over 1,000 days. See how long a change takes to show up.</p>
+  <div class="bar">
+    <button id="live" class="main">Play</button><button id="reset">Start again</button>
+    <label>What goes wrong
+      <select id="loss">
+        <option value="none">Nothing</option><option value="half">Half the profit goes</option>
+        <option value="all" selected>All the profit goes</option><option value="negative">It starts losing</option>
+      </select>
+    </label>
+    <label>When
+      <select id="when">
+        <option value="first">From the first day</option><option selected>After 100 days</option>
+        <option value="later">After 300 days</option>
+      </select>
+    </label>
+    <span id="rows"></span>
+  </div>
+  <div id="still"></div>
+  <div class="notes">
+    <p><b>How much changed?</b> The band is the range that fits, if the gap was the same every day from day one. So a late change looks smaller here. The thin line is the average gap so far. Point at a day to see what we knew then.</p>
+    <p><b>When did it start?</b> The vertical line is our best guess, and it can be weeks out. The dot on the 1 in 20 line is the first alarm. If nothing changes and one day doesn’t affect the next, at most 1 in 20 strategies should ever set it off. The steps only climb, because they remember the strongest evidence so far.</p>
+  </div>
+  <section>
+    <h2>100 strategies where nothing went wrong</h2>
+    <p class="intro">Each square is a strategy. It lights up at the first false alarm and stays lit. Both checks see the same results.</p>
+    <div class="bar"><button id="run" class="main">Play 250 days</button><span id="day">Day 0 of 250</span></div>
+    <div class="checks">
+      <div><h3>Check with an ordinary test every day</h3><div id="ordinary" class="grid" aria-hidden="true"></div><b id="ordinary-count"></b></div>
+      <div><h3>Check with Still every day</h3><div id="daily" class="grid" aria-hidden="true"></div><b id="daily-count"></b></div>
+    </div>
+    <p class="intro">The ordinary test compares the two averages, and it knows how much the days really vary. Look once and it’s wrong 5% of the time. Look every day and those chances add up. Still’s 5% covers all the days together. Each replay uses the same made-up year.</p>
+  </section>
+</main>
+</body>
+</html>

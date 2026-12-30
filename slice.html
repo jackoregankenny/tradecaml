@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where does it lose money? · Slice · tradecaml</title>
+<meta name="description" content="Pick some trades in one chart and the others follow. Then see if it’s only luck.">
+<meta property="og:title" content="Where does it lose money?">
+<meta property="og:description" content="Pick some trades in one chart and the others follow. Then see if it’s only luck.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+:root { --up:light-dark(#087864,#2ebd85); --down:light-dark(#cf3442,#f0616d) }
+#scramble { margin-left:auto }
+#challenge { color:var(--accent); margin:0 0 12px }
+.figures, .plots { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.figures, .plots > div { background:var(--surface); border:1px solid var(--line); border-radius:6px }
+.figures { gap:0; margin-bottom:12px; font-size:12px; color:var(--dim) }
+.figures > div { padding:11px 16px }
+.figures > div + div { border-left:1px solid var(--line) }
+.figures strong { display:block; font-size:24px; font-weight:600; color:var(--ink); letter-spacing:-.02em }
+.figures small { color:var(--dim); font-weight:400; font-size:14px }
+#luck { color:var(--accent); font-size:21px; line-height:36px }
+.up, #average.up { color:var(--up) }
+.down, #average.down { color:var(--down) }
+.plots { margin:8px 0 13px }
+.plots > div { height:clamp(204px,26vh,290px) }
+@media (max-width:1070px) {
+  .plots { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .figures > div { padding:10px }
+  .figures strong, #luck { font-size:19px; line-height:30px }
+}
+@media (max-width:740px) {
+  .figures { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .figures > div { padding:8px 10px }
+  .figures > div:last-child { grid-column:1/-1; border:0; border-top:1px solid var(--line) }
+  .figures small { font-size:12px }
+  .plots { grid-template-columns:minmax(0,1fr) }
+}
+</style>
+<script defer src="slice.bc.js"></script>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Slice</b><span>Simulated trades</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#linked-charts-of-your-trades">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/slice.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<main>
+  <h1>Where does it lose money?</h1>
+  <p class="intro">Our market maker offers to buy and sell. Drag across any chart to see just those trades in the others. Double-click to clear.</p>
+  <div class="bar">
+    Try this
+    <button id="thin">Short queue</button>
+    <button id="narrow">One tick apart</button>
+    <button id="late">2 to 2:30 pm</button>
+    <button id="reset">Clear all</button>
+    <button id="scramble" class="main" disabled>Scramble the results</button>
+  </div>
+  <p id="challenge" hidden>We slid the results along by thousands of trades. Find a losing range now. How often can luck do that?</p>
+  <div class="figures">
+    <div>Trades kept
+      <strong><span id="kept">0</span> <small>of <span id="all">0</span></small></strong>
+      <span id="progress">Simulating day 1…</span>
+    </div>
+    <div>Average per trade · ticks
+      <strong><span id="average">—</span> <small>vs <span id="baseline">—</span> for all</small></strong>
+      <span>One tick is the smallest price step.</span>
+    </div>
+    <div>Luck looks this good
+      <strong id="luck">Pick a range</strong>
+      <span id="explain">We’ll look for equally big gains or losses.</span>
+    </div>
+  </div>
+  <p class="hint">Average after 10 seconds · <b class="up">Gain</b> / <b class="down">Loss</b> · Grey bars count trades. Thin lines show uncertainty. Pale bars may be near zero.</p>
+  <div class="plots">
+    <div id="queue"></div><div id="spread"></div><div id="time"></div>
+    <div id="move"></div><div id="wait"></div><div id="held"></div>
+  </div>
+  <div class="notes">
+    <p><b>What did we earn?</b> We get half the gap between the buy and sell prices. Add how far the middle price moved in our favour over the next 10 seconds. A short queue means few orders were waiting on our side. When a big order keeps hitting that side, the price can keep moving against us.</p>
+    <p><b>Could it be luck?</b> We mix up which trades got which results 199 times. Each time we search the charts for a range as far from average as yours, allowing for how many trades you picked. The more often we find one, the less surprising yours is.</p>
+    <p class="hint">A lot is one unit we trade. Negative lots mean we sold more than we bought. Use the arrow keys to inspect a bar. Press Enter to pick it, hold Shift to extend and press Escape to clear.</p>
+  </div>
+</main>
+</body>
+</html>

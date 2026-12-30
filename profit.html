@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Where did the profit go? · Profit · tradecaml</title>
+<meta name="description" content="Drag across a bad stretch to see its worst fall, how long it lasted and what caused it.">
+<meta property="og:title" content="Where did the profit go?">
+<meta property="og:description" content="Drag across a bad stretch to see its worst fall, how long it lasted and what caused it.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+#rows { margin-left:auto; color:var(--dim); font-size:12px }
+#live { min-width:78px }
+#profit { height:clamp(430px,calc(100vh - 274px),810px); border:1px solid var(--line); border-radius:6px; overflow:hidden }
+@media (max-width:740px) { #profit { height:clamp(460px,calc(100vh - 255px),610px) } }
+</style>
+<script defer src="profit.bc.js"></script>
+</head>
+<body>
+<header class="top">
+  <b><a href="index.html">tradecaml</a> / Profit</b><span>Simulated trades</span>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml/blob/main/src/web/README.md#profit-over-time">How to use it</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/demo/profit.ml">Code</a>
+    <a href="?theme=light">Light</a><a href="?theme=dark">Dark</a>
+  </nav>
+</header>
+<main>
+  <h1>Where did the profit go?</h1>
+  <p class="intro">Drag across Wednesday’s fall to see how much we lost on the shares we held.</p>
+  <div class="bar">
+    <button id="reset">Show all</button>
+    <button id="live" class="main">Go live</button>
+    <span id="rows"></span>
+  </div>
+  <div id="profit"></div>
+  <div class="notes">
+    <p><b>What happened?</b> We offer to buy and sell three stocks. We earn a little on each trade, but prices often move against us in the next five seconds. Later moves count under Holding. All amounts are in dollars.</p>
+    <p><b>How long to get back?</b> The shading shows how far we are below a previous high. Time runs from that high until we reach it again, including nights. Scroll to zoom. Click to clear.</p>
+  </div>
+</main>
+</body>
+</html>

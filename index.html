@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tradecaml: building blocks for trading software</title>
+<meta name="description" content="Extremely fast charts, order books and tables, and a backtester that catches you peeking at the future. Built for my own tools, now open for you to use too.">
+<meta property="og:title" content="Building blocks for trading software">
+<meta property="og:description" content="Extremely fast charts, order books and tables, and a backtester that catches you peeking at the future. Built for my own tools, now open for you to use too.">
+<meta property="og:image" content="https://jackoregankenny.github.io/tradecaml/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="site.css">
+<style>
+body { max-width:1180px }
+.top nav a { font-size:13px }
+.hero { padding:46px 0 30px; max-width:760px }
+h1 { margin:0 0 12px; font-size:clamp(30px,5vw,46px); line-height:1.1; letter-spacing:-.035em }
+.hero p { color:var(--dim); font-size:17px }
+.hero .bar { margin:22px 0 0 }
+.go { padding:9px 16px; border:1px solid var(--line); border-radius:6px; background:var(--surface); font-size:14px }
+.go:hover { border-color:var(--accent); text-decoration:none }
+.go.main { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600 }
+img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:8px }
+h2 { margin:54px 0 4px; font-size:25px; letter-spacing:-.02em }
+.cards { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:26px 20px; margin-top:20px }
+.card { grid-column:span 2; color:var(--dim); font-size:14px }
+.card.wide { grid-column:span 3 }
+.card:hover { text-decoration:none }
+.card:hover img { border-color:var(--accent) }
+.card img { aspect-ratio:16/9; object-fit:cover; object-position:left top }
+.card h3 { margin:12px 0 2px; color:var(--ink); font-size:16px; letter-spacing:-.01em }
+.card:hover h3 { color:var(--accent) }
+.words .card { padding:16px 18px; border:1px solid var(--line); border-radius:8px; background:var(--surface) }
+.words .card:hover { border-color:var(--accent) }
+.words h3 { margin-top:0 }
+footer { margin-top:54px; padding-top:16px; border-top:1px solid var(--line); color:var(--dim) }
+@media (max-width:900px) { .card, .card.wide { grid-column:span 3 } .cards > .card:last-child:nth-child(odd) { grid-column:span 6 } }
+@media (max-width:600px) {
+  .hero { padding:26px 0 22px }
+  .hero p { font-size:15px }
+  .cards { gap:22px }
+  .card, .card.wide { grid-column:1/-1 }
+  h2 { margin-top:40px; font-size:21px }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <b>tradecaml</b>
+  <nav>
+    <a href="https://github.com/jackoregankenny/tradecaml#whats-inside">What’s inside</a><a href="https://github.com/jackoregankenny/tradecaml/blob/main/docs/building.md">Set it up</a><a href="https://github.com/jackoregankenny/tradecaml">Code</a>
+  </nav>
+</header>
+<main>
+  <div class="hero">
+    <h1>Extremely fast building blocks for trading software.</h1>
+    <p>I was building my own tools for quantitative finance and couldn’t find good pieces that were also fast. So I made them. Charts, live tables, order books, and a backtester that catches you peeking at the future.</p>
+    <div class="bar"><a class="go main" href="terminal.html">Try the trading screen</a><a class="go" href="https://github.com/jackoregankenny/tradecaml">Get the code</a></div>
+  </div>
+  <a href="terminal.html"><picture><source media="(prefers-color-scheme: light)" srcset="img/terminal-light.webp"><img src="img/terminal-dark.webp" alt="A trading screen with a watchlist, price charts, recent trades and a ladder of waiting orders"></picture></a>
+
+  <h2>Try one</h2>
+  <p class="intro">Each of these is one piece, running in your browser.</p>
+  <div class="cards">
+    <a class="card wide" href="blind.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/blind-light.webp"><img src="img/blind-dark.webp" alt="A strategy that reads the next price, and the compiler’s error" loading="lazy"></picture>
+      <h3>Try to cheat</h3>
+      <p>Test a strategy on a past day. Read ahead in your prices, and the compiler stops you.</p>
+    </a>
+    <a class="card wide" href="hindsight.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/hindsight-light.webp"><img src="img/hindsight-dark.webp" alt="A map of green and red areas around a moving price" loading="lazy"></picture>
+      <h3>What if you’d placed that order?</h3>
+      <p>A map of every order you could have placed, and how each one would have turned out.</p>
+    </a>
+    <a class="card" href="slice.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/slice-light.webp"><img src="img/slice-dark.webp" alt="Six linked bar charts of gains and losses" loading="lazy"></picture>
+      <h3>Where does it lose money?</h3>
+      <p>Pick some trades in one chart and the others follow. Then see if it’s only luck.</p>
+    </a>
+    <a class="card" href="profit.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/profit-light.webp"><img src="img/profit-dark.webp" alt="A profit line with its worst fall shaded" loading="lazy"></picture>
+      <h3>Where did the profit go?</h3>
+      <p>Drag across a bad stretch to see its worst fall, how long it lasted and what caused it.</p>
+    </a>
+    <a class="card" href="still.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/still-light.webp"><img src="img/still-dark.webp" alt="A band falling below the backtest, with an alarm" loading="lazy"></picture>
+      <h3>Is it still working?</h3>
+      <p>Compare live days with the backtest, and see roughly when something changed.</p>
+    </a>
+    <a class="card wide" href="speed.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/speed-light.webp"><img src="img/speed-dark.webp" alt="A price chart with a million candles in view" loading="lazy"></picture>
+      <h3>Can it handle a million candles?</h3>
+      <p>Zoom out to all of them and drag. Then try ten million.</p>
+    </a>
+    <a class="card wide" href="gallery.html">
+      <picture><source media="(prefers-color-scheme: light)" srcset="img/gallery-light.webp"><img src="img/gallery-dark.webp" alt="A heatmap of the orders waiting at each price" loading="lazy"></picture>
+      <h3>What can the charts show?</h3>
+      <p>Indicators, footprints and heatmaps, on live Bitcoin prices.</p>
+    </a>
+  </div>
+
+  <h2>Build your own</h2>
+  <p class="intro">Take one piece, or all of them. They’re written in <a href="https://oxcaml.org">OxCaml</a>, a version of OCaml made by Jane Street.</p>
+  <div class="cards words">
+    <a class="card" href="https://github.com/jackoregankenny/tradecaml/blob/main/docs/guides/first-screen.md">
+      <h3>Your first trading screen</h3>
+      <p>A live price, a ladder, and buttons to buy and sell. It’s 74 lines, one step at a time.</p>
+    </a>
+    <a class="card" href="https://github.com/jackoregankenny/tradecaml/blob/main/docs/guides/honest-test.md">
+      <h3>Test a strategy honestly</h3>
+      <p>Run it on past days, then find out if it was good or just lucky.</p>
+    </a>
+    <a class="card" href="https://github.com/jackoregankenny/tradecaml#whats-inside">
+      <h3>Everything that’s inside</h3>
+      <p>A list of every piece, what it does and how to add it.</p>
+    </a>
+  </div>
+</main>
+<footer>The markets here are made up, apart from the live Bitcoin prices in the gallery. Free to use under the MIT licence.</footer>
+</body>
+</html>
