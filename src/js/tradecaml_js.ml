@@ -46,14 +46,17 @@ let opt o k = let v = Jsx.get o k in if Jsx.is_nullish v then None else Some v
 let opt_string o k = Option.map Jsx.to_string (opt o k)
 let theme_of = function Some "light" -> Theme.light | _ -> Theme.dark
 
+(* The caller's array, typed or not, copied so a whole column can be handed
+   over at once: at a million bars that beats appending them one by one. *)
+let floats a n =
+  let f = Float.Array.create n in
+  for i = 0 to n - 1 do Float.Array.unsafe_set f i (geti a i) done;
+  f
+
 let series_of x y =
   let n = Jsx.to_int (Jsx.get x "length") in
   if Jsx.to_int (Jsx.get y "length") <> n then invalid_arg "tradecaml: x and y differ in length";
-  let s = Series.create () in
-  for i = 0 to n - 1 do
-    Series.append s (geti x i) (geti y i)
-  done;
-  s
+  Series.of_arrays (floats x n) (floats y n)
 
 let column o k n =
   let a = match opt o k with Some v -> v | None -> Jsx.arr [||] in
@@ -65,12 +68,8 @@ let bars_of o =
   let n = Jsx.to_int (Jsx.get time "length") in
   let op = column o "open" n and hi = column o "high" n and lo = column o "low" n in
   let cl = column o "close" n and vo = column o "volume" n in
-  let b = Bars.create () in
-  for i = 0 to n - 1 do
-    Bars.append b ~time:(geti time i) ~open_:(geti op i) ~high:(geti hi i) ~low:(geti lo i)
-      ~close:(geti cl i) ~volume:(geti vo i)
-  done;
-  b
+  Bars.of_arrays ~time:(floats time n) ~open_:(floats op n) ~high:(floats hi n) ~low:(floats lo n)
+    ~close:(floats cl n) ~volume:(floats vo n)
 
 let scale_of s =
   match Jsx.to_string s with
